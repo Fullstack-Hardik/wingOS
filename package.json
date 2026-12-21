@@ -1,0 +1,19 @@
+{
+  "name": "winx-os",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Local-first website diagnostics workspace",
+  "scripts": {
+    "dev": "node src/serve.mjs",
+    "scan": "node src/cli.mjs",
+    "test": "node --test",
+    "studio": "npm --prefix apps/studio run dev"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "optionalDependencies": {
+    "playwright": "^1.52.0"
+  }
+}

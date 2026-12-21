@@ -1,0 +1,9 @@
+node_modules/
+.env
+.env.*
+!.env.example
+config/*.local.json
+reports/
+*.log
+.DS_Store
+apps/studio/dist/
