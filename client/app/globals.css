@@ -2345,3 +2345,154 @@ summary {
   border: 0 !important;
   padding: 0 !important;
 }
+
+/* === Unified Personal Browser + YouTube + News + AI Bot UI === */
+.fsUnifiedHome {
+  position: relative;
+  flex: 1;
+  overflow-y: auto;
+  isolation: isolate;
+}
+.fsUnifiedInner {
+  width: min(1240px, 94%);
+  margin: auto;
+  padding: 28px 0 60px;
+}
+.fsUnifiedHero {
+  text-align: center;
+  margin-bottom: 28px;
+}
+.fsUnifiedHero h1 {
+  font-size: clamp(32px, 4.4vw, 52px);
+  margin: 12px auto 10px;
+}
+.interestChips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+}
+.fsUnifiedGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(290px, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+.ytMiniGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 12px;
+}
+.ytMiniCard {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #100f0f;
+  transition: border-color 0.2s, transform 0.2s;
+}
+.ytMiniCard:hover {
+  border-color: #f08c5e77;
+  transform: translateY(-2px);
+}
+.ytMiniCard img {
+  width: 100%;
+  aspect-ratio: 16/9;
+  object-fit: cover;
+}
+.ytMiniCard > div {
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ytMiniCard strong {
+  font-size: 13px;
+  line-height: 1.35;
+}
+.ytMiniPlay {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  background: #000b;
+  border-radius: 50%;
+  padding: 5px;
+  width: 28px;
+  height: 28px;
+}
+.newsMiniList {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.newsMiniItem {
+  border-top: 1px solid #ffffff12;
+  padding-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.newsMiniItem strong {
+  font-size: 13px;
+  line-height: 1.4;
+}
+.newsMiniItem:hover strong {
+  color: var(--copper);
+}
+.histList {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.histRow {
+  display: flex;
+  gap: 8px;
+  font-size: 11px;
+  border-top: 1px solid #ffffff10;
+  padding-top: 6px;
+}
+.histRow span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.aiChatList {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.aiBubble {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-top: 1px solid #ffffff12;
+  padding-top: 10px;
+}
+.aiQ {
+  font-weight: 600;
+  font-size: 13px;
+}
+.aiA {
+  font-size: 13px;
+  color: var(--dim);
+  white-space: pre-wrap;
+  line-height: 1.5;
+}
+.aiChatForm {
+  display: flex;
+  gap: 6px;
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+@media (max-width: 920px) {
+  .fsUnifiedGrid {
+    grid-template-columns: 1fr;
+  }
+}
