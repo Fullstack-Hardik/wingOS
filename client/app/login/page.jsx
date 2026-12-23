@@ -22,9 +22,9 @@ function GitHubIcon() {
 }
 
 const ERROR_MESSAGES = {
-  oauth: "OAuth sign-in was cancelled or callback URL mismatch. Verify your Google/GitHub redirect URI matches this domain.",
-  access_denied: "Access was denied by the OAuth provider.",
-  account_not_linked: "An account already exists with this email using a different login method.",
+  oauth: "Sign-in was cancelled or could not be completed. Please try again.",
+  access_denied: "Access was denied by the sign-in provider.",
+  account_not_linked: "An account already exists with this email using a different sign-in method.",
 };
 
 export default function LoginPage() {
@@ -40,20 +40,14 @@ export default function LoginPage() {
     setSignup(q.get("mode") === "signup");
     setNextPath(safeNextPath(q.get("next"), "/workspace"));
     const err = q.get("error");
-    if (err) {
-      setMsg(ERROR_MESSAGES[err] || "Sign-in failed. Please try again.");
-    }
+    if (err) setMsg(ERROR_MESSAGES[err] || "Sign-in failed. Please try again.");
     api("config")
       .then(setCfg)
-      .catch((e) => setMsg(e.message));
+      .catch(() => setMsg("Unable to reach the authentication service right now."));
   }, []);
 
   async function submit(provider, form) {
     if (busy) return;
-    if (provider && !cfg?.providers?.[provider]) {
-      setMsg(`${provider === "google" ? "Google" : "GitHub"} OAuth credentials need to be configured on the server.`);
-      return;
-    }
     setBusy(true);
     setMsg("");
     try {
@@ -71,10 +65,6 @@ export default function LoginPage() {
         location.assign(dest.href);
         return;
       }
-      if (signup && cfg?.providers?.emailVerification && !data.token) {
-        setMsg("Account created! Check your email inbox for the verification link.");
-        return;
-      }
       location.assign(nextPath);
     } catch (e) {
       setMsg(e.message);
@@ -82,6 +72,8 @@ export default function LoginPage() {
       setBusy(false);
     }
   }
+
+  const ready = cfg ? Boolean(cfg.ready) : true;
 
   return (
     <main className="loginScreen">
@@ -99,98 +91,84 @@ export default function LoginPage() {
         <h1>{signup ? "Create your account" : "Sign in to WingOS"}</h1>
         <p>
           {signup
-            ? "Launch your Debug Studio, Fullscreen Browser, and YouTube Media Hub."
-            : "Access your projects, saved reports, and connected developer tools."}
+            ? "Add your website or localhost URL and start debugging with AI."
+            : "Sign in to open your projects and diagnostic reports."}
         </p>
 
         <button
           className="btn secondary full"
-          disabled={busy || !cfg?.ready || !cfg?.providers?.google}
+          disabled={busy || !ready}
           onClick={() => submit("google")}
         >
           <GoogleIcon />
           Continue with Google
-          {cfg && !cfg.providers?.google && <small>Setup needed</small>}
         </button>
 
         <button
           className="btn secondary full"
-          disabled={busy || !cfg?.ready || !cfg?.providers?.github}
+          disabled={busy || !ready}
           onClick={() => submit("github")}
         >
           <GitHubIcon />
           Continue with GitHub
-          {cfg && !cfg.providers?.github && <small>Setup needed</small>}
         </button>
 
-        {cfg?.ready && cfg.providers?.email && (
-          <>
-            <div className="or">or use email</div>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                submit(null, e.currentTarget);
-              }}
-            >
-              {signup && (
-                <label>
-                  Full name
-                  <input
-                    name="name"
-                    placeholder="Your name"
-                    autoComplete="name"
-                    maxLength={80}
-                    required
-                  />
-                </label>
-              )}
-              <label>
-                Email
-                <input
-                  name="email"
-                  type="email"
-                  autoComplete="email"
-                  placeholder="you@company.com"
-                  required
-                />
-              </label>
-              <label>
-                Password
-                <span className="pass">
-                  <input
-                    name="password"
-                    type={show ? "text" : "password"}
-                    autoComplete={signup ? "new-password" : "current-password"}
-                    minLength={signup ? 8 : 1}
-                    maxLength={128}
-                    placeholder={signup ? "8 characters or more" : "Enter password"}
-                    required
-                  />
-                  <button
-                    type="button"
-                    aria-label="Show or hide password"
-                    className="icon"
-                    onClick={() => setShow(!show)}
-                  >
-                    {show ? <EyeOff /> : <Eye />}
-                  </button>
-                </span>
-              </label>
-              <button disabled={busy} className="btn full">
-                {busy ? "Please wait…" : signup ? "Create Account" : "Sign In"}
-                <ArrowRight size={16} />
+        <div className="or">or use email</div>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            submit(null, e.currentTarget);
+          }}
+        >
+          {signup && (
+            <label>
+              Full name
+              <input
+                name="name"
+                placeholder="Your name"
+                autoComplete="name"
+                maxLength={80}
+                required
+              />
+            </label>
+          )}
+          <label>
+            Email
+            <input
+              name="email"
+              type="email"
+              autoComplete="email"
+              placeholder="you@company.com"
+              required
+            />
+          </label>
+          <label>
+            Password
+            <span className="pass">
+              <input
+                name="password"
+                type={show ? "text" : "password"}
+                autoComplete={signup ? "new-password" : "current-password"}
+                minLength={signup ? 8 : 1}
+                maxLength={128}
+                placeholder={signup ? "8 characters or more" : "Enter password"}
+                required
+              />
+              <button
+                type="button"
+                aria-label="Show or hide password"
+                className="icon"
+                onClick={() => setShow(!show)}
+              >
+                {show ? <EyeOff /> : <Eye />}
               </button>
-            </form>
-          </>
-        )}
-
-        {cfg && !cfg.ready && (
-          <div className="alert" role="alert">
-            <strong>Hosted setup incomplete.</strong> Missing:{" "}
-            {(cfg.missingAuth || []).join(", ")}. Once added to Render environment variables,
-            Google, GitHub, and email sign-in activate automatically.
-          </div>
-        )}
+            </span>
+          </label>
+          <button disabled={busy || !ready} className="btn full">
+            {busy ? "Please wait…" : signup ? "Create Account" : "Sign In"}
+            <ArrowRight size={16} />
+          </button>
+        </form>
 
         {msg && (
           <div className="alert" role="status">
@@ -210,10 +188,6 @@ export default function LoginPage() {
             {signup ? "Sign in" : "Create account"}
           </button>
         </div>
-
-        <a className="textLink" href="/integrations">
-          View auth &amp; API setup status <ArrowRight size={14} />
-        </a>
       </section>
     </main>
   );

@@ -27,6 +27,23 @@ const backend = spawn(process.execPath, serverArgs, {
   },
 });
 
+async function waitForBackend(url, timeoutMs = 15000) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    try {
+      const r = await fetch(url, { signal: AbortSignal.timeout(1000) });
+      if (r.ok) return true;
+    } catch {}
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  return false;
+}
+
+const backendReady = await waitForBackend(`${backendUrl}/health`);
+if (!backendReady) {
+  console.warn("[WingOS] Backend health check timed out; starting frontend anyway.");
+}
+
 const nextBin = existsSync(resolve(ROOT_DIR, "node_modules/next/dist/bin/next"))
   ? resolve(ROOT_DIR, "node_modules/next/dist/bin/next")
   : resolve(CLIENT_DIR, "node_modules/next/dist/bin/next");

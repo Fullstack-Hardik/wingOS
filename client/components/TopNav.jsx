@@ -4,19 +4,11 @@ import {
   Box,
   Compass,
   MonitorPlay,
-  Plug,
   LogOut,
   LogIn,
 } from "lucide-react";
 import { Brand } from "./Brand";
 import { api } from "../lib/api.mjs";
-
-const navItems = [
-  { href: "/workspace", label: "Studio", icon: Box },
-  { href: "/browser", label: "Browser", icon: Compass },
-  { href: "/youtube", label: "YouTube", icon: MonitorPlay },
-  { href: "/integrations", label: "Integrations", icon: Plug },
-];
 
 export function TopNav({ active = "", user = null, right = null }) {
   const [busy, setBusy] = useState(false);
@@ -36,17 +28,19 @@ export function TopNav({ active = "", user = null, right = null }) {
     <header className="topNav">
       <div className="topNavInner">
         <Brand />
-        <nav className="branchNav" aria-label="WingOS branches">
-          {navItems.map(({ href, label, icon: Icon }) => (
-            <a
-              key={href}
-              href={href}
-              className={active === label.toLowerCase() ? "active" : ""}
-            >
-              <Icon size={15} />
-              <span>{label}</span>
-            </a>
-          ))}
+        <nav className="branchNav" aria-label="Navigation">
+          <a href="/workspace" className={active === "studio" ? "active" : ""}>
+            <Box size={15} />
+            <span>Projects</span>
+          </a>
+          <a href="/browser" className={active === "browser" ? "active" : ""} title="Side tool: Browser">
+            <Compass size={15} />
+            <span>Browser</span>
+          </a>
+          <a href="/youtube" className={active === "youtube" ? "active" : ""} title="Side tool: YouTube">
+            <MonitorPlay size={15} />
+            <span>YouTube</span>
+          </a>
         </nav>
         <div className="topNavRight">
           {right}

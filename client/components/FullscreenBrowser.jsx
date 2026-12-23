@@ -558,9 +558,8 @@ export default function FullscreenBrowser({ initialUrl = "" }) {
 
               {!engine?.available && (
                 <div className="fsSetupNote">
-                  <strong>Cloud Chromium setup:</strong> Set <code>BROWSER_WS_ENDPOINT</code> on
-                  Render for live streamed Chromium. Locally Chrome works automatically via
-                  Playwright.
+                  Cloud browser streaming is currently unavailable on this server. URLs open in a
+                  dedicated fullscreen standalone window instead.
                 </div>
               )}
 

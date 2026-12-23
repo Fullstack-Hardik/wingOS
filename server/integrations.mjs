@@ -334,8 +334,8 @@ export async function askGroqDualAgent({ question, summary, includeNews = false,
     throw Error("Configure GROQ_PLANNER_API_KEY and GROQ_WRITER_API_KEY on the server.");
   }
 
-  const plannerModel = env.GROQ_PLANNER_MODEL?.trim() || "llama-3.3-70b-versatile";
-  const writerModel = env.GROQ_WRITER_MODEL?.trim() || "llama-3.3-70b-versatile";
+  const plannerModel = env.GROQ_PLANNER_MODEL?.trim() || "openai/gpt-oss-120b";
+  const writerModel = env.GROQ_WRITER_MODEL?.trim() || "qwen/qwen3.8-27b";
 
   let newsContext = null;
   if (includeNews && env.RAPIDAPI_KEY) {

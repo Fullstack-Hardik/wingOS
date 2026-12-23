@@ -224,9 +224,36 @@ export default function Workspace({ project, onExit, providers = {} }) {
     } catch {}
   }, [project.id]);
 
+  // Automatically inspect the project URL once when opening a project with no evidence yet.
   useEffect(() => {
     loadReports();
   }, [loadReports]);
+
+  useEffect(() => {
+    if (!page && !network.length && !busy) {
+      api("analyze/url", { url: project.url })
+        .then((data) => {
+          setPage(data);
+          setNetwork((n) =>
+            n.length
+              ? n
+              : [
+                  {
+                    ...requestRow({
+                      url: data.url,
+                      method: "GET",
+                      status: data.status,
+                      ms: data.ms,
+                    }),
+                    source: "Auto Inspect",
+                  },
+                ],
+          );
+        })
+        .catch(() => {});
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project.id]);
 
   function analyzeServerUrl() {
     return run("Analyzing URL, HTML SEO & security headers", async () => {
@@ -492,9 +519,8 @@ export default function Workspace({ project, onExit, providers = {} }) {
         ))}
         <div className="railTail">
           <div className="railBranchLinks">
-            <a href="/browser">↗ Browser Branch</a>
-            <a href="/youtube">↗ YouTube Branch</a>
-            <a href="/integrations">↗ API Status</a>
+            <a href="/browser">↗ Browser tool</a>
+            <a href="/youtube">↗ YouTube tool</a>
           </div>
         </div>
       </aside>
@@ -541,10 +567,10 @@ export default function Workspace({ project, onExit, providers = {} }) {
           <div className="flow">
             <div className="surface pad startRow">
               <div>
-                <h2>Run diagnostics on {project.name}</h2>
+                <h2>Inspect {project.name}</h2>
                 <p>
-                  Built-in HTML SEO &amp; header check, API runner, HAR import, Groq Planner → Writer
-                  AI, and separate fullscreen Browser branch.
+                  Analyze HTTP responses, HTML SEO metadata, security headers, API endpoints,
+                  and ask Wing AI to explain errors.
                 </p>
               </div>
               <div className="row gap wrap">
@@ -691,18 +717,17 @@ export default function Workspace({ project, onExit, providers = {} }) {
               )}
             </form>
 
-            {/* RapidAPI Hub - Postman (`postman6.p.rapidapi.com`) */}
+            {/* API Collection Proxy */}
             <form onSubmit={runRapidPostman} className="surface pad flow">
               <div className="row spread stack">
                 <div>
-                  <h3>RapidAPI Hub — Postman (`postman6.p.rapidapi.com`)</h3>
+                  <h3>API Collection Proxy</h3>
                   <p className="hint">
-                    Connected using your shared server-side <code>RAPIDAPI_KEY</code>. Run any
-                    endpoint path on your RapidAPI Postman Hub host.
+                    Send requests through the API proxy endpoint.
                   </p>
                 </div>
                 <span className={"statusPill " + (providers.postman ? "ok" : "warn")}>
-                  {providers.postman ? "RapidAPI Connected" : "Set RAPIDAPI_KEY"}
+                  {providers.postman ? "Connected" : "Unavailable"}
                 </span>
               </div>
               <div className="row gap requestBar">
@@ -977,17 +1002,14 @@ export default function Workspace({ project, onExit, providers = {} }) {
             <section className="surface pad flow">
               <div className="row spread stack">
                 <div>
-                  <h2>Groq Dual-Agent AI (Planner → Writer)</h2>
+                  <h2>Wing AI Diagnosis</h2>
                   <p className="hint">
-                    Planner analyzes telemetry first, then Writer creates your final fix guide.
+                    Analyzes your URL telemetry and errors first, then writes a step-by-step fix
+                    guide.
                   </p>
                 </div>
                 <span className={"statusPill " + (providers.ai ? "ok" : "warn")}>
-                  {providers.groqPlanner && providers.groqWriter
-                    ? "Planner + Writer Ready"
-                    : providers.ai
-                      ? "Partial Groq Key"
-                      : "Set Groq Keys"}
+                  {providers.ai ? "Wing AI Ready" : "Unavailable"}
                 </span>
               </div>
 
@@ -996,7 +1018,7 @@ export default function Workspace({ project, onExit, providers = {} }) {
                   <div className="row spread stack">
                     <strong>{m.question}</strong>
                     <span className="mono dim">
-                      Groq Dual-Agent{m.newsUsed ? ` · ${m.newsUsed} news headlines` : ""}
+                      Wing AI{m.newsUsed ? ` · ${m.newsUsed} news refs` : ""}
                     </span>
                   </div>
                   {m.plan && (
@@ -1026,7 +1048,7 @@ export default function Workspace({ project, onExit, providers = {} }) {
                       disabled={!providers.news}
                       onChange={(e) => setIncludeNews(e.target.checked)}
                     />
-                    Include live World &amp; Tech news context (RapidAPI)
+                    Include live World &amp; Tech news context
                   </label>
                   <input
                     value={newsQuery}
@@ -1052,8 +1074,7 @@ export default function Workspace({ project, onExit, providers = {} }) {
                     <Newspaper size={18} className="orange" /> Daily World &amp; Tech News Feed
                   </h3>
                   <p className="hint">
-                    Powered by <code>real-time-news-data.p.rapidapi.com</code> to keep Wing AI grounded
-                    with current daily &amp; random world/tech headlines.
+                    Live world and tech headlines to add up-to-date context to Wing AI.
                   </p>
                 </div>
                 <div className="row gap wrap">

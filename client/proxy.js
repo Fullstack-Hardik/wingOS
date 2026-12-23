@@ -77,6 +77,5 @@ export const config = {
     "/login",
     "/browser",
     "/youtube",
-    "/integrations",
   ],
 };

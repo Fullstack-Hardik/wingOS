@@ -159,15 +159,10 @@ export default function YouTubeHub() {
           </div>
           <div className="statusStack">
             <span className={"statusPill " + (ytDataReady ? "ok" : "warn")}>
-              Data API: {ytDataReady ? "Connected" : "Key needed"}
+              Search: {ytDataReady ? "Active" : "Offline"}
             </span>
             <span className={"statusPill " + (ytDlReady ? "ok" : "warn")}>
-              Download API:{" "}
-              {ytDlReady
-                ? "Connected"
-                : ytDlKeySaved
-                  ? "Key saved · Add URL"
-                  : "Key needed"}
+              Downloads: {ytDlReady ? "Active" : "Pending"}
             </span>
           </div>
         </div>
@@ -309,10 +304,8 @@ export default function YouTubeHub() {
                 <Maximize2 size={36} className="orange" />
                 <h2>Search or paste a video link</h2>
                 <p>
-                  YouTube search uses your connected YouTube Data API v3 key. Download links use
-                  your saved <code>YOUTUBE_DOWNLOAD_API_KEY</code> (just add{" "}
-                  <code>YOUTUBE_DOWNLOAD_API_URL</code> with <code>{"{ID}"}</code> for your exact
-                  downloader endpoint).
+                  Search YouTube or paste any video URL/ID to watch in theater mode and manage your
+                  queue.
                 </p>
               </div>
             )}

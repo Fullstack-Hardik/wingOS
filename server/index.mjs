@@ -174,15 +174,19 @@ const server = createServer(async (req, res) => {
     const browserEngine = await getBrowserEngineStatus();
     return sendJson(res, {
       ready,
-      dbMode,
-      missingAuth,
-      origin,
       googleSearchEngineId,
       providers: {
-        ...providers,
+        google: providers.google,
+        github: providers.github,
+        email: providers.email,
+        ai: providers.ai,
+        news: providers.news,
+        postman: providers.postman,
+        youtubeData: providers.youtubeData,
+        youtubeDownloadReady: providers.youtubeDownloadReady,
         browserEngine: browserEngine.available,
       },
-      browserEngine,
+      browserEngine: { available: browserEngine.available },
     });
   }
 

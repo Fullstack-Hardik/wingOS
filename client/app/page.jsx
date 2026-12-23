@@ -3,30 +3,53 @@ import { useState, useEffect } from "react";
 import {
   ArrowRight,
   ArrowUpRight,
-  Compass,
   Menu,
   X,
   SquareTerminal,
   Waypoints,
   FolderCode,
   Sparkles,
-  MonitorPlay,
-  ChevronRight,
   ShieldCheck,
   Send,
-  Plug,
+  ChevronRight,
+  Compass,
+  MonitorPlay,
 } from "lucide-react";
 import { Brand, Backdrop } from "../components/Brand";
 import { Spotlight } from "../components/Spotlight";
 import { api } from "../lib/api.mjs";
 
-const studioFeatures = [
-  [Send, "API & Postman", "Run GET/POST/PUT/DELETE requests (no CORS proxy) and call your RapidAPI Postman Hub (`postman6.p.rapidapi.com`)."],
-  [ShieldCheck, "SEO & Security", "Built-in server-side HTML SEO audit and security headers check — zero extra API keys needed."],
-  [Waypoints, "Network & HAR", "Inspect live requests or import Chrome HAR captures up to 10 MB with automatic secret scrubbing."],
-  [SquareTerminal, "Console Bridge", "Capture runtime errors, warnings, and unhandled rejections from local dev apps or paste stack traces."],
-  [FolderCode, "Source Mapping", "Scan local folders or public GitHub repositories to match errors to Express, Fastify & Next.js handlers."],
-  [Sparkles, "Groq Dual-Agent AI", "Planner + Writer dual Groq pipeline grounded with real-time World & Tech news context."],
+const features = [
+  [
+    ShieldCheck,
+    "URL & SEO Diagnostics",
+    "Inspect any live or localhost URL for status codes, latency, HTML metadata, heading structure, missing alt tags, and security headers.",
+  ],
+  [
+    Send,
+    "API Endpoint Testing",
+    "Test GET, POST, PUT, PATCH, and DELETE routes with custom headers and JSON bodies — directly from the browser or bypassing CORS.",
+  ],
+  [
+    Waypoints,
+    "Network & HAR Analysis",
+    "Import Chrome HAR captures or trace live requests to pinpoint failing, slow, or blocked endpoints with automatic redaction.",
+  ],
+  [
+    SquareTerminal,
+    "Console & Runtime Errors",
+    "Capture runtime errors, warnings, and unhandled rejections from development builds or paste stack traces for instant triage.",
+  ],
+  [
+    FolderCode,
+    "Code-to-Error Mapping",
+    "Scan local folders or public GitHub repositories to trace failing API paths straight to Express, Fastify, and Next.js route handlers.",
+  ],
+  [
+    Sparkles,
+    "Wing AI Diagnosis",
+    "Dual-agent AI analyzes your site telemetry and errors to separate facts from hypotheses and generate step-by-step fixes.",
+  ],
 ];
 
 export default function HomePage() {
@@ -47,10 +70,9 @@ export default function HomePage() {
       <header className="nav">
         <Brand />
         <nav className={menu ? "open" : ""}>
-          <a onClick={() => setMenu(false)} href="#studio">Debug Studio</a>
-          <a onClick={() => setMenu(false)} href="/browser">Browser</a>
-          <a onClick={() => setMenu(false)} href="/youtube">YouTube</a>
-          <a onClick={() => setMenu(false)} href="/integrations">Integrations</a>
+          <a onClick={() => setMenu(false)} href="#features">Features</a>
+          <a onClick={() => setMenu(false)} href="#workflow">How it works</a>
+          <a onClick={() => setMenu(false)} href="#tools">Tools</a>
         </nav>
         <div className="row actions">
           {!logged && (
@@ -59,7 +81,7 @@ export default function HomePage() {
             </a>
           )}
           <a className="btn light small" href={studioUrl}>
-            {logged ? "Open Studio" : "Sign up"} <ArrowUpRight size={15} />
+            {logged ? "Open Projects" : "Sign up"} <ArrowUpRight size={15} />
           </a>
           <button
             className="icon menu"
@@ -73,72 +95,40 @@ export default function HomePage() {
       </header>
 
       <section className="hero">
-        <a className="eyebrow" href="/integrations">
-          <span className="tinyDot" /> WingOS Platform <span className="sep" /> Check connected APIs{" "}
+        <a className="eyebrow" href="#features">
+          <span className="tinyDot" /> AI Web Debugging Workspace <span className="sep" /> See features{" "}
           <ChevronRight size={14} />
         </a>
         <h1>
-          Build, debug &amp; browse
+          Inspect any URL.
           <br />
-          <em>without limits.</em>
+          <em>Fix every error with AI.</em>
         </h1>
         <p>
-          Two dedicated branches in one platform: a production-grade Developer Debug Studio
-          <br className="wide" /> and a separate Fullscreen Chromium Browser &amp; YouTube Media Hub.
+          Add your website or localhost app to analyze responses, SEO, security headers,
+          <br className="wide" /> network failures, and source code — explained clearly by Wing AI.
         </p>
         <div className="row ctas">
           <a className="btn" href={studioUrl}>
-            Launch Debug Studio <ArrowRight size={17} />
+            {logged ? "Go to Projects" : "Start Debugging"} <ArrowRight size={17} />
           </a>
-          <a href="/browser" className="btn secondary">
-            <Compass size={16} /> Open Fullscreen Browser
-          </a>
+          {!logged && (
+            <a href="/login" className="btn secondary">
+              Log in
+            </a>
+          )}
         </div>
       </section>
 
-      {/* Two distinct WingOS branches showcase */}
-      <section className="block branchCards">
-        <a href={studioUrl} className="surface pad branchCard">
-          <Spotlight size={380} />
-          <div className="label">Branch 01 · Developer Platform</div>
-          <h3>
-            Debug <em>Studio</em>
-          </h3>
-          <p>
-            Manage real localhost, staging, and production projects. Run API tests with RapidAPI
-            Postman, built-in SEO &amp; security checks, source route matching, saved reports, and
-            Groq Planner → Writer AI with live World &amp; Tech news.
-          </p>
-          <span className="textLink orange">
-            Open Studio <ArrowRight size={15} />
-          </span>
-        </a>
-
-        <a href="/browser" className="surface pad branchCard">
-          <Spotlight size={380} />
-          <div className="label">Branch 02 · Separate Media &amp; Web</div>
-          <h3>
-            Browser &amp; <em>YouTube</em>
-          </h3>
-          <p>
-            Completely independent from the analyzer. Browse the real web inside a fullscreen live
-            Chromium canvas (no iframe) and search, play, queue, and download YouTube videos.
-          </p>
-          <span className="textLink orange">
-            Open Browser &amp; Media <ArrowRight size={15} />
-          </span>
-        </a>
-      </section>
-
-      <section className="block" id="studio">
+      <section className="block" id="features">
         <div className="label">
-          <Plug size={15} /> Studio Capabilities
+          <Sparkles size={15} /> Core Platform
         </div>
         <h2>
-          Engineered for <em>real teams.</em>
+          Everything you need to <em>debug faster.</em>
         </h2>
         <div className="features">
-          {studioFeatures.map(([Icon, title, text]) => (
+          {features.map(([Icon, title, text]) => (
             <a href={studioUrl} key={title}>
               <Spotlight size={330} />
               <Icon size={24} className="orange" />
@@ -150,26 +140,51 @@ export default function HomePage() {
         </div>
       </section>
 
-      <section className="block twocol">
+      <section className="block twocol" id="workflow">
         <div>
           <div className="label">
-            <MonitorPlay size={15} /> Separate Media Branch
+            <Waypoints size={15} /> How it works
           </div>
           <h2>
-            Real web &amp; <em>media tools.</em>
+            From URL to <em>root cause.</em>
           </h2>
         </div>
         <div className="flow">
           <p>
-            The Browser and YouTube tools live on dedicated routes (<code>/browser</code> and{" "}
-            <code>/youtube</code>) so they never clutter your debugging workspace.
+            <strong>1. Add your project URL</strong> — paste a production HTTPS site or local dev
+            server like <code>http://localhost:5173</code>.
+          </p>
+          <p>
+            <strong>2. Run full inspection</strong> — WingOS checks status, latency, SEO metadata,
+            security headers, API endpoints, and optional source code routes.
+          </p>
+          <p>
+            <strong>3. Ask Wing AI</strong> — get a prioritized investigation plan and clear fix
+            instructions based on your real error evidence.
+          </p>
+        </div>
+      </section>
+
+      <section className="block twocol" id="tools">
+        <div>
+          <div className="label">
+            <Compass size={15} /> Side Utilities
+          </div>
+          <h2>
+            Built-in <em>developer tools.</em>
+          </h2>
+        </div>
+        <div className="flow">
+          <p>
+            Quick access to a fullscreen web browser and YouTube utility player alongside your
+            workspace.
           </p>
           <div className="row gap wrap">
-            <a className="btn small" href="/browser">
-              <Compass size={15} /> Launch Fullscreen Browser
+            <a className="btn small secondary" href="/browser">
+              <Compass size={15} /> Browser
             </a>
             <a className="btn small secondary" href="/youtube">
-              <MonitorPlay size={15} /> Open YouTube Hub
+              <MonitorPlay size={15} /> YouTube
             </a>
           </div>
         </div>
@@ -178,8 +193,8 @@ export default function HomePage() {
       <footer>
         <Brand />
         <span>© 2026 WingOS</span>
-        <a className="textLink" href="/integrations">
-          System Integrations <ArrowUpRight size={16} />
+        <a className="textLink" href={studioUrl}>
+          {logged ? "Open Workspace" : "Create Account"} <ArrowUpRight size={16} />
         </a>
       </footer>
     </main>
