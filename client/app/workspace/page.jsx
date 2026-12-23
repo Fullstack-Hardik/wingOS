@@ -1,0 +1,354 @@
+"use client";
+import { useState, useEffect, useRef } from "react";
+import {
+  ArrowRight,
+  Plus,
+  Box,
+  Trash2,
+  X,
+  Globe,
+  Pencil,
+  Search,
+  Compass,
+  MonitorPlay,
+} from "lucide-react";
+import { Backdrop } from "../../components/Brand";
+import { TopNav } from "../../components/TopNav";
+import { api } from "../../lib/api.mjs";
+import { target } from "../../lib/inspect.mjs";
+import { Spotlight } from "../../components/Spotlight";
+import Workspace from "../../components/Workspace";
+
+export default function ProjectsPage() {
+  const [data, setData] = useState(null);
+  const [active, setActive] = useState(null);
+  const [editing, setEditing] = useState(null);
+  const [filterText, setFilterText] = useState("");
+  const [envFilter, setEnvFilter] = useState("all");
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false);
+  const modal = useRef(null);
+
+  useEffect(() => {
+    api("projects")
+      .then((res) => {
+        setData(res);
+        const pid = new URLSearchParams(location.search).get("project");
+        if (pid) {
+          const found = res.projects.find((p) => p.id === pid);
+          if (found) setActive(found);
+        }
+      })
+      .catch((e) => {
+        if (e.status === 401 || /sign in/i.test(e.message)) {
+          location.replace("/login?next=/workspace");
+        } else {
+          setMsg(e.message);
+        }
+      });
+  }, []);
+
+  function openProject(p) {
+    setActive(p);
+    const u = new URL(location.href);
+    u.searchParams.set("project", p.id);
+    history.replaceState({}, "", u.pathname + u.search);
+  }
+
+  function exitProject() {
+    setActive(null);
+    const u = new URL(location.href);
+    u.searchParams.delete("project");
+    history.replaceState({}, "", u.pathname);
+  }
+
+  function openCreateModal() {
+    setEditing(null);
+    setMsg("");
+    modal.current.showModal();
+  }
+
+  function openEditModal(p) {
+    setEditing(p);
+    setMsg("");
+    modal.current.showModal();
+  }
+
+  async function saveProject(e) {
+    e.preventDefault();
+    const form = e.currentTarget;
+    setBusy(true);
+    setMsg("");
+    try {
+      const fields = new FormData(form);
+      const url = target(fields.get("url"));
+      if (new URL(url).origin === location.origin) {
+        throw Error("Use a separate app or port from WingOS itself.");
+      }
+      const payload = {
+        name: String(fields.get("name") || "").trim(),
+        url,
+        repo: String(fields.get("repo") || "").trim(),
+        envType: String(fields.get("envType") || "local"),
+        description: String(fields.get("description") || "").trim(),
+        authorized: editing ? true : fields.has("allowed"),
+      };
+      if (editing) {
+        const updated = await api(`projects/${editing.id}`, payload, "PATCH");
+        setData((prev) => ({
+          ...prev,
+          projects: prev.projects.map((x) => (x.id === updated.id ? updated : x)),
+        }));
+        modal.current.close();
+      } else {
+        const created = await api("projects", payload, "POST");
+        setData((prev) => ({ ...prev, projects: [created, ...prev.projects] }));
+        form.reset();
+        modal.current.close();
+        openProject(created);
+      }
+    } catch (err) {
+      setMsg(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove(p) {
+    if (!confirm(`Delete project “${p.name}” and its saved snapshots?`)) return;
+    try {
+      await api("projects/" + p.id, null, "DELETE");
+      setData((prev) => ({
+        ...prev,
+        projects: prev.projects.filter((x) => x.id !== p.id),
+      }));
+    } catch (err) {
+      setMsg(err.message);
+    }
+  }
+
+  if (active && data) {
+    return (
+      <Workspace
+        project={active}
+        onExit={exitProject}
+        providers={data.providers || {}}
+      />
+    );
+  }
+
+  const filtered = (data?.projects || []).filter((p) => {
+    const matchEnv = envFilter === "all" || (p.envType || "local") === envFilter;
+    const q = filterText.toLowerCase();
+    const matchQ =
+      !q ||
+      p.name.toLowerCase().includes(q) ||
+      p.url.toLowerCase().includes(q) ||
+      (p.repo || "").toLowerCase().includes(q);
+    return matchEnv && matchQ;
+  });
+
+  return (
+    <main className="projectList">
+      <Backdrop />
+      <TopNav active="studio" user={data?.user} />
+
+      <section className="projectPanel">
+        {msg && !modal.current?.open && (
+          <div className="alert" role="alert">
+            {msg}
+          </div>
+        )}
+
+        {!data ? (
+          <p className="dim">{msg ? "" : "Opening your WingOS Studio…"}</p>
+        ) : (
+          <>
+            <div className="row spread gap stack">
+              <div>
+                <div className="label">
+                  <Box size={15} /> WingOS Debug Studio
+                </div>
+                <h1>Projects</h1>
+              </div>
+              <div className="row gap wrap">
+                <a href="/browser" className="btn small secondary">
+                  <Compass size={15} /> Browser
+                </a>
+                <a href="/youtube" className="btn small secondary">
+                  <MonitorPlay size={15} /> YouTube
+                </a>
+                <button className="btn" onClick={openCreateModal}>
+                  <Plus size={17} /> New Project
+                </button>
+              </div>
+            </div>
+
+            {data.projects.length > 0 && (
+              <div className="projectFilters row spread gap stack">
+                <div className="searchBox">
+                  <Search size={15} className="dim" />
+                  <input
+                    placeholder="Search projects, URLs, or repos…"
+                    value={filterText}
+                    onChange={(e) => setFilterText(e.target.value)}
+                  />
+                </div>
+                <div className="row gap wrap">
+                  {["all", "local", "staging", "production"].map((env) => (
+                    <button
+                      key={env}
+                      className={"pillBtn " + (envFilter === env ? "active" : "")}
+                      onClick={() => setEnvFilter(env)}
+                    >
+                      {env === "all" ? "All" : env}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {!data.projects.length ? (
+              <div className="empty">
+                <Globe size={38} className="orange" />
+                <h2>Register your first app or API.</h2>
+                <p>
+                  Add a localhost server (like <code>http://localhost:5173</code>) or a production
+                  HTTPS URL. Run SEO audits, test Postman collections, inspect errors, and map
+                  code routes.
+                </p>
+                <button className="btn" style={{ marginTop: 22 }} onClick={openCreateModal}>
+                  <Plus size={16} /> Create Project
+                </button>
+              </div>
+            ) : !filtered.length ? (
+              <p className="hint" style={{ marginTop: 24 }}>
+                No projects match your current filter.
+              </p>
+            ) : (
+              <div className="libraryGrid">
+                {filtered.map((p) => (
+                  <article key={p.id}>
+                    <Spotlight size={320} />
+                    <button className="openProject" onClick={() => openProject(p)}>
+                      <div className="row gap">
+                        <Box className="orange" size={22} />
+                        <span className={"envBadge " + (p.envType || "local")}>
+                          {p.envType || "local"}
+                        </span>
+                      </div>
+                      <h3>{p.name}</h3>
+                      <p className="mono dim">{p.url}</p>
+                      {p.repo && <p className="mono dim" style={{ fontSize: 11 }}>{p.repo}</p>}
+                      <span className="textLink">
+                        Open studio <ArrowRight size={15} />
+                      </span>
+                    </button>
+                    <div className="cardActions">
+                      <button
+                        className="icon"
+                        aria-label={`Edit ${p.name}`}
+                        onClick={() => openEditModal(p)}
+                      >
+                        <Pencil size={15} />
+                      </button>
+                      <button
+                        className="icon"
+                        aria-label={`Delete ${p.name}`}
+                        onClick={() => remove(p)}
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+          </>
+        )}
+      </section>
+
+      <dialog
+        className="newProject"
+        ref={modal}
+        onClose={() => setMsg("")}
+        aria-label={editing ? "Edit project" : "New project"}
+      >
+        <div className="row spread">
+          <h2>{editing ? "Edit project" : "New project"}</h2>
+          <button
+            className="icon"
+            aria-label="Close"
+            onClick={() => modal.current.close()}
+          >
+            <X />
+          </button>
+        </div>
+        <p>Add your app URL (HTTPS or localhost) and optional GitHub repository.</p>
+        <form key={editing?.id || "new"} onSubmit={saveProject}>
+          <label>
+            Project name
+            <input
+              autoFocus
+              name="name"
+              required
+              maxLength={64}
+              defaultValue={editing?.name || ""}
+              placeholder="Acme API"
+            />
+          </label>
+          <label>
+            Website or localhost URL
+            <input
+              name="url"
+              required
+              maxLength={1800}
+              defaultValue={editing?.url || ""}
+              placeholder="http://localhost:5173"
+            />
+          </label>
+          <label>
+            Environment
+            <select name="envType" defaultValue={editing?.envType || "local"}>
+              <option value="local">Local (localhost / dev server)</option>
+              <option value="staging">Staging</option>
+              <option value="production">Production</option>
+            </select>
+          </label>
+          <label>
+            GitHub repository (optional)
+            <input
+              name="repo"
+              maxLength={160}
+              defaultValue={editing?.repo || ""}
+              placeholder="owner/repository"
+            />
+          </label>
+          <label>
+            Description (optional)
+            <input
+              name="description"
+              maxLength={240}
+              defaultValue={editing?.description || ""}
+              placeholder="Main storefront frontend & checkout API"
+            />
+          </label>
+          {!editing && (
+            <label className="check">
+              <input name="allowed" type="checkbox" required /> I own this app or have
+              permission to inspect it.
+            </label>
+          )}
+          {msg && (
+            <div className="alert" role="alert">
+              {msg}
+            </div>
+          )}
+          <button className="btn full" disabled={busy}>
+            {editing ? "Save Changes" : "Create Project"} <ArrowRight size={16} />
+          </button>
+        </form>
+      </dialog>
+    </main>
+  );
+}

@@ -6,30 +6,107 @@ import pg from "pg";
 import { betterAuth } from "better-auth";
 import { getMigrations } from "better-auth/db/migration";
 
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
 const env = process.env;
-export const origin = env.BETTER_AUTH_URL || "http://localhost:3000";
-const local =
-  !env.VERCEL && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
-const postgres = !!env.DATABASE_URL;
-const canMail = !!(env.RESEND_API_KEY && env.MAIL_FROM);
-export const ready =
-  local ||
-  !!(
-    postgres &&
-    env.BETTER_AUTH_SECRET?.length >= 32 &&
-    /^https:\/\/[^/]+$/.test(origin)
-  );
+const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
+const WINGOS_DIR = join(SERVER_DIR, ".wingos");
+const rawOrigin =
+  env.BETTER_AUTH_URL || env.CLIENT_ORIGIN || env.RENDER_EXTERNAL_URL || "http://localhost:3000";
+export const origin = rawOrigin.trim().replace(/\/+$/, "");
+
+const isHosted = Boolean(
+  env.VERCEL ||
+    env.RENDER ||
+    env.RENDER_EXTERNAL_URL ||
+    (env.NODE_ENV === "production" && /^https:\/\//i.test(origin)),
+);
+export const local =
+  !isHosted && /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(origin);
+
+const mongoUri =
+  env.MONGODB_URI ||
+  (/^mongodb(\+srv)?:\/\//i.test(env.DATABASE_URL || "")
+    ? env.DATABASE_URL
+    : "");
+const postgresUri =
+  env.DATABASE_URL && !/^mongodb(\+srv)?:\/\//i.test(env.DATABASE_URL)
+    ? env.DATABASE_URL
+    : "";
+
+export const dbMode = mongoUri
+  ? "mongodb"
+  : postgresUri
+    ? "postgres"
+    : local
+      ? "sqlite"
+      : "unconfigured";
+
+export const missingAuth = [];
+if (dbMode === "unconfigured") {
+  missingAuth.push("DATABASE_URL (Postgres) or MONGODB_URI (MongoDB)");
+}
+if (!local && !(env.BETTER_AUTH_SECRET && env.BETTER_AUTH_SECRET.length >= 32)) {
+  missingAuth.push("BETTER_AUTH_SECRET (minimum 32 characters)");
+}
+if (!local && !/^https:\/\/[^/]+$/i.test(origin)) {
+  missingAuth.push("BETTER_AUTH_URL (exact HTTPS origin, no trailing slash)");
+}
+export const ready = missingAuth.length === 0;
+
+export const trustedOrigins = (() => {
+  const list = new Set([origin]);
+  if (env.CLIENT_ORIGIN) list.add(env.CLIENT_ORIGIN.trim().replace(/\/+$/, ""));
+  if (local) {
+    try {
+      const u = new URL(origin);
+      const port = u.port ? ":" + u.port : "";
+      for (const h of ["localhost", "127.0.0.1", "[::1]"]) {
+        list.add(`${u.protocol}//${h}${port}`);
+      }
+    } catch {}
+  }
+  return [...list];
+})();
+
+export function isAllowedOrigin(reqOrigin) {
+  if (!reqOrigin) return false;
+  return trustedOrigins.includes(reqOrigin.replace(/\/+$/, ""));
+}
+
+export const googleSearchEngineId =
+  env.GOOGLE_SEARCH_ENGINE_ID?.trim() || "73a4d030d06bf404f";
+
 export const providers = {
-  google: !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET),
-  github: !!(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET),
-  email: local || canMail,
-  ai: !!(
-    env.GEMINI_API_KEY && /^[a-zA-Z0-9.-]{2,80}$/.test(env.GEMINI_MODEL || "")
+  // Auth
+  google: Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET),
+  github: Boolean(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET),
+  email: true,
+
+  // Groq Dual-Agent AI (Planner + Writer — NO Gemini)
+  groqPlanner: Boolean(env.GROQ_PLANNER_API_KEY),
+  groqWriter: Boolean(env.GROQ_WRITER_API_KEY),
+  ai: Boolean(env.GROQ_PLANNER_API_KEY || env.GROQ_WRITER_API_KEY),
+
+  // RapidAPI: Real-Time World/Tech News + Postman Hub
+  news: Boolean(env.RAPIDAPI_KEY),
+  postman: Boolean(env.RAPIDAPI_KEY),
+
+  // WingOS Browser: Google Programmable Search Engine (cx) + remote Chromium optional
+  googleSearch: Boolean(googleSearchEngineId),
+  browserWs: Boolean(env.BROWSER_WS_ENDPOINT),
+
+  // WingOS YouTube Branch
+  youtubeData: Boolean(env.YOUTUBE_DATA_API_KEY),
+  youtubeDownload: Boolean(env.YOUTUBE_DOWNLOAD_API_KEY),
+  youtubeDownloadReady: Boolean(
+    env.YOUTUBE_DOWNLOAD_API_KEY && env.YOUTUBE_DOWNLOAD_API_URL,
   ),
 };
 
 function devSecret() {
-  const file = ".wingos/auth-secret";
+  mkdirSync(WINGOS_DIR, { recursive: true, mode: 0o700 });
+  const file = join(WINGOS_DIR, "auth-secret");
   try {
     writeFileSync(file, randomBytes(48).toString("base64url"), {
       flag: "wx",
@@ -38,71 +115,29 @@ function devSecret() {
   } catch (err) {
     if (err.code !== "EEXIST") throw err;
   }
-  return readFileSync(file, "utf8");
-}
-async function sendVerificationEmail({ user, url }) {
-  const response = await fetch("https://api.resend.com/emails", {
-    method: "POST",
-    signal: AbortSignal.timeout(8000),
-    headers: {
-      authorization: "Bearer " + env.RESEND_API_KEY,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({
-      from: env.MAIL_FROM,
-      to: [user.email],
-      subject: "Verify your WingOS account",
-      text:
-        "Verify your email to open WingOS.\n\n" +
-        url +
-        "\n\nIgnore this message if you did not request an account.",
-    }),
-  });
-  if (!response.ok) throw Error("Email delivery failed");
+  return readFileSync(file, "utf8").trim();
 }
 
-async function open(migrate) {
-  if (!ready)
-    throw Error("Configure the canonical URL, database and secret first");
-  if (local) mkdirSync(".wingos", { recursive: true, mode: 0o700 });
-  const secret = env.BETTER_AUTH_SECRET || devSecret();
-  const db = postgres
-    ? new pg.Pool({
-        connectionString: env.DATABASE_URL,
-        max: 4,
-        connectionTimeoutMillis: 5000,
-      })
-    : new DatabaseSync(".wingos/data.sqlite");
-  if (!postgres)
-    db.exec(
-      "PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;",
-    );
-  const options = {
-    database: db,
+function buildAuthOptions(databaseAdapter, secret) {
+  return {
+    database: databaseAdapter,
     appName: "WingOS",
     baseURL: origin,
     secret,
-    trustedOrigins: [origin],
+    trustedOrigins,
     emailAndPassword: {
-      enabled: providers.email,
-      minPasswordLength: 12,
+      enabled: true,
+      minPasswordLength: 8,
       maxPasswordLength: 128,
-      requireEmailVerification: !local,
+      requireEmailVerification: false,
     },
-    emailVerification:
-      !local && canMail
-        ? {
-            sendVerificationEmail,
-            sendOnSignUp: true,
-            autoSignInAfterVerification: true,
-          }
-        : undefined,
     socialProviders: {
       ...(providers.google
         ? {
             google: {
               clientId: env.GOOGLE_CLIENT_ID,
               clientSecret: env.GOOGLE_CLIENT_SECRET,
+              prompt: "select_account",
             },
           }
         : {}),
@@ -116,28 +151,219 @@ async function open(migrate) {
         : {}),
     },
     session: { expiresIn: 60 * 60 * 24 * 7, updateAge: 60 * 60 * 24 },
-    account: { encryptOAuthTokens: true, accountLinking: { enabled: false } },
+    account: {
+      encryptOAuthTokens: true,
+      accountLinking: {
+        enabled: true,
+        trustedProviders: ["google", "github"],
+      },
+    },
     advanced: {
       useSecureCookies: !local,
       ipAddress: { ipAddressHeaders: ["x-wingos-ip"] },
     },
-    rateLimit: { enabled: true, window: 60, max: 80, storage: "database" },
+    rateLimit: { enabled: true, window: 60, max: 120, storage: "database" },
   };
-  if (migrate || !postgres) {
-    const { runMigrations } = await getMigrations(options);
-    await runMigrations();
-    for (const sql of [
-      'CREATE TABLE IF NOT EXISTS wing_projects (id TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE, name TEXT NOT NULL, url TEXT NOT NULL, created BIGINT NOT NULL)',
-      "CREATE INDEX IF NOT EXISTS wing_owner ON wing_projects(owner,created)",
-      "CREATE TABLE IF NOT EXISTS wing_limits (id TEXT PRIMARY KEY, hits INTEGER NOT NULL, expires BIGINT NOT NULL)",
-    ]) {
-      if (postgres) await db.query(sql);
-      else db.exec(sql);
-    }
+}
+
+function normalizeProjectRow(row) {
+  if (!row) return null;
+  return {
+    id: row.id,
+    name: row.name,
+    url: row.url,
+    repo: row.repo || "",
+    envType: row.env_type || row.envType || "local",
+    description: row.description || "",
+    created: Number(row.created || Date.now()),
+    updated: Number(row.updated || row.created || Date.now()),
+  };
+}
+
+async function openMongo(secret) {
+  let mongodb, mongoAdapterMod;
+  try {
+    const mongoPkg = "mongodb";
+    const adapterPkg = "better-auth/adapters/mongodb";
+    mongodb = await import(/* webpackIgnore: true */ mongoPkg);
+    mongoAdapterMod = await import(/* webpackIgnore: true */ adapterPkg);
+  } catch {
+    throw Error(
+      "MongoDB driver not installed. Run `npm install mongodb` to use MONGODB_URI, or provide a Postgres DATABASE_URL.",
+    );
   }
-  // The same positional SQL works for both engines after rewriting bind markers.
+  const client = new mongodb.MongoClient(mongoUri, {
+    maxPoolSize: 8,
+    serverSelectionTimeoutMS: 5000,
+  });
+  await client.connect();
+  const dbName = env.MONGODB_DB || "wingos";
+  const mdb = client.db(dbName);
+  const projectsCol = mdb.collection("wing_projects");
+  const reportsCol = mdb.collection("wing_reports");
+  const limitsCol = mdb.collection("wing_limits");
+
+  await Promise.all([
+    projectsCol.createIndex({ owner: 1, created: -1 }),
+    projectsCol.createIndex({ id: 1 }, { unique: true }),
+    reportsCol.createIndex({ owner: 1, projectId: 1, created: -1 }),
+    reportsCol.createIndex({ id: 1 }, { unique: true }),
+    limitsCol.createIndex({ id: 1 }, { unique: true }),
+  ]);
+
+  const options = buildAuthOptions(
+    mongoAdapterMod.mongodbAdapter(mdb, { client }),
+    secret,
+  );
+
+  async function allow(bucket, key, max, seconds = 60, now = Date.now()) {
+    const id = createHmac("sha256", secret)
+      .update(bucket + "|" + key)
+      .digest("hex");
+    const existing = await limitsCol.findOne({ id });
+    if (!existing || existing.expires <= now) {
+      await limitsCol.updateOne(
+        { id },
+        { $set: { id, hits: 1, expires: now + seconds * 1000 } },
+        { upsert: true },
+      );
+      return 1 <= max;
+    }
+    const res = await limitsCol.findOneAndUpdate(
+      { id },
+      { $inc: { hits: 1 } },
+      { returnDocument: "after" },
+    );
+    if (Math.random() < 0.01) {
+      await limitsCol.deleteMany({ expires: { $lte: now } });
+    }
+    return (res?.hits ?? 1) <= max;
+  }
+
+  return {
+    allow,
+    auth: betterAuth(options),
+    projects: {
+      async list(owner) {
+        const docs = await projectsCol
+          .find({ owner })
+          .sort({ updated: -1, created: -1 })
+          .limit(100)
+          .toArray();
+        return docs.map(normalizeProjectRow);
+      },
+      async get(owner, id) {
+        const doc = await projectsCol.findOne({ owner, id });
+        return normalizeProjectRow(doc);
+      },
+      async create(owner, data) {
+        const count = await projectsCol.countDocuments({ owner });
+        if (count >= 100) return null;
+        const now = Date.now();
+        const doc = {
+          id: data.id,
+          owner,
+          name: data.name,
+          url: data.url,
+          repo: data.repo || "",
+          envType: data.envType || "local",
+          description: data.description || "",
+          created: now,
+          updated: now,
+        };
+        await projectsCol.insertOne(doc);
+        return normalizeProjectRow(doc);
+      },
+      async update(owner, id, patch) {
+        const updated = await projectsCol.findOneAndUpdate(
+          { owner, id },
+          { $set: { ...patch, updated: Date.now() } },
+          { returnDocument: "after" },
+        );
+        return normalizeProjectRow(updated);
+      },
+      async remove(owner, id) {
+        const res = await projectsCol.deleteOne({ owner, id });
+        if (res.deletedCount > 0) {
+          await reportsCol.deleteMany({ owner, projectId: id });
+        }
+        return res.deletedCount > 0;
+      },
+    },
+    reports: {
+      async list(owner, projectId) {
+        const docs = await reportsCol
+          .find({ owner, projectId })
+          .sort({ created: -1 })
+          .limit(30)
+          .toArray();
+        return docs.map((d) => ({
+          id: d.id,
+          projectId: d.projectId,
+          label: d.label,
+          summary: d.summary,
+          payload: d.payload,
+          created: Number(d.created),
+        }));
+      },
+      async create(owner, projectId, data) {
+        const count = await reportsCol.countDocuments({ owner, projectId });
+        if (count >= 50) return null;
+        const doc = {
+          id: data.id,
+          owner,
+          projectId,
+          label: data.label,
+          summary: data.summary,
+          payload: data.payload,
+          created: Date.now(),
+        };
+        await reportsCol.insertOne(doc);
+        return {
+          id: doc.id,
+          projectId: doc.projectId,
+          label: doc.label,
+          summary: doc.summary,
+          payload: doc.payload,
+          created: doc.created,
+        };
+      },
+      async remove(owner, projectId, id) {
+        const res = await reportsCol.deleteOne({ owner, projectId, id });
+        return res.deletedCount > 0;
+      },
+    },
+    close: () => client.close(),
+  };
+}
+
+async function openSql(migrate, secret) {
+  const isPostgres = dbMode === "postgres";
+  if (!isPostgres) mkdirSync(WINGOS_DIR, { recursive: true, mode: 0o700 });
+
+  const db = isPostgres
+    ? new pg.Pool({
+        connectionString: postgresUri,
+        max: 6,
+        connectionTimeoutMillis: 5000,
+      })
+    : new DatabaseSync(join(WINGOS_DIR, "data.sqlite"));
+
+  if (!isPostgres) {
+    db.exec(
+      "PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;",
+    );
+  }
+
+  const options = buildAuthOptions(db, secret);
+
+  async function execSql(sql) {
+    if (isPostgres) await db.query(sql);
+    else db.exec(sql);
+  }
+
   async function query(sql, args = []) {
-    if (postgres) return (await db.query(sql, args)).rows;
+    if (isPostgres) return (await db.query(sql, args)).rows;
     const params = [];
     const statement = sql.replace(/\$(\d+)/g, (_, i) => {
       params.push(args[Number(i) - 1]);
@@ -145,6 +371,48 @@ async function open(migrate) {
     });
     return db.prepare(statement).all(...params);
   }
+
+  if (migrate || !isPostgres) {
+    const { runMigrations } = await getMigrations(options);
+    await runMigrations();
+
+    for (const sql of [
+      'CREATE TABLE IF NOT EXISTS wing_projects (id TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE, name TEXT NOT NULL, url TEXT NOT NULL, created BIGINT NOT NULL)',
+      "CREATE INDEX IF NOT EXISTS wing_owner ON wing_projects(owner,created)",
+      "CREATE TABLE IF NOT EXISTS wing_limits (id TEXT PRIMARY KEY, hits INTEGER NOT NULL, expires BIGINT NOT NULL)",
+      'CREATE TABLE IF NOT EXISTS wing_reports (id TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE, project_id TEXT NOT NULL REFERENCES wing_projects(id) ON DELETE CASCADE, label TEXT NOT NULL, summary_json TEXT NOT NULL, payload_json TEXT NOT NULL, created BIGINT NOT NULL)',
+      "CREATE INDEX IF NOT EXISTS wing_reports_idx ON wing_reports(owner,project_id,created)",
+    ]) {
+      await execSql(sql);
+    }
+
+    const extraCols = [
+      ["repo", "TEXT DEFAULT ''"],
+      ["env_type", "TEXT DEFAULT 'local'"],
+      ["description", "TEXT DEFAULT ''"],
+      ["updated", "BIGINT DEFAULT 0"],
+    ];
+    if (isPostgres) {
+      for (const [col, def] of extraCols) {
+        await execSql(
+          `ALTER TABLE wing_projects ADD COLUMN IF NOT EXISTS ${col} ${def}`,
+        );
+      }
+    } else {
+      const existing = new Set(
+        db
+          .prepare("PRAGMA table_info(wing_projects)")
+          .all()
+          .map((c) => c.name),
+      );
+      for (const [col, def] of extraCols) {
+        if (!existing.has(col)) {
+          db.exec(`ALTER TABLE wing_projects ADD COLUMN ${col} ${def}`);
+        }
+      }
+    }
+  }
+
   async function allow(bucket, key, max, seconds = 60, now = Date.now()) {
     const id = createHmac("sha256", secret)
       .update(bucket + "|" + key)
@@ -153,32 +421,157 @@ async function open(migrate) {
       "INSERT INTO wing_limits(id,hits,expires) VALUES ($1,1,$2) ON CONFLICT(id) DO UPDATE SET hits=CASE WHEN wing_limits.expires<=$3 THEN 1 ELSE wing_limits.hits+1 END, expires=CASE WHEN wing_limits.expires<=$3 THEN $2 ELSE wing_limits.expires END RETURNING hits",
       [id, now + seconds * 1000, now],
     );
-    if (Math.random() < 0.01)
+    if (Math.random() < 0.01) {
       await query("DELETE FROM wing_limits WHERE expires<=$1", [now]);
+    }
     return row.hits <= max;
   }
+
   return {
     query,
     allow,
     auth: betterAuth(options),
-    close: () => (postgres ? db.end() : db.close()),
+    projects: {
+      async list(owner) {
+        const rows = await query(
+          "SELECT id,name,url,repo,env_type,description,created,updated FROM wing_projects WHERE owner=$1 ORDER BY updated DESC, created DESC LIMIT 100",
+          [owner],
+        );
+        return rows.map(normalizeProjectRow);
+      },
+      async get(owner, id) {
+        const [row] = await query(
+          "SELECT id,name,url,repo,env_type,description,created,updated FROM wing_projects WHERE owner=$1 AND id=$2",
+          [owner, id],
+        );
+        return normalizeProjectRow(row);
+      },
+      async create(owner, data) {
+        const now = Date.now();
+        const rows = await query(
+          "INSERT INTO wing_projects(id,owner,name,url,repo,env_type,description,created,updated) SELECT $1,$2,$3,$4,$5,$6,$7,$8,$8 WHERE (SELECT COUNT(*) FROM wing_projects WHERE owner=$2)<100 RETURNING id,name,url,repo,env_type,description,created,updated",
+          [
+            data.id,
+            owner,
+            data.name,
+            data.url,
+            data.repo || "",
+            data.envType || "local",
+            data.description || "",
+            now,
+          ],
+        );
+        return rows.length ? normalizeProjectRow(rows[0]) : null;
+      },
+      async update(owner, id, patch) {
+        const rows = await query(
+          "UPDATE wing_projects SET name=$1,url=$2,repo=$3,env_type=$4,description=$5,updated=$6 WHERE owner=$7 AND id=$8 RETURNING id,name,url,repo,env_type,description,created,updated",
+          [
+            patch.name,
+            patch.url,
+            patch.repo || "",
+            patch.envType || "local",
+            patch.description || "",
+            Date.now(),
+            owner,
+            id,
+          ],
+        );
+        return rows.length ? normalizeProjectRow(rows[0]) : null;
+      },
+      async remove(owner, id) {
+        const removed = await query(
+          "DELETE FROM wing_projects WHERE owner=$1 AND id=$2 RETURNING id",
+          [owner, id],
+        );
+        return removed.length > 0;
+      },
+    },
+    reports: {
+      async list(owner, projectId) {
+        const rows = await query(
+          "SELECT id,project_id,label,summary_json,payload_json,created FROM wing_reports WHERE owner=$1 AND project_id=$2 ORDER BY created DESC LIMIT 30",
+          [owner, projectId],
+        );
+        return rows.map((r) => ({
+          id: r.id,
+          projectId: r.project_id,
+          label: r.label,
+          summary: JSON.parse(r.summary_json || "{}"),
+          payload: JSON.parse(r.payload_json || "{}"),
+          created: Number(r.created),
+        }));
+      },
+      async create(owner, projectId, data) {
+        const now = Date.now();
+        const rows = await query(
+          "INSERT INTO wing_reports(id,owner,project_id,label,summary_json,payload_json,created) SELECT $1,$2,$3,$4,$5,$6,$7 WHERE (SELECT COUNT(*) FROM wing_reports WHERE owner=$2 AND project_id=$3)<50 RETURNING id,project_id,label,summary_json,payload_json,created",
+          [
+            data.id,
+            owner,
+            projectId,
+            data.label,
+            JSON.stringify(data.summary || {}),
+            JSON.stringify(data.payload || {}),
+            now,
+          ],
+        );
+        if (!rows.length) return null;
+        const r = rows[0];
+        return {
+          id: r.id,
+          projectId: r.project_id,
+          label: r.label,
+          summary: JSON.parse(r.summary_json || "{}"),
+          payload: JSON.parse(r.payload_json || "{}"),
+          created: Number(r.created),
+        };
+      },
+      async remove(owner, projectId, id) {
+        const rows = await query(
+          "DELETE FROM wing_reports WHERE owner=$1 AND project_id=$2 AND id=$3 RETURNING id",
+          [owner, projectId, id],
+        );
+        return rows.length > 0;
+      },
+    },
+    close: () => (isPostgres ? db.end() : db.close()),
   };
 }
-export function clientIP(request) {
-  // Never trust forwarded headers from clients on direct/local installations.
-  const ip = env.VERCEL
-    ? request.headers.get("x-vercel-forwarded-for")?.trim()
-    : "";
-  return ip && isIP(ip) ? ip : "127.0.0.1";
+
+async function open(migrate) {
+  if (!ready) {
+    throw Error("Configure missing auth settings: " + missingAuth.join(", "));
+  }
+  const secret = env.BETTER_AUTH_SECRET || devSecret();
+  if (dbMode === "mongodb") return openMongo(secret);
+  return openSql(migrate, secret);
 }
+
+export function clientIP(request) {
+  if (env.VERCEL) {
+    const ip = request.headers.get("x-vercel-forwarded-for")?.split(",")[0]?.trim();
+    return ip && isIP(ip) ? ip : "127.0.0.1";
+  }
+  if (env.RENDER || env.RENDER_EXTERNAL_URL || isHosted) {
+    for (const h of ["cf-connecting-ip", "true-client-ip", "x-forwarded-for"]) {
+      const candidate = request.headers.get(h)?.split(",")[0]?.trim();
+      if (candidate && isIP(candidate)) return candidate;
+    }
+  }
+  return "127.0.0.1";
+}
+
 export function database() {
-  if (!globalThis.wingDB)
+  if (!globalThis.wingDB) {
     globalThis.wingDB = open(false).catch((e) => {
       delete globalThis.wingDB;
       throw e;
     });
+  }
   return globalThis.wingDB;
 }
+
 export async function migrate() {
   const conn = await open(true);
   await conn.close();
