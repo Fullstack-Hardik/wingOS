@@ -178,6 +178,7 @@ export default function Workspace({
   project,
   onExit,
   demo = false,
+  temporary = false,
   ai = false,
 }) {
   const [page, showPage] = useState(null);
@@ -462,8 +463,8 @@ export default function Workspace({
           {demo ? (
             <>
               <span className="sampleFlag">Sample data</span>
-              <a className="btn small" href="/login?mode=signup">
-                Start <ArrowUpRight size={15} />
+              <a className="btn small" href="/inspect">
+                Inspect a URL <ArrowUpRight size={15} />
               </a>
             </>
           ) : (
@@ -480,7 +481,7 @@ export default function Workspace({
               }}
             >
               <ArrowLeft size={15} />
-              Projects
+              {temporary ? "New URL" : "Projects"}
             </button>
           )}
         </div>
@@ -509,7 +510,9 @@ export default function Workspace({
               ? "Demo mode"
               : linked
                 ? "Bridge connected"
-                : "Browser session"}
+                : temporary
+                  ? "Temporary session"
+                  : "Browser session"}
           </div>
           <p>
             {demo
@@ -906,7 +909,9 @@ export default function Workspace({
                 <p>
                   {demo
                     ? "Gemini is off for the sample. The results above are local checks."
-                    : "Gemini needs GEMINI_API_KEY and GEMINI_MODEL on the server. Local checks work without them."}
+                    : temporary
+                      ? "Temporary inspections use local checks. Cloud AI requires a configured account."
+                      : "Gemini needs GEMINI_API_KEY and GEMINI_MODEL on the server. Local checks work without them."}
                 </p>
               ) : (
                 <form className="flow" onSubmit={explain}>

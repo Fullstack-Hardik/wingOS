@@ -13,6 +13,10 @@ npm run dev
 
 Open [localhost:3000](http://localhost:3000), then **Start a project → Sign up → New project**. Try [the demo](http://localhost:3000/demo) without an account. Use another port for the app under test. Keep the hostname consistent with BETTER_AUTH_URL. By default, local email and password accounts use SQLite and a random secret under the ignored .wingos directory. Local registration does not verify email ownership. Keep local mode bound to loopback.
 
+## Temporary inspections
+
+Open [/inspect](https://windos-lovat.vercel.app/inspect) for a one-tab session without an account. The page accepts a project origin only through a user-submitted form. Opening it does not trigger a request to the target. Select Analyze URL or Open browser yourself. Temporary sessions have no access to saved projects or cloud AI. Export the report before closing the tab. The signed-in project API still checks the session and owner.
+
 ## First inspection
 
 1. Create a project using an HTTPS address or a localhost HTTP address, without login details, a query or a fragment. The account stores its name and URL.

@@ -3,7 +3,7 @@ export function proxy(request) {
   const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
   const dev = process.env.NODE_ENV === "development";
   // Only the workspace needs permission to connect to user-selected origins.
-  const app = request.nextUrl.pathname === "/workspace";
+  const app = ["/workspace", "/inspect"].includes(request.nextUrl.pathname);
   const targets = "https: http://localhost:* http://127.0.0.1:*";
   const csp = [
     "default-src 'self'",
@@ -27,4 +27,6 @@ export function proxy(request) {
   response.headers.set("Content-Security-Policy", csp);
   return response;
 }
-export const config = { matcher: ["/", "/workspace", "/demo", "/login"] };
+export const config = {
+  matcher: ["/", "/workspace", "/demo", "/login", "/inspect"],
+};

@@ -147,10 +147,15 @@ export default function Login() {
           </>
         )}
         {cfg && !cfg.ready && (
-          <p className="alert">
-            Hosted accounts need a database and authentication settings. The
-            demo is available below.
-          </p>
+          <>
+            <p className="alert">
+              Account setup is pending. You can inspect your app in a temporary
+              tab without saving a project.
+            </p>
+            <a className="btn full" href="/inspect">
+              Inspect a URL <ArrowRight size={16} />
+            </a>
+          </>
         )}
         {msg && (
           <div className="alert" role="status">

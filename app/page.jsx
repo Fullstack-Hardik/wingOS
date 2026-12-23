@@ -172,13 +172,18 @@ function Preview() {
 }
 export default function Home() {
   const [menu, setMenu] = useState(false),
-    [logged, setLogged] = useState(false);
+    [logged, setLogged] = useState(false),
+    [localOnly, setLocalOnly] = useState(false);
   useEffect(() => {
+    api("config")
+      .then((data) => setLocalOnly(!data.ready))
+      .catch(() => {});
     api("session")
       .then((data) => setLogged(data.active))
       .catch(() => {});
   }, []);
-  const start = logged ? "/workspace" : "/login?mode=signup";
+  const account = logged ? "/workspace" : "/login?mode=signup";
+  const start = localOnly ? "/inspect" : account;
   return (
     <main className="landing" id="home">
       <Backdrop />
@@ -201,7 +206,7 @@ export default function Home() {
               Log in
             </a>
           )}
-          <a className="btn light small" href={start}>
+          <a className="btn light small" href={account}>
             {logged ? "Workspace" : "Sign up"} <ArrowUpRight size={15} />
           </a>
           <button
@@ -230,7 +235,8 @@ export default function Home() {
         </p>
         <div className="row ctas">
           <a className="btn" href={start}>
-            Start a project <ArrowRight size={17} />
+            {localOnly ? "Inspect a URL" : "Start a project"}{" "}
+            <ArrowRight size={17} />
           </a>
           <a href="/demo" className="btn secondary">
             <Play size={14} fill="currentColor" />
@@ -311,9 +317,10 @@ export default function Home() {
             folder when you need more context.
           </p>
           <p>
-            Your project name and URL are saved to your account. Imported logs
-            and code stay in this tab. Gemini receives counts, status codes and
-            your question only when you choose to ask.
+            Signed-in projects save their name and URL. Temporary sessions stay
+            in this tab. Imported logs and code stay in this tab. Gemini
+            receives counts, status codes and your question only when you choose
+            to ask.
           </p>
         </div>
       </section>
