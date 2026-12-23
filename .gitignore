@@ -7,3 +7,11 @@ reports/
 *.log
 .DS_Store
 apps/studio/dist/
+
+.next/
+.wingos/
+.vercel/
+*.sqlite*
+*.har
+playwright-report/
+test-results/
