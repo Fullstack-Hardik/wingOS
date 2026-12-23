@@ -12,7 +12,10 @@ const env = process.env;
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
 const WINGOS_DIR = join(SERVER_DIR, ".wingos");
 const rawOrigin =
-  env.BETTER_AUTH_URL || env.CLIENT_ORIGIN || env.RENDER_EXTERNAL_URL || "http://localhost:3000";
+  env.BETTER_AUTH_URL ||
+  env.CLIENT_ORIGIN?.split(",")[0]?.trim() ||
+  env.RENDER_EXTERNAL_URL ||
+  "http://localhost:3000";
 export const origin = rawOrigin.trim().replace(/\/+$/, "");
 
 const isHosted = Boolean(
@@ -56,7 +59,12 @@ export const ready = missingAuth.length === 0;
 
 export const trustedOrigins = (() => {
   const list = new Set([origin]);
-  if (env.CLIENT_ORIGIN) list.add(env.CLIENT_ORIGIN.trim().replace(/\/+$/, ""));
+  if (env.CLIENT_ORIGIN) {
+    for (const part of env.CLIENT_ORIGIN.split(",")) {
+      const cleaned = part.trim().replace(/\/+$/, "");
+      if (cleaned) list.add(cleaned);
+    }
+  }
   if (local) {
     try {
       const u = new URL(origin);
