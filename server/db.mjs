@@ -86,10 +86,9 @@ export const googleSearchEngineId =
   env.GOOGLE_SEARCH_ENGINE_ID?.trim() || "73a4d030d06bf404f";
 
 export const providers = {
-  // Auth
+  // Auth (Google & GitHub OAuth only)
   google: Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET),
   github: Boolean(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET),
-  email: true,
 
   // Groq Dual-Agent AI (Planner + Writer — NO Gemini)
   groqPlanner: Boolean(env.GROQ_PLANNER_API_KEY),
@@ -134,10 +133,7 @@ function buildAuthOptions(databaseAdapter, secret) {
     secret,
     trustedOrigins,
     emailAndPassword: {
-      enabled: true,
-      minPasswordLength: 8,
-      maxPasswordLength: 128,
-      requireEmailVerification: false,
+      enabled: false,
     },
     socialProviders: {
       ...(providers.google

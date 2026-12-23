@@ -178,7 +178,6 @@ const server = createServer(async (req, res) => {
       providers: {
         google: providers.google,
         github: providers.github,
-        email: providers.email,
         ai: providers.ai,
         news: providers.news,
         postman: providers.postman,
@@ -233,60 +232,29 @@ const server = createServer(async (req, res) => {
         method === "GET"
           ? ["auth/callback/google", "auth/callback/github", "auth/error", "auth/ok"]
           : method === "POST"
-            ? [
-                "auth/sign-in/social",
-                "auth/sign-in/email",
-                "auth/sign-up/email",
-                "auth/sign-out",
-              ]
+            ? ["auth/sign-in/social", "auth/sign-out"]
             : [];
       if (!allowedRoutes.includes(path)) return fail("Unknown auth endpoint.", 404);
 
-      if (method === "POST" && path !== "auth/sign-out") {
+      if (method === "POST" && path === "auth/sign-in/social") {
         if (!(await allow("login", ip, 25))) return many();
-        if (
-          path.endsWith("email") &&
-          !(await allow("email", String(body?.email).toLowerCase().trim(), 12))
-        ) {
-          return many();
-        }
-        const schema = path.endsWith("/social")
-          ? z.object({ provider: z.enum(["google", "github"]), next: z.string().optional() })
-          : z.object({
-              email: z.string().email().max(254),
-              password: z.string().min(path.includes("sign-up") ? 8 : 1).max(128),
-              name: z.string().trim().min(1).max(80).optional(),
-              next: z.string().optional(),
-            });
-        const parsed = schema.safeParse(body);
-        if (!parsed.success) {
+        const parsed = z
+          .object({ provider: z.enum(["google", "github"]), next: z.string().optional() })
+          .safeParse(body);
+        if (!parsed.success) return fail("Choose Google or GitHub sign-in.", 400);
+        if (!providers[parsed.data.provider]) {
           return fail(
-            path.includes("sign-up")
-              ? "Enter a valid name, email, and password (8+ characters)."
-              : "Enter valid sign-in credentials.",
-            400,
-          );
-        }
-        if (parsed.data.provider && !providers[parsed.data.provider]) {
-          return fail(
-            `${parsed.data.provider} OAuth credentials are not configured on server/.env.`,
+            `${parsed.data.provider} sign-in is currently unavailable.`,
             503,
           );
         }
         const nextPath = safeNextPath(parsed.data.next, "/workspace");
         const activeOrigin = getRequestOrigin(req);
-        body = path.endsWith("/social")
-          ? {
-              provider: parsed.data.provider,
-              callbackURL: activeOrigin + nextPath,
-              errorCallbackURL: activeOrigin + "/login?error=oauth",
-            }
-          : {
-              email: parsed.data.email,
-              password: parsed.data.password,
-              ...(parsed.data.name ? { name: parsed.data.name } : {}),
-              callbackURL: activeOrigin + nextPath,
-            };
+        body = {
+          provider: parsed.data.provider,
+          callbackURL: activeOrigin + nextPath,
+          errorCallbackURL: activeOrigin + "/login?error=oauth",
+        };
       }
 
       const authHeaders = new Headers({ "x-wingos-ip": ip });
