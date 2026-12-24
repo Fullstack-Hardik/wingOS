@@ -14,7 +14,7 @@ wingOS/
 
 ## Local Development
 
-Run backend and frontend in 2 terminals:
+Use Node 24 and run `npm ci` from the workspace root. Start the API and Next.js in two terminals.
 
 ```sh
 # Terminal 1 — Backend (http://localhost:4000)
@@ -30,7 +30,26 @@ Open [http://localhost:3000](http://localhost:3000). Local mode uses SQLite unde
 - **Debug Studio (`/workspace`)** — Projects (`local`/`staging`/`production`), built-in HTML SEO & security headers audit, API Runner (Server Proxy / Browser Direct), RapidAPI Postman Hub (`postman6.p.rapidapi.com`), Network/HAR import, Console bridge, Source Code route mapping (local folder & public GitHub repo), **Groq Dual-Agent AI (Planner → Writer)** with optional **Real-Time World & Tech News** (`real-time-news-data.p.rapidapi.com`), and saved snapshots.
 - **Fullscreen Browser (`/browser`)** — Separate branch with embedded Google Programmable Search (`cx=73a4d030d06bf404f`) + live fullscreen Chromium (local Chrome auto via Playwright; optional `BROWSER_WS_ENDPOINT` on cloud). **No iframe for websites.**
 - **YouTube Hub (`/youtube`)** — Separate branch with YouTube Data API v3 search, theater player, persistent queue, and `YOUTUBE_DOWNLOAD_API_KEY` download adapter.
-- **Integrations (`/integrations`)** — Live connection status for every configured API.
+- **Tools (`/tools`)** groups Browser and YouTube outside the project workflow.
+
+## Accounts and deployment
+
+Use `/login?mode=signup` to create a password account (12–128 characters). Sign-in sets an HttpOnly session cookie. Email verification and password reset are not configured. Automatic account linking is disabled. Use the original provider for an existing email.
+
+Set these values only on the backend. Never commit an environment file.
+
+- Set `BETTER_AUTH_URL` and `CLIENT_ORIGIN` to the exact browser-facing HTTPS origin. Use localhost on port 3000 for development. Register callbacks on that same origin.
+- Set a persistent random `BETTER_AUTH_SECRET` of at least 32 characters in hosted environments.
+- Set `MONGODB_URI` and optionally `MONGODB_DB` (defaults to wingos). Use a replica set with transaction support. Alternatively set a PostgreSQL `DATABASE_URL` and run `npm run db:init` before serving traffic.
+- Better Auth owns user, account, session and verification data. WingOS stores owner-scoped projects, snapshots and rate limits in wing_projects, wing_reports and wing_limits. Local SQLite is under server/.wingos.
+- For split deployments set the client's server-side `API_URL` to the backend HTTPS origin at build and runtime. For a combined deployment run `npm run build` then `npm start`. The internal API uses loopback port 4000.
+- Provider flags indicate settings are present. Verify OAuth with a real callback and each API with a live request before declaring it operational.
+
+## Inspection scope
+
+Projects accept a URL, a public GitHub repository, or both. GitHub import reads up to 18 eligible JS/TS files per scan. Local folder import reads up to 300 within a 6 MB budget. Static route matches are candidates. Use Prepare to review an endpoint and fill parameters before sending a request.
+
+For a local development app that allows embedding, add the Console tab's bridge before application scripts, then open the preview. Capture stops when you leave Console. The bridge reports viewport dimensions, pixel ratio, console warnings/errors, rejections and same-origin fetch metadata. For other sites import a sanitized HAR or paste reviewed logs. Wing AI runs on demand with your question, counts, failing HTTP methods, status codes and timings. Review questions before sending them to Groq.
 
 ## Verification
 

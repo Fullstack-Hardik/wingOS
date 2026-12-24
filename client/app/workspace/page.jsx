@@ -9,8 +9,7 @@ import {
   Globe,
   Pencil,
   Search,
-  Compass,
-  MonitorPlay,
+  FolderCode,
 } from "lucide-react";
 import { Backdrop } from "../../components/Brand";
 import { TopNav } from "../../components/TopNav";
@@ -27,6 +26,7 @@ export default function ProjectsPage() {
   const [envFilter, setEnvFilter] = useState("all");
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
+  const [repoFirst, setRepoFirst] = useState(false);
   const modal = useRef(null);
 
   useEffect(() => {
@@ -62,13 +62,15 @@ export default function ProjectsPage() {
     history.replaceState({}, "", u.pathname);
   }
 
-  function openCreateModal() {
+  function openCreateModal(repo = false) {
+    setRepoFirst(repo);
     setEditing(null);
     setMsg("");
     modal.current.showModal();
   }
 
   function openEditModal(p) {
+    setRepoFirst(!p.url);
     setEditing(p);
     setMsg("");
     modal.current.showModal();
@@ -81,8 +83,10 @@ export default function ProjectsPage() {
     setMsg("");
     try {
       const fields = new FormData(form);
-      const url = target(fields.get("url"));
-      if (new URL(url).origin === location.origin) {
+      const raw = fields.get("url").trim();
+      const url = raw ? target(raw) : "";
+      if (!url && !fields.get("repo").trim()) throw Error("Enter a URL or public GitHub repository.");
+      if (url && new URL(url).origin === location.origin) {
         throw Error("Use a separate app or port from WingOS itself.");
       }
       const payload = {
@@ -137,6 +141,25 @@ export default function ProjectsPage() {
     );
   }
 
+  const urlField = (<label>
+            Website or localhost URL
+            <input
+              name="url"
+              required={!editing && !repoFirst}
+              maxLength={1800}
+              defaultValue={editing?.url || ""}
+              placeholder="http://localhost:5173"
+            />
+          </label>);
+  const repoField = (<label>
+            Public GitHub repository
+            <input
+              name="repo" required={!editing && repoFirst}
+              maxLength={160}
+              defaultValue={editing?.repo || ""}
+              placeholder="owner/repository"
+            />
+          </label>);
   const filtered = (data?.projects || []).filter((p) => {
     const matchEnv = envFilter === "all" || (p.envType || "local") === envFilter;
     const q = filterText.toLowerCase();
@@ -172,14 +195,11 @@ export default function ProjectsPage() {
                 <h1>Projects</h1>
               </div>
               <div className="row gap wrap">
-                <a href="/browser" className="btn small secondary">
-                  <Compass size={15} /> Browser
-                </a>
-                <a href="/youtube" className="btn small secondary">
-                  <MonitorPlay size={15} /> YouTube
-                </a>
-                <button className="btn" onClick={openCreateModal}>
-                  <Plus size={17} /> New Project
+                <button className="btn secondary" onClick={() => openCreateModal(true)}>
+                  <FolderCode size={17} /> Import repo
+                </button>
+                <button className="btn" onClick={() => openCreateModal()}>
+                  <Plus size={17} /> Add URL
                 </button>
               </div>
             </div>
@@ -211,15 +231,8 @@ export default function ProjectsPage() {
             {!data.projects.length ? (
               <div className="empty">
                 <Globe size={38} className="orange" />
-                <h2>Register your first app or API.</h2>
-                <p>
-                  Add a localhost server (like <code>http://localhost:5173</code>) or a production
-                  HTTPS URL. Run SEO audits, test Postman collections, inspect errors, and map
-                  code routes.
-                </p>
-                <button className="btn" style={{ marginTop: 22 }} onClick={openCreateModal}>
-                  <Plus size={16} /> Create Project
-                </button>
+                <h2>Start with a URL or a repository</h2>
+                <p>Inspect a running app or map routes in public GitHub code. You can connect both to one project.</p>
               </div>
             ) : !filtered.length ? (
               <p className="hint" style={{ marginTop: 24 }}>
@@ -272,10 +285,10 @@ export default function ProjectsPage() {
         className="newProject"
         ref={modal}
         onClose={() => setMsg("")}
-        aria-label={editing ? "Edit project" : "New project"}
+        aria-label={editing ? "Edit project" : repoFirst ? "Import repository" : "Add URL"}
       >
         <div className="row spread">
-          <h2>{editing ? "Edit project" : "New project"}</h2>
+          <h2>{editing ? "Edit project" : repoFirst ? "Import repository" : "Add URL"}</h2>
           <button
             className="icon"
             aria-label="Close"
@@ -284,8 +297,8 @@ export default function ProjectsPage() {
             <X />
           </button>
         </div>
-        <p>Add your app URL (HTTPS or localhost) and optional GitHub repository.</p>
-        <form key={editing?.id || "new"} onSubmit={saveProject}>
+        <p>Add one or both sources. Only inspect projects you own or have permission to test.</p>
+        <form key={editing?.id || String(repoFirst)} onSubmit={saveProject}>
           <label>
             Project name
             <input
@@ -297,16 +310,7 @@ export default function ProjectsPage() {
               placeholder="Acme API"
             />
           </label>
-          <label>
-            Website or localhost URL
-            <input
-              name="url"
-              required
-              maxLength={1800}
-              defaultValue={editing?.url || ""}
-              placeholder="http://localhost:5173"
-            />
-          </label>
+          {repoFirst ? <>{repoField}{urlField}</> : <>{urlField}{repoField}</>}
           <label>
             Environment
             <select name="envType" defaultValue={editing?.envType || "local"}>
@@ -314,15 +318,6 @@ export default function ProjectsPage() {
               <option value="staging">Staging</option>
               <option value="production">Production</option>
             </select>
-          </label>
-          <label>
-            GitHub repository (optional)
-            <input
-              name="repo"
-              maxLength={160}
-              defaultValue={editing?.repo || ""}
-              placeholder="owner/repository"
-            />
           </label>
           <label>
             Description (optional)

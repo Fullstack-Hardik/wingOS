@@ -23,12 +23,12 @@ const features = [
   [
     ShieldCheck,
     "URL & SEO Diagnostics",
-    "Inspect any live or localhost URL for status codes, latency, HTML metadata, heading structure, missing alt tags, and security headers.",
+    "Inspect your HTTPS site or local app for status codes, latency, HTML metadata, heading structure, missing alt tags, and security headers.",
   ],
   [
     Send,
     "API Endpoint Testing",
-    "Test GET, POST, PUT, PATCH, and DELETE routes with custom headers and JSON bodies — directly from the browser or bypassing CORS.",
+    "Test GET, POST, PUT, PATCH, and DELETE routes with custom headers and JSON bodies — directly from the browser or via the server.",
   ],
   [
     Waypoints,
@@ -48,7 +48,7 @@ const features = [
   [
     Sparkles,
     "Wing AI Diagnosis",
-    "Dual-agent AI analyzes your site telemetry and errors to separate facts from hypotheses and generate step-by-step fixes.",
+    "When configured, Wing AI uses your site telemetry and errors to separate facts from hypotheses and generate step-by-step fixes.",
   ],
 ];
 
@@ -72,7 +72,7 @@ export default function HomePage() {
         <nav className={menu ? "open" : ""}>
           <a onClick={() => setMenu(false)} href="#features">Features</a>
           <a onClick={() => setMenu(false)} href="#workflow">How it works</a>
-          <a onClick={() => setMenu(false)} href="#tools">Tools</a>
+          <a onClick={() => setMenu(false)} href="/tools">Tools</a>
         </nav>
         <div className="row actions">
           {!logged && (
@@ -100,13 +100,13 @@ export default function HomePage() {
           <ChevronRight size={14} />
         </a>
         <h1>
-          Inspect any URL.
+          Inspect your app.
           <br />
-          <em>Fix every error with AI.</em>
+          <em>Trace failing requests.</em>
         </h1>
         <p>
-          Add your website or localhost app to analyze responses, SEO, security headers,
-          <br className="wide" /> network failures, and source code — explained clearly by Wing AI.
+          Start with a URL or public GitHub repository.
+          <br className="wide" /> Review HTTP responses, network captures and route handlers.
         </p>
         <div className="row ctas">
           <a className="btn" href={studioUrl}>
@@ -151,42 +151,17 @@ export default function HomePage() {
         </div>
         <div className="flow">
           <p>
-            <strong>1. Add your project URL</strong> — paste a production HTTPS site or local dev
+            <strong>1. Connect your project</strong> — add a public GitHub repository, HTTPS site or local dev
             server like <code>http://localhost:5173</code>.
           </p>
           <p>
-            <strong>2. Run full inspection</strong> — WingOS checks status, latency, SEO metadata,
+            <strong>2. Choose a check</strong> — WingOS checks status, latency, SEO metadata,
             security headers, API endpoints, and optional source code routes.
           </p>
           <p>
-            <strong>3. Ask Wing AI</strong> — get a prioritized investigation plan and clear fix
+            <strong>3. Ask Wing AI when configured</strong> — get a prioritized investigation plan and clear fix
             instructions based on your real error evidence.
           </p>
-        </div>
-      </section>
-
-      <section className="block twocol" id="tools">
-        <div>
-          <div className="label">
-            <Compass size={15} /> Side Utilities
-          </div>
-          <h2>
-            Built-in <em>developer tools.</em>
-          </h2>
-        </div>
-        <div className="flow">
-          <p>
-            Quick access to a fullscreen web browser and YouTube utility player alongside your
-            workspace.
-          </p>
-          <div className="row gap wrap">
-            <a className="btn small secondary" href="/browser">
-              <Compass size={15} /> Browser
-            </a>
-            <a className="btn small secondary" href="/youtube">
-              <MonitorPlay size={15} /> YouTube
-            </a>
-          </div>
         </div>
       </section>
 

@@ -108,7 +108,35 @@ function RequestTable({ rows }) {
   );
 }
 
-function ConnectBridge() {
+function ConnectBridge({ url, setEvents, setNetwork }) {
+  const frame = useRef(null);
+  const [running, setRunning] = useState(false);
+  const [connected, setConnected] = useState(false);
+  const [properties, setProperties] = useState(null);
+  const local = url && ["localhost", "127.0.0.1"].includes(new URL(url).hostname);
+  useEffect(() => {
+    if (!running) return;
+    const origin = new URL(url).origin;
+    let remaining = 350;
+    function receive(e) {
+      if (!frame.current || e.source !== frame.current.contentWindow || e.origin !== origin ||
+          e.data?.wing !== "wingos-v1" || remaining-- <= 0) return;
+      const data = e.data;
+      if (data.kind === "ready") {
+        setConnected(true);
+        setProperties([data.width, data.height, data.dpr].map(n => Number(n) || 0));
+      } else if (data.kind === "request" && typeof data.url === "string" &&
+          data.url.startsWith(origin + "/") && typeof data.method === "string") {
+        const row = requestRow(data);
+        setNetwork(rows => [...rows, { ...row, source: "Dev bridge" }].slice(-500));
+      } else if (["warn", "error", "rejection"].includes(data.kind) && typeof data.message === "string") {
+        setEvents(rows => [...rows, eventRow(data)].slice(-200));
+      }
+    }
+    window.addEventListener("message", receive);
+    return () => window.removeEventListener("message", receive);
+  }, [url, running, setEvents, setNetwork]);
+
   const [tag, setTag] = useState("");
   const [copied, setCopied] = useState(false);
   useEffect(() => {
@@ -137,6 +165,17 @@ function ConnectBridge() {
           {copied ? <Check /> : <Copy />}
         </button>
       </div>
+      {local && tag && new URL(url).origin !== location.origin ? <>
+        <button className="btn small" onClick={() => { setRunning(!running); setConnected(false); }}>
+          {running ? "Stop capture" : "Open local preview"}
+        </button>
+        {running && <>
+          <p role="status">{connected ? `Connected · ${properties[0]} × ${properties[1]} · DPR ${properties[2]}` :
+            "Waiting for bridge. The local app must allow embedding."}</p>
+          <iframe title="Local development preview" sandbox="allow-scripts allow-same-origin"
+            referrerPolicy="no-referrer" width="100%" height="300" ref={frame} src={url} />
+        </>}
+      </> : <p>Use a separate localhost app for live preview. Hosted apps can import HAR files and logs.</p>}
     </details>
   );
 }
@@ -161,7 +200,7 @@ async function textPreview(response, limit = 32768) {
 }
 
 export default function Workspace({ project, onExit, providers = {} }) {
-  const [tab, setTab] = useState("Overview");
+  const [tab, setTab] = useState(project.url ? "Overview" : "Source Code");
   const [network, setNetwork] = useState([]);
   const [events, setEvents] = useState([]);
   const [code, setCode] = useState(emptyCode);
@@ -185,7 +224,7 @@ export default function Workspace({ project, onExit, providers = {} }) {
   // Groq Dual-Agent AI (Planner + Writer) + Real-Time News RAG
   const [messages, setMessages] = useState([]);
   const [prompt, setPrompt] = useState("");
-  const [includeNews, setIncludeNews] = useState(true);
+  const [includeNews, setIncludeNews] = useState(false);
   const [newsQuery, setNewsQuery] = useState("technology");
   const [newsData, setNewsData] = useState(null);
 
@@ -230,7 +269,12 @@ export default function Workspace({ project, onExit, providers = {} }) {
   }, [loadReports]);
 
   useEffect(() => {
-    if (!page && !network.length && !busy) {
+    if (project.repo) {
+      run("Importing public GitHub source", async () => {
+        setCode(await api("github/repo", { repo: project.repo }));
+      });
+    }
+    if (project.url && !page && !network.length && !busy) {
       api("analyze/url", { url: project.url })
         .then((data) => {
           setPage(data);
@@ -250,7 +294,7 @@ export default function Workspace({ project, onExit, providers = {} }) {
                 ],
           );
         })
-        .catch(() => {});
+        .catch(e => setError(e.message));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project.id]);
@@ -457,6 +501,8 @@ export default function Workspace({ project, onExit, providers = {} }) {
       const data = await api("explain", {
         question: q,
         summary,
+        statusGroups: network.filter(r => !r.status || r.status >= 400).slice(0, 12)
+          .map(r => ({ status: r.status, method: r.method, ms: r.ms })),
         includeNews,
         newsQuery,
       });
@@ -485,13 +531,6 @@ export default function Workspace({ project, onExit, providers = {} }) {
           </span>
         </div>
         <div className="row gap push">
-          <a
-            className="btn small secondary"
-            href={`/browser?url=${encodeURIComponent(project.url)}`}
-            title="Open in separate fullscreen Chromium browser (no iframe)"
-          >
-            <Compass size={14} /> Open in Browser
-          </a>
           <button className="btn small secondary" onClick={onExit}>
             <ArrowLeft size={15} /> Projects
           </button>
@@ -517,19 +556,13 @@ export default function Workspace({ project, onExit, providers = {} }) {
             )}
           </button>
         ))}
-        <div className="railTail">
-          <div className="railBranchLinks">
-            <a href="/browser">↗ Browser tool</a>
-            <a href="/youtube">↗ YouTube tool</a>
-          </div>
-        </div>
       </aside>
 
       <section className="desk">
         <div className="row spread workTitle stack">
           <div>
             <h1>{tab}</h1>
-            <p className="mono">{project.url}</p>
+            <p className="mono">{project.url || project.repo}</p>
           </div>
           <div className="row gap">
             <button
@@ -574,7 +607,7 @@ export default function Workspace({ project, onExit, providers = {} }) {
                 </p>
               </div>
               <div className="row gap wrap">
-                <button className="btn small" disabled={!!busy} onClick={analyzeServerUrl}>
+                <button className="btn small" disabled={!project.url || !!busy} onClick={analyzeServerUrl}>
                   Analyze URL <ArrowRight size={14} />
                 </button>
                 <button
@@ -634,7 +667,7 @@ export default function Workspace({ project, onExit, providers = {} }) {
               <Results findings={findings} has={has} />
             </div>
 
-            <ConnectBridge />
+            <ConnectBridge url={project.url} setEvents={setEvents} setNetwork={setNetwork} />
           </div>
         )}
 
@@ -727,7 +760,7 @@ export default function Workspace({ project, onExit, providers = {} }) {
                   </p>
                 </div>
                 <span className={"statusPill " + (providers.postman ? "ok" : "warn")}>
-                  {providers.postman ? "Connected" : "Unavailable"}
+                  {providers.postman ? "Configured" : "Unavailable"}
                 </span>
               </div>
               <div className="row gap requestBar">
@@ -807,7 +840,7 @@ export default function Workspace({ project, onExit, providers = {} }) {
         {/* CONSOLE */}
         {tab === "Console" && (
           <div className="flow">
-            <ConnectBridge />
+            <ConnectBridge url={project.url} setEvents={setEvents} setNetwork={setNetwork} />
             <div className="surface pad">
               <div className="row spread">
                 <h3>Console Events ({events.length})</h3>
@@ -862,9 +895,9 @@ export default function Workspace({ project, onExit, providers = {} }) {
             <div className="surface pad startRow">
               <div>
                 <h2>Built-in SEO &amp; Security Headers Audit</h2>
-                <p>Runs directly on your server — zero extra API keys required.</p>
+                <p>{project.url ? "Uses the WingOS server." : "Add a URL in Projects → Edit to enable this check."}</p>
               </div>
-              <button className="btn small" disabled={!!busy} onClick={analyzeServerUrl}>
+              <button className="btn small" disabled={!project.url || !!busy} onClick={analyzeServerUrl}>
                 Run Audit <ArrowRight size={14} />
               </button>
             </div>
@@ -914,8 +947,7 @@ export default function Workspace({ project, onExit, providers = {} }) {
             <section className="surface pad flow">
               <h2>Connect Source Code</h2>
               <p>
-                Match failing network paths to Express, Fastify, Next.js App Router, and Pages API
-                handlers. Files are never executed.
+                Review possible route handlers. With a project URL, choose Prepare to edit a request before sending it. Imported code is never executed.
               </p>
               <input
                 hidden
@@ -965,6 +997,8 @@ export default function Workspace({ project, onExit, providers = {} }) {
                 <h3>Detected Route Handlers ({code.routes.length})</h3>
                 <p className="hint">
                   {code.files} of {code.available || 0} eligible files scanned.
+                  {code.truncated && " GitHub returned a partial tree."}
+                  {code.repo && " Public import includes up to 18 JS/TS files."}
                 </p>
               </div>
               <div className="tableWrap">
@@ -975,6 +1009,7 @@ export default function Workspace({ project, onExit, providers = {} }) {
                       <th>Path</th>
                       <th>File</th>
                       <th>Line</th>
+                      <th>Request</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -982,8 +1017,20 @@ export default function Workspace({ project, onExit, providers = {} }) {
                       <tr key={i}>
                         <td className="orange">{x.method}</td>
                         <td>{x.path}</td>
-                        <td>{x.file}</td>
+                        <td>{code.repo && code.commit ? <a target="_blank" rel="noopener noreferrer"
+                          href={`https://github.com/${code.repo}/blob/${code.commit}/${x.file.split("/").map(encodeURIComponent).join("/")}#L${x.line}`}>{x.file} ↗</a> : x.file}</td>
                         <td>{x.line}</td>
+                        <td>{project.url && /^\/(?!\/)/.test(x.path) &&
+                          <button className="textLink" onClick={() => {
+                            const endpoint = new URL(x.path, project.url);
+                            if (endpoint.origin !== new URL(project.url).origin) return;
+                            setReqMethod(x.method === "ANY" ? "GET" : x.method);
+                            setReqUrl(endpoint.href);
+                            setReqHeaders('{"Accept":"application/json"}');
+                            setReqBody("{}");
+                            setReply(null);
+                            setTab("API & Postman");
+                          }}>Prepare</button>}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -1004,12 +1051,11 @@ export default function Workspace({ project, onExit, providers = {} }) {
                 <div>
                   <h2>Wing AI Diagnosis</h2>
                   <p className="hint">
-                    Analyzes your URL telemetry and errors first, then writes a step-by-step fix
-                    guide.
+                    Send your question and diagnostic counts to Groq. Raw logs and source files stay out of this request.
                   </p>
                 </div>
                 <span className={"statusPill " + (providers.ai ? "ok" : "warn")}>
-                  {providers.ai ? "Wing AI Ready" : "Unavailable"}
+                  {providers.ai ? "Configured" : "Unavailable"}
                 </span>
               </div>
 
