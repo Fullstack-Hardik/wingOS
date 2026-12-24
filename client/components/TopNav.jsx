@@ -1,11 +1,7 @@
 "use client";
 import { useState } from "react";
-import {
-  Box,
-  Compass,
-  LogOut,
-  LogIn,
-} from "lucide-react";
+import { Box, Compass, LogOut, LogIn } from "lucide-react";
+import Assistant from "./Assistant";
 import { Brand } from "./Brand";
 import { api } from "../lib/api.mjs";
 
@@ -27,15 +23,13 @@ export function TopNav({ active = "", user = null, right = null }) {
     <header className="topNav">
       <div className="topNavInner">
         <Brand />
-        <nav className="branchNav" aria-label="Navigation">
+        <div className="branchNav" aria-label="Navigation">
           <a href="/workspace" className={active === "studio" ? "active" : ""}>
             <Box size={15} />
             <span>Projects</span>
           </a>
-          <a href="/tools" className={active === "tools" ? "active" : ""} aria-label="Tools">
-            <Compass size={15} /><span>Tools</span>
-          </a>
-        </nav>
+          <Assistant />
+        </div>
         <div className="topNavRight">
           {right}
           {user ? (

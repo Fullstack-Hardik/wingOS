@@ -28,32 +28,13 @@ import {
   Trash2,
   TrendingUp,
 } from "lucide-react";
+import { Button } from "./ui/button";
 import { api } from "../lib/api.mjs";
 import { browserTarget } from "../lib/inspect.mjs";
 import { Backdrop } from "./Brand";
 import { Spotlight } from "./Spotlight";
 
 const HISTORY_KEY = "wingos_personal_history_v1";
-
-function GoogleCseWidget({ cx }) {
-  useEffect(() => {
-    if (!cx) return;
-    const id = "wingos-google-cse";
-    if (!document.getElementById(id)) {
-      const script = document.createElement("script");
-      script.id = id;
-      script.async = true;
-      script.src = `https://cse.google.com/cse.js?cx=${encodeURIComponent(cx)}`;
-      document.head.appendChild(script);
-    }
-  }, [cx]);
-
-  return (
-    <div className="fsCseWrap">
-      <div className="gcse-search" />
-    </div>
-  );
-}
 
 function loadHistory() {
   try {
@@ -70,7 +51,20 @@ function computeTopInterests(items) {
     const words = String(item.label || "")
       .toLowerCase()
       .split(/[^a-z0-9]+/)
-      .filter((w) => w.length >= 3 && !["the", "and", "for", "with", "http", "https", "www", "com"].includes(w));
+      .filter(
+        (w) =>
+          w.length >= 3 &&
+          ![
+            "the",
+            "and",
+            "for",
+            "with",
+            "http",
+            "https",
+            "www",
+            "com",
+          ].includes(w),
+      );
     for (const w of words.slice(0, 4)) {
       counts[w] = (counts[w] || 0) + 1;
     }
@@ -91,7 +85,11 @@ export default function FullscreenBrowser({ initialUrl = "" }) {
   const [cseId, setCseId] = useState(
     process.env.NEXT_PUBLIC_GOOGLE_SEARCH_ENGINE_ID || "73a4d030d06bf404f",
   );
-  const [auth, setAuth] = useState({ checked: false, active: false, user: null });
+  const [auth, setAuth] = useState({
+    checked: false,
+    active: false,
+    user: null,
+  });
   const [session, setSession] = useState(null);
   const [frameSrc, setFrameSrc] = useState("");
   const [omnibox, setOmnibox] = useState(initialUrl || "");
@@ -121,7 +119,8 @@ export default function FullscreenBrowser({ initialUrl = "" }) {
 
   useEffect(() => {
     setHistory(loadHistory());
-    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    const onFsChange = () =>
+      setIsFullscreen(Boolean(document.fullscreenElement));
     document.addEventListener("fullscreenchange", onFsChange);
     return () => document.removeEventListener("fullscreenchange", onFsChange);
   }, []);
@@ -188,7 +187,9 @@ export default function FullscreenBrowser({ initialUrl = "" }) {
       const headerUrl = res.headers.get("X-Wing-Url");
       if (headerUrl) {
         const decoded = decodeURIComponent(headerUrl);
-        setOmnibox((cur) => (document.activeElement?.name === "omnibox" ? cur : decoded));
+        setOmnibox((cur) =>
+          document.activeElement?.name === "omnibox" ? cur : decoded,
+        );
       }
     } catch {}
   }, []);
@@ -206,9 +207,12 @@ export default function FullscreenBrowser({ initialUrl = "" }) {
     return () => {
       stopPolling();
       if (activeSessionRef.current) {
-        fetch(`/api/browser/session?sessionId=${encodeURIComponent(activeSessionRef.current)}`, {
-          method: "DELETE",
-        }).catch(() => {});
+        fetch(
+          `/api/browser/session?sessionId=${encodeURIComponent(activeSessionRef.current)}`,
+          {
+            method: "DELETE",
+          },
+        ).catch(() => {});
       }
     };
   }, [stopPolling]);
@@ -222,8 +226,12 @@ export default function FullscreenBrowser({ initialUrl = "" }) {
     setActiveVideo(null);
     setBusy("Launching live Chromium…");
     try {
-      const vw = mobile ? 390 : Math.min(1600, Math.max(1024, window.innerWidth));
-      const vh = mobile ? 844 : Math.min(980, Math.max(640, window.innerHeight - 92));
+      const vw = mobile
+        ? 390
+        : Math.min(1600, Math.max(1024, window.innerWidth));
+      const vh = mobile
+        ? 844
+        : Math.min(980, Math.max(640, window.innerHeight - 92));
       const meta = await api("browser/session", {
         url: targetUrl || "https://www.google.com",
         width: vw,
@@ -251,9 +259,11 @@ export default function FullscreenBrowser({ initialUrl = "" }) {
       return "";
     });
     if (sid) {
-      await api(`browser/session?sessionId=${encodeURIComponent(sid)}`, null, "DELETE").catch(
-        () => {},
-      );
+      await api(
+        `browser/session?sessionId=${encodeURIComponent(sid)}`,
+        null,
+        "DELETE",
+      ).catch(() => {});
     }
   }
 
@@ -277,13 +287,7 @@ export default function FullscreenBrowser({ initialUrl = "" }) {
 
   function openStandaloneWindow(url) {
     recordHistory("browse", url, url);
-    const w = window.screen.availWidth || 1440;
-    const h = window.screen.availHeight || 900;
-    window.open(
-      url,
-      "_blank",
-      `noopener,noreferrer,popup=yes,width=${w},height=${h},left=0,top=0`,
-    );
+    window.open(url, "_blank", "noopener,noreferrer");
   }
 
   async function runUnifiedSearch(query) {
@@ -292,14 +296,20 @@ export default function FullscreenBrowser({ initialUrl = "" }) {
     setActiveQuery(q);
     recordHistory("search", q);
     if (!auth.active) {
-      openStandaloneWindow(`https://cse.google.com/cse?cx=${encodeURIComponent(cseId)}&q=${encodeURIComponent(q)}`);
+      openStandaloneWindow(
+        `https://cse.google.com/cse?cx=${encodeURIComponent(cseId)}&q=${encodeURIComponent(q)}`,
+      );
       return;
     }
     setBusy("Searching YouTube & News…");
     try {
       const [yt, nw] = await Promise.all([
-        api(`youtube/search?q=${encodeURIComponent(q)}`).catch(() => ({ videos: [] })),
-        api(`news?q=${encodeURIComponent(q)}&limit=6`).catch(() => ({ articles: [] })),
+        api(`youtube/search?q=${encodeURIComponent(q)}`).catch(() => ({
+          videos: [],
+        })),
+        api(`news?q=${encodeURIComponent(q)}&limit=6`).catch(() => ({
+          articles: [],
+        })),
       ]);
       setYtResults((yt.videos || []).slice(0, 8));
       setNewsArticles(nw.articles || []);
@@ -380,7 +390,10 @@ export default function FullscreenBrowser({ initialUrl = "" }) {
           statuses: [],
         },
       });
-      setAiMessages((prev) => [...prev, { q, a: data.answer, newsUsed: data.newsUsed }]);
+      setAiMessages((prev) => [
+        ...prev,
+        { q, a: data.answer, newsUsed: data.newsUsed },
+      ]);
     } catch (err) {
       setAiMessages((prev) => [...prev, { q, a: err.message, error: true }]);
     } finally {
@@ -468,13 +481,28 @@ export default function FullscreenBrowser({ initialUrl = "" }) {
 
       {/* Omnibox */}
       <form className="fsToolbar" onSubmit={handleOmniboxSubmit}>
-        <button type="button" className="fsIconBtn" disabled={!session} onClick={() => act({ type: "back" })}>
+        <button
+          type="button"
+          className="fsIconBtn"
+          disabled={!session}
+          onClick={() => act({ type: "back" })}
+        >
           <ArrowLeft size={16} />
         </button>
-        <button type="button" className="fsIconBtn" disabled={!session} onClick={() => act({ type: "forward" })}>
+        <button
+          type="button"
+          className="fsIconBtn"
+          disabled={!session}
+          onClick={() => act({ type: "forward" })}
+        >
           <ArrowRight size={16} />
         </button>
-        <button type="button" className="fsIconBtn" disabled={!session} onClick={() => act({ type: "reload" })}>
+        <button
+          type="button"
+          className="fsIconBtn"
+          disabled={!session}
+          onClick={() => act({ type: "reload" })}
+        >
           <RotateCw size={15} />
         </button>
         <div className="fsOmnibox">
@@ -570,7 +598,9 @@ export default function FullscreenBrowser({ initialUrl = "" }) {
                 onChange={(e) => setTypeText(e.target.value)}
                 placeholder="Type into focused field…"
               />
-              <button type="submit" className="btn small">Type</button>
+              <button type="submit" className="btn small">
+                Type
+              </button>
               {["Enter", "Backspace", "Tab", "Escape"].map((k) => (
                 <button
                   key={k}
@@ -589,17 +619,65 @@ export default function FullscreenBrowser({ initialUrl = "" }) {
             <div className="fsUnifiedInner">
               <div className="fsUnifiedHero">
                 <div className="label">
-                  <Sparkles size={14} /> Personal Browser · YouTube · News · AI
+                  <Sparkles size={14} /> Wing Browser
                 </div>
                 <h1>
                   Search the <em>web.</em>
                 </h1>
-                <p className="dim">Enter a topic or URL above. Search history is saved in this browser. Keep private links and access tokens out of searches.</p>
-                <GoogleCseWidget cx={cseId} />
+                <p className="dim">
+                  Search history stays on this device. Avoid entering secrets.
+                </p>
+                <form className="wingSearch" onSubmit={handleOmniboxSubmit}>
+                  <Search size={18} />
+                  <input
+                    aria-label="Search or enter URL"
+                    value={omnibox}
+                    onChange={(e) => setOmnibox(e.target.value)}
+                    placeholder="Search or enter a website"
+                  />
+                  <Button type="submit">Go</Button>
+                </form>
+                <div className="quickSites">
+                  {Object.entries({
+                    GitHub: "github.com",
+                    MDN: "developer.mozilla.org",
+                    "Stack Overflow": "stackoverflow.com",
+                    npm: "www.npmjs.com",
+                  }).map(([name, site]) => (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      key={name}
+                      onClick={() => openStandaloneWindow("https://" + site)}
+                    >
+                      <Globe size={15} />
+                      {name}
+                    </Button>
+                  ))}
+                </div>
+                {!engine?.available && (
+                  <p className="hint">Sites open in a new browser tab.</p>
+                )}
+                {activeQuery && (
+                  <a
+                    className="textLink"
+                    target="_blank"
+                    rel="noreferrer"
+                    href={
+                      "https://www.google.com/search?q=" +
+                      encodeURIComponent(activeQuery)
+                    }
+                  >
+                    Web results for {activeQuery} ↗
+                  </a>
+                )}
                 {topInterests.length > 0 && (
                   <div className="interestChips">
                     <span className="mono dim">
-                      <TrendingUp size={12} style={{ display: "inline", marginRight: 4 }} />
+                      <TrendingUp
+                        size={12}
+                        style={{ display: "inline", marginRight: 4 }}
+                      />
                       Your interests:
                     </span>
                     {topInterests.map((item) => (
@@ -654,11 +732,24 @@ export default function FullscreenBrowser({ initialUrl = "" }) {
                       </button>
                     </div>
                   </div>
-                  {dlError && <div className="alert" style={{ margin: "0 20px 16px" }}>{dlError}</div>}
+                  {dlError && (
+                    <div className="alert" style={{ margin: "0 20px 16px" }}>
+                      {dlError}
+                    </div>
+                  )}
                   {downloads?.formats?.length > 0 && (
-                    <div className="ytFormatList" style={{ padding: "0 20px 20px" }}>
+                    <div
+                      className="ytFormatList"
+                      style={{ padding: "0 20px 20px" }}
+                    >
                       {downloads.formats.map((f, i) => (
-                        <a key={i} href={f.url} target="_blank" rel="noreferrer" className="ytFormatItem">
+                        <a
+                          key={i}
+                          href={f.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="ytFormatItem"
+                        >
                           <strong>{f.quality}</strong>
                           <span className="mono dim">{f.mimeType}</span>
                           <Download size={13} className="orange" />
@@ -673,8 +764,13 @@ export default function FullscreenBrowser({ initialUrl = "" }) {
                 {/* YouTube Suggestions */}
                 <section className="surface pad flow">
                   <div className="row spread">
-                    <h2 className="row gap"><MonitorPlay size={18} className="orange" /> YouTube Suggestions</h2>
-                    <a href="/youtube" className="textLink">Full hub <ExternalLink size={13} /></a>
+                    <h2 className="row gap">
+                      <MonitorPlay size={18} className="orange" /> YouTube
+                      Suggestions
+                    </h2>
+                    <a href="/youtube" className="textLink">
+                      Full hub <ExternalLink size={13} />
+                    </a>
                   </div>
                   {ytResults.length ? (
                     <div className="ytMiniGrid">
@@ -693,7 +789,9 @@ export default function FullscreenBrowser({ initialUrl = "" }) {
                           <img src={v.thumbnail} alt="" />
                           <div>
                             <strong>{v.title}</strong>
-                            <small className="mono dim">{v.channel} {v.duration ? `· ${v.duration}` : ""}</small>
+                            <small className="mono dim">
+                              {v.channel} {v.duration ? `· ${v.duration}` : ""}
+                            </small>
                           </div>
                           <Play size={16} className="orange ytMiniPlay" />
                         </button>
@@ -711,7 +809,9 @@ export default function FullscreenBrowser({ initialUrl = "" }) {
                 {/* Live News & Personal History */}
                 <div className="flow">
                   <section className="surface pad flow">
-                    <h2 className="row gap"><Newspaper size={18} className="orange" /> Related news</h2>
+                    <h2 className="row gap">
+                      <Newspaper size={18} className="orange" /> Related news
+                    </h2>
                     {newsArticles.length ? (
                       <div className="newsMiniList">
                         {newsArticles.slice(0, 5).map((a, idx) => (
@@ -721,7 +821,9 @@ export default function FullscreenBrowser({ initialUrl = "" }) {
                             target="_blank"
                             rel="noreferrer"
                             className="newsMiniItem"
-                            onClick={() => recordHistory("news", a.title, a.link)}
+                            onClick={() =>
+                              recordHistory("news", a.title, a.link)
+                            }
                           >
                             <strong>{a.title}</strong>
                             <span className="mono dim">{a.source}</span>
@@ -729,15 +831,23 @@ export default function FullscreenBrowser({ initialUrl = "" }) {
                         ))}
                       </div>
                     ) : (
-                      <p className="hint">Live news tailored to your searches appears here.</p>
+                      <p className="hint">
+                        Live news tailored to your searches appears here.
+                      </p>
                     )}
                   </section>
 
                   <section className="surface pad flow">
                     <div className="row spread">
-                      <h2 className="row gap"><History size={18} className="orange" /> Your History</h2>
+                      <h2 className="row gap">
+                        <History size={18} className="orange" /> Your History
+                      </h2>
                       {history.length > 0 && (
-                        <button className="icon" aria-label="Clear history" onClick={clearHistory}>
+                        <button
+                          className="icon"
+                          aria-label="Clear history"
+                          onClick={clearHistory}
+                        >
                           <Trash2 size={14} />
                         </button>
                       )}
@@ -752,7 +862,10 @@ export default function FullscreenBrowser({ initialUrl = "" }) {
                         ))}
                       </div>
                     ) : (
-                      <p className="hint">Your searches and watched videos train your suggestions locally.</p>
+                      <p className="hint">
+                        Your searches and watched videos train your suggestions
+                        locally.
+                      </p>
                     )}
                   </section>
                 </div>
@@ -765,21 +878,27 @@ export default function FullscreenBrowser({ initialUrl = "" }) {
         {aiOpen && (
           <aside className="fsDrawer">
             <div className="row spread">
-              <strong className="row gap"><Sparkles size={15} className="orange" /> Wing AI Bot</strong>
-              <button className="icon" onClick={() => setAiOpen(false)}><X size={15} /></button>
+              <strong className="row gap">
+                <Sparkles size={15} className="orange" /> Wing AI Bot
+              </strong>
+              <button className="icon" onClick={() => setAiOpen(false)}>
+                <X size={15} />
+              </button>
             </div>
             <div className="aiChatList">
               {aiMessages.length ? (
                 aiMessages.map((m, i) => (
                   <div key={i} className="aiBubble">
                     <div className="aiQ">{m.q}</div>
-                    <div className={"aiA " + (m.error ? "orange" : "")}>{m.a}</div>
+                    <div className={"aiA " + (m.error ? "orange" : "")}>
+                      {m.a}
+                    </div>
                   </div>
                 ))
               ) : (
                 <p className="hint">
-                  Chat with Wing AI about anything you search, news, or videos. Your top interests
-                  are used to personalize answers.
+                  Chat with Wing AI about anything you search, news, or videos.
+                  Your top interests are used to personalize answers.
                 </p>
               )}
             </div>
@@ -790,8 +909,15 @@ export default function FullscreenBrowser({ initialUrl = "" }) {
                 placeholder="Ask Wing AI anything…"
                 disabled={aiBusy}
               />
-              <button className="btn small" disabled={aiBusy || !aiInput.trim()}>
-                {aiBusy ? <Loader2 size={14} className="spin" /> : <Send size={14} />}
+              <button
+                className="btn small"
+                disabled={aiBusy || !aiInput.trim()}
+              >
+                {aiBusy ? (
+                  <Loader2 size={14} className="spin" />
+                ) : (
+                  <Send size={14} />
+                )}
               </button>
             </form>
           </aside>
@@ -801,19 +927,41 @@ export default function FullscreenBrowser({ initialUrl = "" }) {
           <aside className="fsDrawer">
             <div className="row spread">
               <strong>Live Logs</strong>
-              <button className="textLink" onClick={() => act({ type: "clearLogs" })}>Clear</button>
+              <button
+                className="textLink"
+                onClick={() => act({ type: "clearLogs" })}
+              >
+                Clear
+              </button>
             </div>
             <div className="fsDrawerSection">
-              <div className="label">Console ({session.console?.length || 0})</div>
-              {session.console?.slice(-20).reverse().map((c, i) => (
-                <div key={i} className="fsLogRow mono"><span className="orange">{c.kind}</span> {c.message}</div>
-              ))}
+              <div className="label">
+                Console ({session.console?.length || 0})
+              </div>
+              {session.console
+                ?.slice(-20)
+                .reverse()
+                .map((c, i) => (
+                  <div key={i} className="fsLogRow mono">
+                    <span className="orange">{c.kind}</span> {c.message}
+                  </div>
+                ))}
             </div>
             <div className="fsDrawerSection">
-              <div className="label">Network ({session.network?.length || 0})</div>
-              {session.network?.slice(-25).reverse().map((n, i) => (
-                <div key={i} className="fsLogRow mono"><span className={n.status >= 400 ? "orange" : ""}>{n.status}</span> {n.method} {n.url}</div>
-              ))}
+              <div className="label">
+                Network ({session.network?.length || 0})
+              </div>
+              {session.network
+                ?.slice(-25)
+                .reverse()
+                .map((n, i) => (
+                  <div key={i} className="fsLogRow mono">
+                    <span className={n.status >= 400 ? "orange" : ""}>
+                      {n.status}
+                    </span>{" "}
+                    {n.method} {n.url}
+                  </div>
+                ))}
             </div>
           </aside>
         )}

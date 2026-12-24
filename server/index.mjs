@@ -110,7 +110,7 @@ const projectSchema = z.object({
   envType: z.enum(["local", "staging", "production"]).optional().default("local"),
   description: z.string().trim().max(240).optional().default(""),
   authorized: z.boolean().optional(),
-}).refine((p) => p.url || p.repo);
+}).strict();
 
 const count = z.number().int().min(0).max(50000);
 const aiSchema = z.object({
@@ -278,12 +278,14 @@ const server = createServer(async (req, res) => {
         };
       }
 
-      if (["auth/sign-out","auth/link-social"].includes(path) && !z.object({}).strict().safeParse(body).success) return fail("Unexpected input.");
+      if (path==="auth/sign-out" && !z.object({}).strict().safeParse(body).success) return fail("Unexpected input.");
       if (path === "auth/link-social") {
         const current = await auth.api.getSession({headers:webHeaders});
         if (!current) return fail("Sign in first.",401);
         if (!(await allow("link",current.user.id,5))) return many();
-        body = {provider:"github", callbackURL:origin+"/workspace?import=github",
+        const link=z.object({privateAccess:z.boolean().optional()}).strict().safeParse(body);
+        if(!link.success) return fail("Invalid connection options.");
+        body = {provider:"github", scopes:link.data.privateAccess?["repo"]:[], callbackURL:origin+"/workspace?import=github",
           errorCallbackURL:origin+"/workspace?connection=failed", disableRedirect:true};
       }
       const authHeaders = new Headers({ "x-wingos-ip": ip });
@@ -329,29 +331,29 @@ const server = createServer(async (req, res) => {
       if (!token) return sendJson(res,{connected:false});
       const page = z.coerce.number().int().min(1).max(100).safeParse(reqUrl.searchParams.get("page") || 1);
       if (!page.success) return fail("Invalid page.");
-      const response = await fetch("https://api.github.com/user/repos?visibility=public&sort=updated&per_page=50&page="+page.data,{
+      const response = await fetch("https://api.github.com/user/repos?affiliation=owner&sort=updated&per_page=50&page="+page.data,{
         headers:{Authorization:"Bearer "+token,Accept:"application/vnd.github+json","User-Agent":"WingOS"},
         redirect:"error",signal:AbortSignal.timeout(10000)
       });
       if (response.status===401) return sendJson(res,{connected:false});
       if (!response.ok) return fail("GitHub could not list repositories. Try a public URL or folder.",502);
       const rows=await response.json();
-      return sendJson(res,{connected:true,more:rows.length===50,repos:rows.filter(r=>!r.private)
-        .map(r=>({name:r.full_name,language:r.language,branch:r.default_branch}))});
+      return sendJson(res,{connected:true,privateAccess:response.headers.get("x-oauth-scopes")?.split(",").some(x=>x.trim()==="repo")||rows.some(r=>r.private),more:rows.length===50,repos:rows
+        .map(r=>({name:r.full_name,private:!!r.private,language:r.language,branch:r.default_branch}))});
     }
     // Projects CRUD
     if (path === "projects" && method === "GET") {
       return sendJson(res, {
         projects: await db.projects.list(owner),
         user: sanitizeUser(session.user),
-        providers,
+        providers:{ai:providers.ai,news:providers.news,postman:providers.postman},
       });
     }
     if (path === "projects" && method === "POST") {
       if (!(await allow("create", owner, 30))) return many();
       const parsed = projectSchema.safeParse(body);
       if (!parsed.success || parsed.data.authorized !== true) {
-        return fail("Provide a project name, URL or repository, and confirm authorization.", 400);
+        return fail("Name your project and confirm authorization.", 400);
       }
       let normalizedUrl;
       try {

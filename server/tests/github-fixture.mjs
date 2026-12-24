@@ -19,6 +19,18 @@ globalThis.fetch = async (input, init) => {
         { full_name: "owner/demo", private: false, default_branch: "main" },
         { full_name: "private/demo", private: true },
       ]);
+    if (url.pathname.endsWith("/git/trees/HEAD"))
+      return Response.json({
+        sha: "a".repeat(40),
+        tree: [
+          { type: "blob", path: "server.js", size: 40, sha: "b".repeat(40) },
+        ],
+      });
+    if (url.pathname.includes("/git/blobs/"))
+      return Response.json({
+        encoding: "base64",
+        content: Buffer.from("app.get('/hello', handler)").toString("base64"),
+      });
     const email = "tester" + id + "@example.org";
     return Response.json(
       url.pathname === "/user/emails"

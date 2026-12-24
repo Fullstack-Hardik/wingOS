@@ -1,6 +1,8 @@
 "use client";
 import { useState, useRef, useEffect, useCallback } from "react";
 import {
+  ThumbsUp,
+  Share2,
   Search,
   Play,
   Download,
@@ -18,6 +20,24 @@ import { TopNav } from "./TopNav";
 import { api } from "../lib/api.mjs";
 import { videoID } from "../lib/inspect.mjs";
 
+const starterVideos = [
+  [
+    "PkZNo7MFNFg",
+    "Learn JavaScript - Full Course for Beginners",
+    "freeCodeCamp.org",
+  ],
+  ["G3e-cpL7ofc", "HTML & CSS Full Course - Beginner to Pro", "SuperSimpleDev"],
+  [
+    "rfscVS0vtbw",
+    "Learn Python - Full Course for Beginners",
+    "freeCodeCamp.org",
+  ],
+  [
+    "RGOj5yH7evk",
+    "Git and GitHub for Beginners - Crash Course",
+    "freeCodeCamp.org",
+  ],
+].map(([id, title, channel]) => ({ id, title, channel }));
 function formatViews(n) {
   if (!n) return "—";
   if (n >= 1_000_000) return (n / 1_000_000).toFixed(1) + "M views";
@@ -27,7 +47,11 @@ function formatViews(n) {
 
 export default function YouTubeHub() {
   const [config, setConfig] = useState(null);
-  const [auth, setAuth] = useState({ checked: false, active: false, user: null });
+  const [auth, setAuth] = useState({
+    checked: false,
+    active: false,
+    user: null,
+  });
   const [query, setQuery] = useState("");
   const [directUrl, setDirectUrl] = useState("");
   const [results, setResults] = useState([]);
@@ -38,11 +62,12 @@ export default function YouTubeHub() {
   const [error, setError] = useState("");
   const [dlError, setDlError] = useState("");
 
+  const [likes, setLikes] = useState([]),
+    [topic, setTopic] = useState("For you"),
+    [notice, setNotice] = useState("");
+  const request = useRef(0);
+  const library = auth.user?.id ? "wing.video." + auth.user.id : null;
   useEffect(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem("wingos_yt_queue") || "[]");
-      if (Array.isArray(saved)) setQueue(saved);
-    } catch {}
     Promise.all([
       api("config").catch(() => null),
       api("session").catch(() => ({ active: false, user: null })),
@@ -53,11 +78,38 @@ export default function YouTubeHub() {
   }, []);
 
   useEffect(() => {
+    if (!library) return;
     try {
-      localStorage.setItem("wingos_yt_queue", JSON.stringify(queue.slice(0, 40)));
+      const saved = JSON.parse(localStorage.getItem(library) || "{}");
+      setQueue(saved.queue || []);
+      setLikes(saved.likes || []);
     } catch {}
-  }, [queue]);
-
+    search("Web development coding tutorial", "For you");
+  }, [library]);
+  useEffect(() => {
+    if (library)
+      try {
+        localStorage.setItem(
+          library,
+          JSON.stringify({
+            queue: queue.slice(0, 40),
+            likes: likes.slice(0, 100),
+          }),
+        );
+      } catch {}
+  }, [queue, likes, library]);
+  async function share() {
+    const url = "https://youtu.be/" + active.id;
+    try {
+      if (navigator.share) await navigator.share({ title: active.title, url });
+      else {
+        await navigator.clipboard.writeText(url);
+        setNotice("Link copied");
+      }
+    } catch (e) {
+      if (e.name !== "AbortError") setNotice(url);
+    }
+  }
   async function selectVideo(videoOrId) {
     setError("");
     setDlError("");
@@ -65,13 +117,22 @@ export default function YouTubeHub() {
     const id = typeof videoOrId === "string" ? videoOrId : videoOrId.id;
     const base =
       typeof videoOrId === "string"
-        ? { id, title: `Video (${id})`, channel: "", description: "", views: 0, duration: "" }
+        ? {
+            id,
+            title: `Video (${id})`,
+            channel: "",
+            description: "",
+            views: 0,
+            duration: "",
+          }
         : videoOrId;
     setActive(base);
+    setNotice("");
+    window.scrollTo({ top: 0, behavior: "smooth" });
     if (auth.active && config?.providers?.youtubeData) {
       try {
         const data = await api(`youtube/video?id=${encodeURIComponent(id)}`);
-        if (data.video) setActive(data.video);
+        if (data.video) setActive((old) => (old?.id === id ? data.video : old));
       } catch {}
     }
   }
@@ -80,19 +141,29 @@ export default function YouTubeHub() {
     e.preventDefault();
     if (!query.trim()) return;
     setError("");
-    if (!auth.active) {
-      setError("Sign in to search using the server's YouTube API key, or paste a direct video link.");
-      return;
-    }
+    search(query.trim(), "Search results");
+  }
+  async function search(q, label) {
+    const id = ++request.current;
+    setTopic(label);
+    setError("");
     setBusy("search");
     try {
-      const data = await api(`youtube/search?q=${encodeURIComponent(query.trim())}`);
+      const data = await api("youtube/search?q=" + encodeURIComponent(q));
+      if (id !== request.current) return;
+      if (!data.videos?.length && label === "For you") throw Error();
       setResults(data.videos || []);
-      if (!data.videos?.length) setError("No videos found for this query.");
-    } catch (err) {
-      setError(err.message);
+      if (!data.videos?.length) setError("No videos found.");
+    } catch {
+      if (id === request.current && label === "For you") {
+        setTopic("Coding essentials");
+        setResults(starterVideos);
+      } else if (id === request.current) {
+        setResults([]);
+        setError("Videos are unavailable right now. Try a direct link.");
+      }
     } finally {
-      setBusy("");
+      if (id === request.current) setBusy("");
     }
   }
 
@@ -129,43 +200,25 @@ export default function YouTubeHub() {
     setQueue((prev) => (prev.some((x) => x.id === v.id) ? prev : [...prev, v]));
   }
 
-  const ytDataReady = Boolean(config?.providers?.youtubeData);
   const ytDlReady = Boolean(config?.providers?.youtubeDownloadReady);
-  const ytDlKeySaved = Boolean(config?.providers?.youtubeDownload);
 
   return (
     <main className="hubPage">
-      <TopNav
-        active="youtube"
-        user={auth.user}
-        right={
-          <a href="/browser" className="btn small secondary">
-            <Compass size={14} /> Fullscreen Browser
-          </a>
-        }
-      />
+      <TopNav active="youtube" user={auth.user} />
 
       <div className="hubContainer">
         <div className="hubHead row spread gap">
           <div>
-            <div className="label">WingOS Tools</div>
+            <div className="label">Developer library</div>
             <h1>
-              YouTube <em>Player</em>
+              YouTube <em>Library</em>
             </h1>
             <p className="dim">
-              Paste a video link to start watching or search for a tutorial. Select another video to build your queue.
+              Paste a video link to start watching or search for a tutorial.
+              Select another video to build your queue.
             </p>
           </div>
-          <div className="statusStack">
-            <span className={"statusPill " + (ytDataReady ? "ok" : "warn")}>
-              Search: {ytDataReady ? "Configured" : "Offline"}
-            </span>
-            <span className={"statusPill " + (ytDlReady ? "ok" : "warn")}>
-              Downloads: {ytDlReady ? "Configured" : "Unavailable"}
-            </span>
-          </div>
         </div>
-
         <div className="ytControls surface pad">
           <form className="ytForm" onSubmit={handleSearch}>
             <Search size={16} className="dim" />
@@ -176,7 +229,11 @@ export default function YouTubeHub() {
               aria-label="Search YouTube"
             />
             <button className="btn small" disabled={busy === "search"}>
-              {busy === "search" ? <Loader2 size={14} className="spin" /> : "Search"}
+              {busy === "search" ? (
+                <Loader2 size={14} className="spin" />
+              ) : (
+                "Search"
+              )}
             </button>
           </form>
           <form className="ytForm" onSubmit={handleDirectPlay}>
@@ -191,9 +248,40 @@ export default function YouTubeHub() {
           </form>
         </div>
 
+        <div className="quickSites">
+          {Object.entries({
+            "For you": "Web development coding tutorial",
+            React: "React TypeScript tutorial",
+            Backend: "Node.js API tutorial",
+            Python: "Python programming tutorial",
+            Git: "Git and GitHub tutorial",
+          }).map(([name, q]) => (
+            <button
+              key={name}
+              className={"btn small " + (topic === name ? "" : "secondary")}
+              onClick={() => search(q, name)}
+            >
+              {name}
+            </button>
+          ))}
+          <button
+            className="btn small secondary"
+            onClick={() => {
+              request.current++;
+              setBusy("");
+              setError("");
+              setTopic("Liked");
+            }}
+          >
+            Liked ({likes.length})
+          </button>
+        </div>
         {error && (
           <div className="alert" role="alert">
-            <AlertCircle size={15} style={{ display: "inline", marginRight: 6 }} />
+            <AlertCircle
+              size={15}
+              style={{ display: "inline", marginRight: 6 }}
+            />
             {error}
           </div>
         )}
@@ -219,31 +307,63 @@ export default function YouTubeHub() {
                       <p className="mono dim">
                         {active.channel ? `${active.channel} · ` : ""}
                         {active.duration ? `${active.duration} · ` : ""}
-                        {active.views ? formatViews(active.views) : `ID: ${active.id}`}
+                        {active.views
+                          ? formatViews(active.views)
+                          : `ID: ${active.id}`}
                       </p>
                     </div>
-                    <div className="row gap">
+                    <div className="row gap wrap">
+                      <button
+                        className="btn small secondary"
+                        aria-pressed={likes.some((v) => v.id === active.id)}
+                        onClick={() => {
+                          const liked = likes.some((v) => v.id === active.id);
+                          setLikes(
+                            liked
+                              ? likes.filter((v) => v.id !== active.id)
+                              : [active, ...likes].slice(0, 100),
+                          );
+                          setNotice(
+                            liked
+                              ? "Removed from likes"
+                              : "Liked in WingOS on this device",
+                          );
+                        }}
+                      >
+                        <ThumbsUp size={15} />{" "}
+                        {likes.some((v) => v.id === active.id)
+                          ? "Liked"
+                          : "Like"}
+                      </button>
+                      <button className="btn small secondary" onClick={share}>
+                        <Share2 size={15} /> Share
+                      </button>
                       <button
                         className="btn small secondary"
                         onClick={() => addToQueue(active)}
                       >
                         <ListPlus size={14} /> Queue
                       </button>
-                      <button
-                        className="btn small"
-                        disabled={busy === "download"}
-                        onClick={fetchDownloads}
-                      >
-                        {busy === "download" ? (
-                          <Loader2 size={14} className="spin" />
-                        ) : (
-                          <Download size={14} />
-                        )}
-                        Get Download Links
-                      </button>
+                      {ytDlReady && (
+                        <button
+                          className="btn small"
+                          disabled={busy === "download"}
+                          onClick={fetchDownloads}
+                        >
+                          {busy === "download" ? (
+                            <Loader2 size={14} className="spin" />
+                          ) : (
+                            <Download size={14} />
+                          )}
+                          Get Download Links
+                        </button>
+                      )}
+                      <small role="status">{notice}</small>
                     </div>
                   </div>
-                  {active.description && <p className="ytDesc">{active.description}</p>}
+                  {active.description && (
+                    <p className="ytDesc">{active.description}</p>
+                  )}
 
                   {dlError && (
                     <div className="alert" role="alert">
@@ -266,14 +386,17 @@ export default function YouTubeHub() {
                             >
                               <strong>{f.quality}</strong>
                               <span className="mono dim">
-                                {f.mimeType} {f.hasAudio ? "· Audio" : "· Video only"}
+                                {f.mimeType}{" "}
+                                {f.hasAudio ? "· Audio" : "· Video only"}
                               </span>
                               <Download size={14} className="orange" />
                             </a>
                           ))}
                         </div>
                       ) : (
-                        <p className="hint">No downloadable formats returned.</p>
+                        <p className="hint">
+                          No downloadable formats returned.
+                        </p>
                       )}
                     </div>
                   )}
@@ -298,37 +421,50 @@ export default function YouTubeHub() {
                   </div>
                 </div>
               </div>
+            ) : null}
+            {busy === "search" ? (
+              <p role="status">Finding videos…</p>
             ) : (
-              <div className="surface ytPlaceholder">
-                <Maximize2 size={36} className="orange" />
-                <h2>Search or paste a video link</h2>
-                <p>
-                  Search YouTube or paste any video URL/ID to watch in theater mode and manage your
-                  queue.
-                </p>
-              </div>
-            )}
-
-            {results.length > 0 && (
               <section className="flow" style={{ marginTop: 24 }}>
-                <h3>Search Results ({results.length})</h3>
+                <h3>{topic}</h3>
+                {topic === "Liked" && !likes.length && (
+                  <p>Like a video to save it on this device.</p>
+                )}
                 <div className="ytResultGrid">
-                  {results.map((v) => (
+                  {(topic === "Liked" ? likes : results).map((v) => (
                     <article key={v.id} className="surface ytCard">
-                      <button className="ytThumbBtn" onClick={() => selectVideo(v)}>
-                        <img src={v.thumbnail} alt="" className="ytThumb" />
-                        {v.duration && <span className="ytDuration">{v.duration}</span>}
+                      <button
+                        className="ytThumbBtn"
+                        onClick={() => selectVideo(v)}
+                      >
+                        <img
+                          src={
+                            v.thumbnail ||
+                            "https://i.ytimg.com/vi/" + v.id + "/hqdefault.jpg"
+                          }
+                          alt=""
+                          className="ytThumb"
+                        />
+                        {v.duration && (
+                          <span className="ytDuration">{v.duration}</span>
+                        )}
                       </button>
                       <div className="ytCardBody">
                         <h4>
-                          <button className="plain" onClick={() => selectVideo(v)}>
+                          <button
+                            className="plain"
+                            onClick={() => selectVideo(v)}
+                          >
                             {v.title}
                           </button>
                         </h4>
                         <p className="mono dim">{v.channel}</p>
                         <div className="row spread" style={{ marginTop: 10 }}>
                           <span className="mono dim" style={{ fontSize: 11 }}>
-                            <Eye size={11} style={{ display: "inline", marginRight: 4 }} />
+                            <Eye
+                              size={11}
+                              style={{ display: "inline", marginRight: 4 }}
+                            />
                             {formatViews(v.views)}
                           </span>
                           <button
@@ -362,9 +498,14 @@ export default function YouTubeHub() {
                 {queue.map((item) => (
                   <div
                     key={item.id}
-                    className={"ytQueueItem " + (active?.id === item.id ? "active" : "")}
+                    className={
+                      "ytQueueItem " + (active?.id === item.id ? "active" : "")
+                    }
                   >
-                    <button className="ytQueueSelect" onClick={() => selectVideo(item)}>
+                    <button
+                      className="ytQueueSelect"
+                      onClick={() => selectVideo(item)}
+                    >
                       <Play size={13} className="orange" />
                       <span>
                         <strong>{item.title}</strong>
@@ -377,7 +518,9 @@ export default function YouTubeHub() {
                     <button
                       className="icon"
                       aria-label="Remove from queue"
-                      onClick={() => setQueue((prev) => prev.filter((x) => x.id !== item.id))}
+                      onClick={() =>
+                        setQueue((prev) => prev.filter((x) => x.id !== item.id))
+                      }
                     >
                       <Trash2 size={14} />
                     </button>
@@ -386,7 +529,10 @@ export default function YouTubeHub() {
               </div>
             ) : (
               <p className="hint">
-                <Clock size={13} style={{ display: "inline", marginRight: 5 }} />
+                <Clock
+                  size={13}
+                  style={{ display: "inline", marginRight: 5 }}
+                />
                 Queued videos stay saved in this browser.
               </p>
             )}

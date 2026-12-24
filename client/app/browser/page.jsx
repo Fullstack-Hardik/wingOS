@@ -1,7 +1,7 @@
 import FullscreenBrowser from "../../components/FullscreenBrowser";
 
 export const metadata = {
-  title: "WingOS Browser — Fullscreen live Chromium",
+  title: "WingOS Browser — Search & shortcuts",
 };
 
 export default async function BrowserPage({ searchParams }) {

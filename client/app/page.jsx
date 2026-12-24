@@ -73,7 +73,7 @@ export default function HomePage() {
           <a onClick={() => setMenu(false)} href="#features">Features</a>
           <a onClick={() => setMenu(false)} href="#workflow">How it works</a>
           <a href="/guide">Guide</a>
-          <a onClick={() => setMenu(false)} href="/tools">Tools</a>
+          <a onClick={() => setMenu(false)} href="/browser">Browser</a>
         </nav>
         <div className="row actions">
           {!logged && (

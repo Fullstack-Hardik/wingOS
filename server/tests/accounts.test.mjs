@@ -103,6 +103,9 @@ test(
       });
       const url = new URL((await start.json()).url);
       assert.equal(url.origin, "https://github.com");
+      assert.ok(
+        !url.searchParams.get("scope")?.split(/[ ,]+/).includes("repo"),
+      );
       const state = url.searchParams.get("state");
       assert.ok(state);
       const cookies = start.headers
@@ -122,12 +125,21 @@ test(
       return session.split(";")[0];
     }
     const first = await account("101");
+    const link = await request(
+      "auth/link-social",
+      { privateAccess: true },
+      first,
+    );
+    const scopes = new URL((await link.json()).url).searchParams.get("scope");
+    assert.ok(scopes.split(/[ ,]+/).includes("repo"));
+    const scan = await request("github/repo", { repo: "private/demo" }, first);
+    assert.equal((await scan.json()).routes.length, 1);
     const repos = await (
       await request("github/repos", undefined, first)
     ).json();
     assert.deepEqual(
       repos.repos?.map((x) => x.name),
-      ["owner/demo"],
+      ["owner/demo", "private/demo"],
     );
     assert.equal(
       (
@@ -146,7 +158,7 @@ test(
     };
     assert.equal(
       (await request("projects", { ...project, repo: "" }, first)).status,
-      400,
+      201,
     );
     const created = await (await request("projects", project, first)).json();
     assert.equal(created.repo, "owner/app");

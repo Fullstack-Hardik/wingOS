@@ -1,4 +1,5 @@
 "use client";
+import Assistant from "./Assistant";
 import { useState, useRef, useEffect, useCallback } from "react";
 import {
   Activity,
@@ -210,7 +211,7 @@ async function textPreview(response, limit = 32768) {
   return { text: text + decoder.decode(), limited: bytes >= limit };
 }
 
-export default function Workspace({ project, onExit, providers = {} }) {
+export default function Workspace({ onImport, project, onExit, providers = {} }) {
   const [tab, setTab] = useState(project.tab || (project.url ? "Overview" : "Source Code"));
   const [network, setNetwork] = useState([]);
   const [events, setEvents] = useState([]);
@@ -233,7 +234,7 @@ export default function Workspace({ project, onExit, providers = {} }) {
   const [pmResult, setPmResult] = useState(null);
 
   // Source repo input pre-filled from project.repo
-  const [repoInput, setRepoInput] = useState(project.repo || "");
+
   const [query, setQuery] = useState("");
 
   // Groq Dual-Agent AI (Planner + Writer) + Real-Time News RAG
@@ -304,8 +305,8 @@ export default function Workspace({ project, onExit, providers = {} }) {
 
   useEffect(() => {
     if(project.report)return;
-    if (project.repo) {
-      run("Importing public GitHub source", async () => {
+    if (project.repo && !project.initialCode) {
+      run("Importing GitHub source", async () => {
         setCode(await api("github/repo", { repo: project.repo }));
       });
     }
@@ -459,7 +460,7 @@ export default function Workspace({ project, onExit, providers = {} }) {
 
   function runRapidPostman(e) {
     e.preventDefault();
-    return run("Calling RapidAPI Postman Hub", async () => {
+    return run("Sending request", async () => {
       const data = await api("postman/rapid", { path: pmPath, method: pmMethod });
       setPmResult(data);
     });
@@ -541,7 +542,7 @@ export default function Workspace({ project, onExit, providers = {} }) {
     e.preventDefault();
     const q = prompt.trim();
     if (!q) return;
-    return run("Running Groq Planner → Manager pipeline", async () => {
+    return run("Running Planner → Manager pipeline", async () => {
       const data = await api("explain", {
         question: q,
         summary,
@@ -576,7 +577,7 @@ export default function Workspace({ project, onExit, providers = {} }) {
           </span>
         </div>
         <div className="row gap push">
-          <Agents/>
+          <Assistant/><Agents/>
           <button className="btn small secondary" onClick={onExit}>
             <ArrowLeft size={15} /> Projects
           </button>
@@ -602,14 +603,14 @@ export default function Workspace({ project, onExit, providers = {} }) {
             )}
           </button>
         ))}
-        <a className="studioTools" href="/tools" target="_blank" rel="noopener noreferrer">Tools ↗</a>
       </aside>
 
       <section className="desk">
         <div className="row spread workTitle stack">
           <div>
             <h1>{tab}</h1>
-            <p className="mono">{project.url || project.repo}</p>
+            <p className="mono">{project.repo || project.url || "Connect a repository or choose a folder"}</p>
+            {tab!=="Source Code" && !project.localOnly && <button className="btn small secondary" disabled={!!busy} onClick={onImport}>Import repo</button>}
           </div>
           <div className="row gap">
             <button
@@ -821,7 +822,7 @@ export default function Workspace({ project, onExit, providers = {} }) {
                 <select
                   value={pmMethod}
                   onChange={(e) => setPmMethod(e.target.value)}
-                  aria-label="Postman RapidAPI method"
+                  aria-label="Collection method"
                 >
                   {["GET", "POST", "PUT", "DELETE"].map((m) => (
                     <option key={m}>{m}</option>
@@ -831,7 +832,7 @@ export default function Workspace({ project, onExit, providers = {} }) {
                   value={pmPath}
                   onChange={(e) => setPmPath(e.target.value)}
                   placeholder="/collections"
-                  aria-label="Postman RapidAPI path"
+                  aria-label="Collection path"
                 />
                 <button className="btn small secondary" disabled={!!busy || !providers.postman}>
                   Call Hub
@@ -1032,26 +1033,7 @@ export default function Workspace({ project, onExit, providers = {} }) {
               >
                 <FolderCode size={15} /> Choose Local Folder
               </button>
-              <form
-                className="row gap stack"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  run("Analyzing GitHub repository", async () => {
-                    const data = await api("github/repo", { repo: repoInput });
-                    setCode(data);
-                  });
-                }}
-              >
-                <input
-                  value={repoInput}
-                  onChange={(e) => setRepoInput(e.target.value)}
-                  placeholder="owner/repository or https://github.com/owner/repo"
-                  required
-                />
-                <button className="btn small" disabled={!!busy}>
-                  Analyze Public Repo <ArrowRight size={14} />
-                </button>
-              </form>
+              {!project.localOnly && <button className="btn small" disabled={!!busy} onClick={onImport}>Import repo</button>}
             </section>
 
             <section className="surface">
@@ -1060,7 +1042,7 @@ export default function Workspace({ project, onExit, providers = {} }) {
                 <p className="hint">
                   {code.files} of {code.available || 0} eligible files scanned.
                   {code.truncated && " GitHub returned a partial tree."}
-                  {code.repo && " Public import includes up to 18 JS/TS files."}
+                  {code.repo && " Repository import includes up to 18 JS/TS files."}
                 </p>
               </div>
               <div className="tableWrap">
@@ -1119,7 +1101,7 @@ export default function Workspace({ project, onExit, providers = {} }) {
                 <div>
                   <h2>Wing AI Diagnosis</h2>
                   <p className="hint">
-                    Send your question, flagged checks, response status and timing summaries to Groq. Raw logs and source files stay out of this request.
+                    Send your question, flagged checks, response status and timing summaries to the AI service. Raw logs and source files stay out of this request.
                   </p>
                 </div>
                 <span className={"statusPill " + (providers.ai ? "ok" : "warn")}>

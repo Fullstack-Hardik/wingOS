@@ -4,10 +4,8 @@ import {
   House,
   Layers,
   ChartNoAxesCombined,
-  Plug,
-  PanelsTopLeft,
+  Plus,
   FolderOpen,
-  GitBranch,
   ArrowRight,
   LogOut,
   Pencil,
@@ -17,6 +15,7 @@ import {
   Globe,
   Search,
 } from "lucide-react";
+import Assistant from "../../components/Assistant";
 import { Brand } from "../../components/Brand";
 import { Agents, Plot } from "../../components/Diagnostics";
 import Workspace from "../../components/Workspace";
@@ -28,18 +27,7 @@ const sections = [
   ["Home", House],
   ["Projects", Layers],
   ["Reports", ChartNoAxesCombined],
-  ["Integrations", Plug],
 ];
-const integrations = {
-  github: "GitHub OAuth",
-  google: "Google OAuth",
-  groqPlanner: "Groq Planner",
-  groqWriter: "Groq Manager",
-  postman: "RapidAPI Postman",
-  news: "RapidAPI News",
-  youtubeData: "YouTube Data",
-  youtubeDownloadReady: "YouTube downloads",
-};
 const dayKey = (d) => new Date(d).toDateString();
 
 export default function Dashboard() {
@@ -76,8 +64,11 @@ export default function Dashboard() {
             "GitHub connection failed. Use the same verified email as your WingOS account.",
           );
         if (params.get("import") === "github") {
+          const pending = sessionStorage.getItem("wing.import");
+          sessionStorage.removeItem("wing.import");
           history.replaceState({}, "", "/workspace");
-          open("repo");
+          const selected = x.projects.find((p) => p.id === pending);
+          if (selected) open("repo", selected);
         }
       })
       .catch(fail);
@@ -115,6 +106,7 @@ export default function Dashboard() {
   }
   function open(type, p = null) {
     modal.current.querySelector("form")?.reset();
+    setFilter("");
     setEditing(p);
     setMode(type);
     setError("");
@@ -122,11 +114,13 @@ export default function Dashboard() {
     modal.current.showModal();
     if (type === "repo") run(() => listRepos());
   }
-  function connect() {
+  const [filter, setFilter] = useState("");
+  function connect(privateAccess = false) {
     run(async () => {
-      const { url } = await api("auth/link-social", {});
+      const { url } = await api("auth/link-social", { privateAccess });
       if (new URL(url).origin !== "https://github.com")
         throw Error("Could not connect to GitHub.");
+      sessionStorage.setItem("wing.import", editing.id);
       location.assign(url);
     });
   }
@@ -135,7 +129,8 @@ export default function Dashboard() {
     const f = Object.fromEntries(new FormData(e.currentTarget));
     run(async () => {
       const clean = f.url.trim() ? target(f.url) : "";
-      if (!clean && !f.repo.trim()) throw Error("Provide a URL or repository.");
+      if (!clean && !f.repo.trim() && !f.name.trim())
+        throw Error("Name your project.");
       const payload = {
         ...f,
         name:
@@ -145,6 +140,10 @@ export default function Dashboard() {
         url: clean,
         authorized: true,
       };
+      const initialCode =
+        mode === "repo"
+          ? await api("github/repo", { repo: payload.repo })
+          : null;
       const result = await api(
         editing ? "projects/" + editing.id : "projects",
         payload,
@@ -156,7 +155,10 @@ export default function Dashboard() {
       }));
       modal.current.close();
       setUrl("");
-      enter(result);
+      enter(
+        { ...result, initialCode },
+        result.repo ? "Source Code" : "Overview",
+      );
     });
   }
   function remove(p) {
@@ -188,10 +190,6 @@ export default function Dashboard() {
       ),
     );
   }
-  if (active && data)
-    return (
-      <Workspace project={active} providers={data.providers} onExit={exit} />
-    );
   const projects = data?.projects || [];
   const filtered = projects.filter((p) =>
     [p.name, p.repo, p.url]
@@ -211,256 +209,267 @@ export default function Dashboard() {
   const totals = (key) =>
     reports.reduce((n, r) => n + (Number(r.summary?.[key]) || 0), 0);
   return (
-    <main className="control">
-      <header>
-        <Brand />
-        <span className="trail">/ &nbsp; Workspace</span>
-        <div className="push">{data && <Agents />}</div>
-      </header>
-      <aside>
-        <div className="identity">
-          <small>Workspace</small>
-          <strong>{data?.user?.name || "Personal"}</strong>
-        </div>
-        {sections.map(([key, I]) => (
-          <button
-            key={key}
-            aria-current={section === key ? "page" : undefined}
-            onClick={() => {
-              setSection(key);
-              setQuery("");
-              setError("");
-            }}
-          >
-            <I size={17} />
-            {key}
-          </button>
-        ))}
-        <div className="navFoot" />
-        <a href="/guide">
-          <BookOpen size={17} />
-          Guide
-        </a>
-        <button
-          onClick={() =>
-            run(async () => {
-              await api("auth/sign-out", {});
-              location.replace("/");
-            })
+    <div className={active ? "" : "control"}>
+      {active ? (
+        <Workspace
+          key={
+            active.id +
+            ":" +
+            active.updated +
+            ":" +
+            active.repo +
+            ":" +
+            (active.initialCode ? "loaded" : "start")
           }
-        >
-          <LogOut size={17} />
-          Log out
-        </button>
-        <a href="/tools">
-          <PanelsTopLeft size={17} />
-          Tools
-        </a>
-      </aside>
-      <section className="controlBody">
-        <div className="row spread gap wrap">
-          <h1>{section}</h1>
-          <div className="row gap wrap">
+          onImport={() => open("repo", active)}
+          project={active}
+          providers={data.providers}
+          onExit={exit}
+        />
+      ) : (
+        <>
+          <header>
+            <Brand />
+            <span className="trail">/ &nbsp; Workspace</span>
+            <div className="push">{data && <Agents />}</div>
+          </header>
+          <aside>
+            <div className="identity">
+              <small>Workspace</small>
+              <strong>{data?.user?.name || "Personal"}</strong>
+            </div>
+            {sections.map(([key, I]) => (
+              <button
+                key={key}
+                aria-current={section === key ? "page" : undefined}
+                onClick={() => {
+                  setSection(key);
+                  setQuery("");
+                  setError("");
+                }}
+              >
+                <I size={17} />
+                {key}
+              </button>
+            ))}
+            <div className="navFoot" />
+            <a href="/guide">
+              <BookOpen size={17} />
+              Guide
+            </a>
             <button
-              className="btn"
-              disabled={!data || busy}
-              onClick={() => open("repo")}
+              onClick={() =>
+                run(async () => {
+                  await api("auth/sign-out", {});
+                  location.replace("/");
+                })
+              }
             >
-              <GitBranch size={16} />
-              Import repo
+              <LogOut size={17} />
+              Log out
             </button>
-            <button
-              className="btn secondary"
-              disabled={!data || busy}
-              onClick={() => folder.current.click()}
-            >
-              <FolderOpen size={16} />
-              Import folder
-            </button>
-            <input
-              hidden
-              ref={folder}
-              type="file"
-              multiple
-              webkitdirectory=""
-              onChange={importFiles}
-            />
-          </div>
-        </div>
-        {error && !modal.current?.open && (
-          <p role="alert" className="alert">
-            {error}
-          </p>
-        )}
-        {busy && <p role="status">Working…</p>}
-        {!data && !error && <p>Loading workspace…</p>}
-        {data && (
-          <>
-            {["Home", "Projects"].includes(section) && (
-              <>
-                <form
-                  className="urlLine"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    open("url");
-                  }}
+          </aside>
+          <section className="controlBody">
+            <div className="row spread gap wrap">
+              <h1>{section}</h1>
+              <Assistant />
+              <div className="row gap wrap">
+                <button
+                  className="btn"
+                  disabled={!data || busy}
+                  onClick={() => open("new")}
                 >
-                  <Globe size={18} />
-                  <input
-                    aria-label="Website URL"
-                    value={url}
-                    onChange={(e) => setUrl(e.target.value)}
-                    maxLength={1800}
-                    placeholder="Enter a website or API URL"
-                    required
-                  />
-                  <button disabled={busy}>
-                    Analyze <ArrowRight size={15} />
-                  </button>
-                </form>
-                {section === "Home" && (
+                  <Plus size={16} /> New project
+                </button>
+                <button
+                  className="btn secondary"
+                  disabled={!data || busy}
+                  onClick={() => folder.current.click()}
+                >
+                  <FolderOpen size={16} />
+                  Import folder
+                </button>
+                <input
+                  hidden
+                  ref={folder}
+                  type="file"
+                  multiple
+                  webkitdirectory=""
+                  onChange={importFiles}
+                />
+              </div>
+            </div>
+            {error && !modal.current?.open && (
+              <p role="alert" className="alert">
+                {error}
+              </p>
+            )}
+            {busy && <p role="status">Working…</p>}
+            {!data && !error && <p>Loading workspace…</p>}
+            {data && (
+              <>
+                {["Home", "Projects"].includes(section) && (
                   <>
-                    <div className="steps">
-                      {[
-                        ["Projects", projects.length],
-                        ["Reports", reports.length],
-                        ["Recorded requests", totals("requests")],
-                        ["Failed requests", totals("failed")],
-                      ].map(([k, v]) => (
-                        <div key={k}>
-                          <small>{k}</small>
-                          <strong>{v}</strong>
+                    <form
+                      className="urlLine"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        open("url");
+                      }}
+                    >
+                      <Globe size={18} />
+                      <input
+                        aria-label="Website URL"
+                        value={url}
+                        onChange={(e) => setUrl(e.target.value)}
+                        maxLength={1800}
+                        placeholder="Enter a website or API URL"
+                        required
+                      />
+                      <button disabled={busy}>
+                        Analyze <ArrowRight size={15} />
+                      </button>
+                    </form>
+                    {section === "Home" && (
+                      <>
+                        <div className="steps">
+                          {[
+                            ["Projects", projects.length],
+                            ["Reports", reports.length],
+                            ["Recorded requests", totals("requests")],
+                            ["Failed requests", totals("failed")],
+                          ].map(([k, v]) => (
+                            <div key={k}>
+                              <small>{k}</small>
+                              <strong>{v}</strong>
+                            </div>
+                          ))}
                         </div>
-                      ))}
+                        <div className="plotPair">
+                          <Plot
+                            title="Saved reports"
+                            unit="7 days"
+                            rows={days}
+                            empty={
+                              !days.some((d) => d.value)
+                                ? "No reports saved this week."
+                                : ""
+                            }
+                          />
+                          <Plot
+                            title="Request failures"
+                            unit="latest reports"
+                            rows={reports
+                              .slice(0, 8)
+                              .reverse()
+                              .map((r, i) => ({
+                                label: i + 1,
+                                detail: r.label,
+                                value: Number(r.summary?.failed) || 0,
+                                bad: true,
+                              }))}
+                            empty={
+                              !reports.length
+                                ? "Save a project snapshot to start tracking."
+                                : ""
+                            }
+                          />
+                        </div>
+                        <p className="hint">
+                          Activity uses up to 100 recent saved reports. Repeated
+                          snapshots can include the same requests.
+                        </p>
+                      </>
+                    )}
+                    <div className="row spread gap wrap">
+                      <h2>
+                        {section === "Home"
+                          ? "Recent projects"
+                          : "All projects"}
+                      </h2>
+                      <div className="searchBox row gap">
+                        <Search size={16} />
+                        <input
+                          aria-label="Filter projects"
+                          value={query}
+                          onChange={(e) => setQuery(e.target.value)}
+                          placeholder="Filter projects"
+                        />
+                      </div>
                     </div>
-                    <div className="plotPair">
-                      <Plot
-                        title="Saved reports"
-                        unit="7 days"
-                        rows={days}
-                        empty={
-                          !days.some((d) => d.value)
-                            ? "No reports saved this week."
-                            : ""
-                        }
-                      />
-                      <Plot
-                        title="Request failures"
-                        unit="latest reports"
-                        rows={reports
-                          .slice(0, 8)
-                          .reverse()
-                          .map((r, i) => ({
-                            label: i + 1,
-                            detail: r.label,
-                            value: Number(r.summary?.failed) || 0,
-                            bad: true,
-                          }))}
-                        empty={
-                          !reports.length
-                            ? "Save a project snapshot to start tracking."
-                            : ""
-                        }
-                      />
+                    <div className="sheet">
+                      {filtered
+                        .slice(0, section === "Home" ? 6 : 100)
+                        .map((p) => (
+                          <div key={p.id}>
+                            <button
+                              className="itemName"
+                              onClick={() => enter(p)}
+                            >
+                              <strong>{p.name}</strong>
+                              <small>
+                                {p.repo || p.url || "No source attached"}
+                              </small>
+                            </button>
+                            <span className="envBadge">{p.envType}</span>
+                            <button
+                              aria-label={"Edit " + p.name}
+                              onClick={() => open("edit", p)}
+                            >
+                              <Pencil size={16} />
+                            </button>
+                            <button
+                              aria-label={"Delete " + p.name}
+                              onClick={() => remove(p)}
+                            >
+                              <Trash2 size={16} />
+                            </button>
+                          </div>
+                        ))}
+                      {!filtered.length && (
+                        <p>
+                          {query
+                            ? "No matching projects."
+                            : "Create a project, then choose Import repo. Local folders stay in this tab."}
+                        </p>
+                      )}
                     </div>
-                    <p className="hint">
-                      Activity uses up to 100 recent saved reports. Repeated
-                      snapshots can include the same requests.
-                    </p>
                   </>
                 )}
-                <div className="row spread gap wrap">
-                  <h2>
-                    {section === "Home" ? "Recent projects" : "All projects"}
-                  </h2>
-                  <div className="searchBox row gap">
-                    <Search size={16} />
-                    <input
-                      aria-label="Filter projects"
-                      value={query}
-                      onChange={(e) => setQuery(e.target.value)}
-                      placeholder="Filter projects"
-                    />
+                {section === "Reports" && (
+                  <div className="sheet">
+                    {!reports.length && (
+                      <p>Open a project and choose Save to keep a report.</p>
+                    )}
+                    {reports.map((r) => {
+                      const project = projects.find(
+                        (p) => p.id === r.projectId,
+                      );
+                      return (
+                        <div key={r.id}>
+                          <button
+                            className="itemName"
+                            disabled={!project}
+                            onClick={() => enter(project, "Overview", r.id)}
+                          >
+                            <strong>{r.label}</strong>
+                            <small>
+                              {project?.name} ·{" "}
+                              {new Date(r.created).toLocaleString()}
+                            </small>
+                          </button>
+                          <span>{r.summary?.failed || 0} failed</span>
+                          <ArrowRight size={16} />
+                        </div>
+                      );
+                    })}
                   </div>
-                </div>
-                <div className="sheet">
-                  {filtered.slice(0, section === "Home" ? 6 : 100).map((p) => (
-                    <div key={p.id}>
-                      <button className="itemName" onClick={() => enter(p)}>
-                        <strong>{p.name}</strong>
-                        <small>{p.url || p.repo}</small>
-                      </button>
-                      <span className="envBadge">{p.envType}</span>
-                      <button
-                        aria-label={"Edit " + p.name}
-                        onClick={() => open("edit", p)}
-                      >
-                        <Pencil size={16} />
-                      </button>
-                      <button
-                        aria-label={"Delete " + p.name}
-                        onClick={() => remove(p)}
-                      >
-                        <Trash2 size={16} />
-                      </button>
-                    </div>
-                  ))}
-                  {!filtered.length && (
-                    <p>
-                      {query
-                        ? "No matching projects."
-                        : "Add a URL or import a repository above. Local folders stay in this tab."}
-                    </p>
-                  )}
-                </div>
-              </>
-            )}
-            {section === "Reports" && (
-              <div className="sheet">
-                {!reports.length && (
-                  <p>Open a project and choose Save to keep a report.</p>
                 )}
-                {reports.map((r) => {
-                  const project = projects.find((p) => p.id === r.projectId);
-                  return (
-                    <div key={r.id}>
-                      <button
-                        className="itemName"
-                        disabled={!project}
-                        onClick={() => enter(project, "Overview", r.id)}
-                      >
-                        <strong>{r.label}</strong>
-                        <small>
-                          {project?.name} ·{" "}
-                          {new Date(r.created).toLocaleString()}
-                        </small>
-                      </button>
-                      <span>{r.summary?.failed || 0} failed</span>
-                      <ArrowRight size={16} />
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-            {section === "Integrations" && (
-              <>
-                <p>
-                  Configuration shows which services have server credentials.
-                  The top bar checks AI model availability separately.
-                </p>
-                <div className="sheet">
-                  {Object.entries(integrations).map(([key, name]) => (
-                    <div key={key}>
-                      <strong className="itemName">{name}</strong>
-                      {data.providers[key] ? "Configured" : "Not configured"}
-                    </div>
-                  ))}
-                </div>
               </>
             )}
-          </>
-        )}
-      </section>
+          </section>
+        </>
+      )}
       <dialog
         className="newProject"
         ref={modal}
@@ -471,11 +480,13 @@ export default function Dashboard() {
       >
         <div className="row spread">
           <h2>
-            {editing
-              ? "Edit project"
-              : mode === "repo"
-                ? "Import repository"
-                : "Analyze URL"}
+            {mode === "repo"
+              ? "Import into " + editing?.name
+              : mode === "new"
+                ? "New project"
+                : editing
+                  ? "Edit project"
+                  : "Analyze URL"}
           </h2>
           <button aria-label="Close" onClick={() => modal.current.close()}>
             <X size={18} />
@@ -484,48 +495,80 @@ export default function Dashboard() {
         {mode === "repo" && (
           <>
             <p>
-              Choose a public GitHub repository or paste its address. For
-              private code, use Import folder.
+              Select one of your repositories or paste a repository address.
             </p>
             {!repos && busy && <p>Checking GitHub connection…</p>}
             {repos && !repos.connected && (
               <button
                 className="btn full secondary"
                 disabled={busy}
-                onClick={connect}
+                onClick={() => connect()}
               >
                 Connect GitHub
               </button>
             )}
             {repos?.connected && (
-              <div className="repoList">
-                {repos.repos.map((r) => (
-                  <button
-                    key={r.name}
-                    onClick={() => {
-                      const f = modal.current.querySelector("form");
-                      f.elements.repo.value = r.name;
-                      f.elements.namedItem("name").value = r.name.split("/")[1];
-                    }}
-                  >
-                    {r.name} · {r.branch}
-                  </button>
-                ))}
-                {!repos.repos.length && <p>No public repositories found.</p>}
-                {repos.more && (
-                  <button
-                    disabled={busy}
-                    onClick={() => run(() => listRepos(repos.page + 1))}
-                  >
-                    Load more
-                  </button>
+              <>
+                {!repos.privateAccess && (
+                  <details>
+                    <summary>Include private repositories</summary>
+                    <p>
+                      GitHub OAuth grants full repo access including write
+                      permissions. WingOS only reads code. To avoid granting
+                      access, use Import folder.
+                    </p>
+                    <button
+                      className="btn secondary"
+                      disabled={busy}
+                      onClick={() => connect(true)}
+                    >
+                      Review permissions on GitHub
+                    </button>
+                  </details>
                 )}
-              </div>
+                <input
+                  type="search"
+                  placeholder="Filter loaded repositories"
+                  value={filter}
+                  onChange={(e) => setFilter(e.target.value)}
+                />
+                <div className="repoList">
+                  {repos.repos
+                    .filter((r) =>
+                      r.name
+                        .toLowerCase()
+                        .includes(filter.trim().toLowerCase()),
+                    )
+                    .map((r) => (
+                      <button
+                        key={r.name}
+                        onClick={() => {
+                          const f = modal.current.querySelector("form");
+                          f.elements.repo.value = r.name;
+                          f.elements.repo.focus();
+                        }}
+                      >
+                        {r.name} · {r.branch} {r.private ? " · Private" : ""}
+                      </button>
+                    ))}
+                  {!repos.repos.length && (
+                    <p>No accessible repositories found.</p>
+                  )}
+                  {repos.more && (
+                    <button
+                      disabled={busy}
+                      onClick={() => run(() => listRepos(repos.page + 1))}
+                    >
+                      Load more
+                    </button>
+                  )}
+                </div>
+              </>
             )}
           </>
         )}
         <form key={mode + (editing?.id || "") + url} onSubmit={save}>
-          <label>
+          <label hidden={mode === "new" || mode === "url"}>
             GitHub repository {mode !== "repo" && "(optional)"}
             <input
               name="repo"
@@ -549,7 +592,8 @@ export default function Dashboard() {
             Project name
             <input
               name="name"
-              placeholder="Use site or repository name"
+              required={mode === "new"}
+              placeholder="Project name"
               maxLength={64}
               defaultValue={editing?.name || ""}
             />
@@ -583,10 +627,16 @@ export default function Dashboard() {
             </p>
           )}
           <button className="btn full" disabled={busy}>
-            {editing ? "Save changes" : "Create and analyze"}
+            {mode === "new"
+              ? "Create project"
+              : mode === "repo"
+                ? "Import and analyze"
+                : editing
+                  ? "Save changes"
+                  : "Create and analyze"}
           </button>
         </form>
       </dialog>
-    </main>
+    </div>
   );
 }

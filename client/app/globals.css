@@ -2582,3 +2582,25 @@ summary {
 }
 
 @media(max-width:860px){.control>aside{max-height:none}.studio .rail{align-items:center}.studioTools{flex:none}}
+
+.wingDock,.quickSites,.wingSearch,.wingButton,.wingDock a {display:flex;align-items:center;justify-content:center;gap:8px}
+.wingDock {padding:4px 6px 4px 12px;background:#191923;border:1px solid #ffffff22;border-radius:24px;color:#b7a4ff;width:max-content}
+.wingDock a {height:32px;width:32px;border-radius:50%;color:#eee}
+.wingDock a:hover,.wingButton:hover,.ytTheater [aria-pressed=true]{background:#50427a;color:white}
+.wingDock a:last-child:hover{background:#c62042}
+.quickSites{flex-wrap:wrap;margin:22px auto}
+.wingButton{border:1px solid transparent;background:#c0afff;color:#171322;padding:10px 16px;border-radius:10px;font-weight:550;cursor:pointer}
+.wingButton[data-variant=outline]{background:#17171ccc;color:#eee;border-color:#ffffff24}
+.wingButton[data-variant=outline]:hover{border-color:#b99aff;background:#282334}
+.wingSearch{max-width:680px;margin:32px auto 0;background:#121216;border:1px solid #ffffff28;border-radius:16px;padding:8px 8px 8px 18px;box-shadow:0 12px 44px #0003}
+.wingSearch:focus-within{border-color:#c0afff}
+.wingSearch input{min-width:0;flex:1;background:transparent;border:none;box-shadow:none}
+.fsUnifiedHero{padding:clamp(18px,5vh,72px) 0 16px}
+.newProject label[hidden]{display:none}
+.newProject{max-height:92dvh;overflow:auto;background:#191920;width:min(520px,94%);border-radius:12px}
+.newProject form,.newProject details,.newProject input[type=search]{margin-top:14px}
+.newProject summary{cursor:pointer;color:#c4b5fd}
+.ytCard{overflow:hidden;transition:transform .18s}
+.ytCard:hover{transform:translateY(-3px)}
+.ytThumb{aspect-ratio:16/9;object-fit:cover}
+@media(max-width:760px){.workHeader,.workHeader .push{flex-wrap:wrap;height:auto}.workHeader .push{gap:6px}.wingDock{gap:3px}.wingButton{padding:8px 10px}.ytMain{min-width:0}}

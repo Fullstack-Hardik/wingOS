@@ -245,9 +245,9 @@ export async function fetchGitHubRepoRoutes(value, token) {
     if (!res.ok) {
       throw Error(
         res.status === 404
-          ? "Public repository not found."
+          ? "Repository not found or access denied. Check your GitHub connection."
           : res.status === 403
-            ? "GitHub public API rate limit reached. Try uploading a local folder instead."
+            ? "GitHub denied access or reached its rate limit. Try uploading a local folder instead."
             : "GitHub API returned HTTP " + res.status,
       );
     }
@@ -412,7 +412,17 @@ function parseIsoDuration(iso) {
   return h ? `${h}:${pad(min)}:${pad(s)}` : `${min}:${pad(s)}`;
 }
 
+const feeds = new Map();
 export async function searchYouTube(q, maxResults = 16) {
+  if (!["Web development coding tutorial","React TypeScript tutorial","Node.js API tutorial","Python programming tutorial","Git and GitHub tutorial"].includes(q)) return fetchVideos(q,maxResults);
+  const key = q+":"+maxResults;
+  const hit = feeds.get(key);
+  if (hit && hit.expires>Date.now()) return hit.promise;
+  const promise = fetchVideos(q,maxResults).catch(err=>{feeds.delete(key); throw err});
+  feeds.set(key,{promise,expires:Date.now()+1800000});
+  return promise;
+}
+async function fetchVideos(q, maxResults) {
   const key = env.YOUTUBE_DATA_API_KEY?.trim();
   if (!key) throw Error("YOUTUBE_DATA_API_KEY is not configured.");
   const cleanQ = String(q || "").trim().slice(0, 120);
@@ -420,7 +430,7 @@ export async function searchYouTube(q, maxResults = 16) {
   const count = Math.max(1, Math.min(25, Number(maxResults) || 16));
   const searchParams = new URLSearchParams({
     part: "snippet",
-    type: "video",
+    type: "video", videoEmbeddable:"true",
     maxResults: String(count),
     q: cleanQ,
     key,
