@@ -19,6 +19,7 @@ import {
   repoSlug,
   fetchGitHubRepoRoutes,
   askGroqDualAgent,
+  agentHealth,
   searchYouTube,
   getYouTubeVideo,
   getYouTubeDownloadLinks,
@@ -118,6 +119,7 @@ const aiSchema = z.object({
     method: z.string().transform(m => /^(GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)$/.test(m) ? m : "OTHER"),
     ms: z.number().nonnegative().nullable(),
   })).max(12).default([]),
+  checks: z.array(z.enum(["missing_title","missing_description","missing_viewport","missing_alt","missing_h1","missing_csp","missing_hsts","console_errors","slow_requests","route_match"])).max(10).default([]),
   question: z.string().trim().min(1).max(1000),
   includeNews: z.boolean().optional().default(false),
   newsQuery: z.string().trim().max(80).optional().default(""),
@@ -154,6 +156,9 @@ const server = createServer(async (req, res) => {
   applyCors(req, res);
 
   if (req.method === "OPTIONS") {
+    if (!isAllowedOrigin(req.headers.origin) || !["GET","POST","PATCH","DELETE"].includes(req.headers["access-control-request-method"])) {
+      return sendJson(res, {error:"Preflight denied."}, 403);
+    }
     res.writeHead(204);
     res.end();
     return;
@@ -228,6 +233,8 @@ const server = createServer(async (req, res) => {
     const ip = clientIP({ headers: webHeaders });
     if (!(await allow("all", ip, 300))) return many();
 
+    if (path.startsWith("auth/") && !(await allow("auth", ip, 45))) return many();
+    if (path === "auth/sign-in/social" && !(await allow("login", ip, 12))) return many();
     let body;
     if (method === "POST" || method === "PATCH") {
       const limit = path.endsWith("/reports") ? 524288 : 65536;
@@ -244,14 +251,14 @@ const server = createServer(async (req, res) => {
         method === "GET"
           ? ["auth/callback/google", "auth/callback/github", "auth/error", "auth/ok"]
           : method === "POST"
-            ? ["auth/sign-in/social", "auth/sign-out"]
+            ? ["auth/sign-in/social", "auth/sign-out", "auth/link-social"]
             : [];
       if (!allowedRoutes.includes(path)) return fail("Unknown auth endpoint.", 404);
 
       if (method === "POST" && path === "auth/sign-in/social") {
-        if (!(await allow("login", ip, 25))) return many();
+
         const parsed = z
-          .object({ provider: z.enum(["google", "github"]), next: z.string().optional() })
+          .object({ provider: z.enum(["google", "github"]), next: z.string().max(512).optional() }).strict()
           .safeParse(body);
         if (!parsed.success) return fail("Choose Google or GitHub sign-in.", 400);
         if (!providers[parsed.data.provider]) {
@@ -260,7 +267,8 @@ const server = createServer(async (req, res) => {
             503,
           );
         }
-        const nextPath = safeNextPath(parsed.data.next, "/workspace");
+        const requested = safeNextPath(parsed.data.next, "/workspace");
+        const nextPath = /^\/(workspace|tools|browser|youtube)(?:\?[^#]*)?$/.test(requested) ? requested : "/workspace";
         const activeOrigin = origin;
         body = {
           provider: parsed.data.provider,
@@ -270,6 +278,14 @@ const server = createServer(async (req, res) => {
         };
       }
 
+      if (["auth/sign-out","auth/link-social"].includes(path) && !z.object({}).strict().safeParse(body).success) return fail("Unexpected input.");
+      if (path === "auth/link-social") {
+        const current = await auth.api.getSession({headers:webHeaders});
+        if (!current) return fail("Sign in first.",401);
+        if (!(await allow("link",current.user.id,5))) return many();
+        body = {provider:"github", callbackURL:origin+"/workspace?import=github",
+          errorCallbackURL:origin+"/workspace?connection=failed", disableRedirect:true};
+      }
       const authHeaders = new Headers({ "x-wingos-ip": ip });
       for (const k of ["cookie", "user-agent", "origin", "sec-fetch-site", "content-type"]) {
         if (webHeaders.has(k)) authHeaders.set(k, webHeaders.get(k));
@@ -293,6 +309,36 @@ const server = createServer(async (req, res) => {
     if (!session) return fail("Sign in to continue.", 401);
     const owner = session.user.id;
 
+    if (method === "GET" && path === "history") return sendJson(res,{reports:await db.history(owner)});
+    if (method === "GET" && path === "agents") {
+      if (!(await allow("health",owner,10))) return many();
+      return sendJson(res,await agentHealth());
+    }
+    async function githubToken() {
+      try {
+        const accounts = await auth.api.listUserAccounts({headers:webHeaders});
+        const linked = accounts.find(a => a.providerId === "github");
+        if (!linked) return null;
+        const result = await auth.api.getAccessToken({headers:webHeaders,body:{accountId:linked.id}});
+        return result?.accessToken;
+      } catch { return null; }
+    }
+    if (method === "GET" && path === "github/repos") {
+      if (!(await allow("repos",owner,20))) return many();
+      const token = await githubToken();
+      if (!token) return sendJson(res,{connected:false});
+      const page = z.coerce.number().int().min(1).max(100).safeParse(reqUrl.searchParams.get("page") || 1);
+      if (!page.success) return fail("Invalid page.");
+      const response = await fetch("https://api.github.com/user/repos?visibility=public&sort=updated&per_page=50&page="+page.data,{
+        headers:{Authorization:"Bearer "+token,Accept:"application/vnd.github+json","User-Agent":"WingOS"},
+        redirect:"error",signal:AbortSignal.timeout(10000)
+      });
+      if (response.status===401) return sendJson(res,{connected:false});
+      if (!response.ok) return fail("GitHub could not list repositories. Try a public URL or folder.",502);
+      const rows=await response.json();
+      return sendJson(res,{connected:true,more:rows.length===50,repos:rows.filter(r=>!r.private)
+        .map(r=>({name:r.full_name,language:r.language,branch:r.default_branch}))});
+    }
     // Projects CRUD
     if (path === "projects" && method === "GET") {
       return sendJson(res, {
@@ -369,6 +415,10 @@ const server = createServer(async (req, res) => {
     if (reportsMatch && method === "POST") {
       const project = await db.projects.get(owner, reportsMatch[1]);
       if (!project) return fail("Project not found.", 404);
+      if (!(await allow("save",owner,30))) return many();
+      if (!aiSchema.shape.summary.safeParse(body?.summary).success ||
+          !z.object({network:z.array(z.object({method:z.string(),path:z.string(),status:z.number()})).max(150),
+            events:z.array(z.object({kind:z.string(),message:z.string()})).max(80)}).safeParse(body?.payload).success) return fail("Invalid report.");
       const label = String(body?.label || "Snapshot " + new Date().toLocaleString()).slice(0, 120);
       const created = await db.reports.create(owner, project.id, {
         id: crypto.randomUUID(),
@@ -387,6 +437,10 @@ const server = createServer(async (req, res) => {
     // API Request Runner Proxy
     if (path === "proxy-request" && method === "POST") {
       if (!(await allow("proxy", owner, 40))) return many();
+      const valid = z.object({url:z.string().max(2048),method:z.enum(["GET","POST","HEAD","OPTIONS","PUT","PATCH","DELETE"]),
+        headers:z.record(z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/),z.string().max(4096).regex(/^[^\r\n]*$/)).optional(),
+        body:z.string().max(60000).optional()}).strict().safeParse(body);
+      if (!valid.success) return fail("Check method, URL, headers and body.");
       try {
         return sendJson(
           res,
@@ -406,7 +460,7 @@ const server = createServer(async (req, res) => {
     if (path === "analyze/url" && method === "POST") {
       if (!(await allow("analyze", owner, 30))) return many();
       try {
-        return sendJson(res, await analyzeUrlServer(body?.url));
+        return sendJson(res, await analyzeUrlServer(target(body?.url)));
       } catch (e) {
         return fail(e.message || "URL analysis failed.", 400);
       }
@@ -447,7 +501,7 @@ const server = createServer(async (req, res) => {
     if (path === "github/repo" && method === "POST") {
       if (!(await allow("github", owner, 15))) return many();
       try {
-        return sendJson(res, await fetchGitHubRepoRoutes(body?.repo));
+        return sendJson(res, await fetchGitHubRepoRoutes(body?.repo, await githubToken()));
       } catch (e) {
         return fail(e.message || "Could not analyze GitHub repository.", 400);
       }

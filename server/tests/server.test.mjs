@@ -171,3 +171,13 @@ test("maps literal Node path comparisons and skips test fixtures", () => {
   assert.equal(eligible("server/tests/routes.test.js"), false);
   assert.equal(safeNextPath("/\t/other.example"), "/workspace");
 });
+
+test("HAR timing breakdown omits unavailable phases, cookies and response payloads",()=>{
+  const sample={request:{url:"https://example.org/a?foo=hidden",method:"GET"},time:78,
+    timings:{dns:-1,connect:10,wait:58.5,receive:9},response:{content:{size:120,text:"hidden"},httpVersion:"h2",status:200}};
+  const row=readReport(JSON.stringify({log:{entries:[sample]}})).network[0];
+  assert.deepEqual(row.timings,{connect:10,wait:59,receive:9});
+  assert.equal(row.bytes,120);
+  assert.equal(row.protocol,"h2");
+  assert(!JSON.stringify(row).includes("hidden"));
+});

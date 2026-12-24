@@ -169,11 +169,18 @@ export function readReport(raw) {
       network: d.log.entries
         .slice(0, 500)
         .map((x) =>
-          requestRow({
+          ({
+            ...requestRow({
             url: x.request?.url,
             method: x.request?.method,
             status: x.response?.status,
             ms: x.time,
+            }),
+            ...(x.timings ? {timings: Object.fromEntries(
+              ["blocked","dns","connect","ssl","send","wait","receive"].filter(k=>Number.isFinite(x.timings[k]) && x.timings[k]>=0).map(k=>[k,Math.round(x.timings[k])])
+            )} : {}),
+            ...(Number.isSafeInteger(x.response?.content?.size) && x.response.content.size>=0 ? {bytes:x.response.content.size} : {}),
+            ...(x.response?.httpVersion ? {protocol:scrub(x.response.httpVersion).slice(0,24)} : {}),
           }),
         ),
       events: [],

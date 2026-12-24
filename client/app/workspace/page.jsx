@@ -1,347 +1,589 @@
 "use client";
-import { useState, useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
+  House,
+  Layers,
+  ChartNoAxesCombined,
+  Plug,
+  PanelsTopLeft,
+  FolderOpen,
+  GitBranch,
   ArrowRight,
-  Plus,
-  Box,
+  LogOut,
+  Pencil,
   Trash2,
   X,
+  BookOpen,
   Globe,
-  Pencil,
   Search,
-  FolderCode,
 } from "lucide-react";
-import { Backdrop } from "../../components/Brand";
-import { TopNav } from "../../components/TopNav";
+import { Brand } from "../../components/Brand";
+import { Agents, Plot } from "../../components/Diagnostics";
+import Workspace from "../../components/Workspace";
 import { api } from "../../lib/api.mjs";
 import { target } from "../../lib/inspect.mjs";
-import { Spotlight } from "../../components/Spotlight";
-import Workspace from "../../components/Workspace";
+import { fromFolder } from "../../lib/source.mjs";
 
-export default function ProjectsPage() {
-  const [data, setData] = useState(null);
-  const [active, setActive] = useState(null);
-  const [editing, setEditing] = useState(null);
-  const [filterText, setFilterText] = useState("");
-  const [envFilter, setEnvFilter] = useState("all");
-  const [msg, setMsg] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [repoFirst, setRepoFirst] = useState(false);
-  const modal = useRef(null);
+const sections = [
+  ["Home", House],
+  ["Projects", Layers],
+  ["Reports", ChartNoAxesCombined],
+  ["Integrations", Plug],
+];
+const integrations = {
+  github: "GitHub OAuth",
+  google: "Google OAuth",
+  groqPlanner: "Groq Planner",
+  groqWriter: "Groq Manager",
+  postman: "RapidAPI Postman",
+  news: "RapidAPI News",
+  youtubeData: "YouTube Data",
+  youtubeDownloadReady: "YouTube downloads",
+};
+const dayKey = (d) => new Date(d).toDateString();
 
+export default function Dashboard() {
+  const [data, setData] = useState(null),
+    [reports, setReports] = useState([]),
+    [section, setSection] = useState("Home");
+  const [active, setActive] = useState(null),
+    [editing, setEditing] = useState(null),
+    [url, setUrl] = useState(""),
+    [query, setQuery] = useState("");
+  const [error, setError] = useState(""),
+    [busy, setBusy] = useState(false),
+    [repos, setRepos] = useState(null),
+    [mode, setMode] = useState("");
+  const modal = useRef(null),
+    folder = useRef(null);
+  const fail = (e) => {
+    if (e.status === 401) location.replace("/login?next=/workspace");
+    else setError(e.message);
+  };
+  const historyList = () =>
+    api("history")
+      .then((x) => setReports(x.reports))
+      .catch(fail);
   useEffect(() => {
+    const params = new URLSearchParams(location.search);
     api("projects")
-      .then((res) => {
-        setData(res);
-        const pid = new URLSearchParams(location.search).get("project");
-        if (pid) {
-          const found = res.projects.find((p) => p.id === pid);
-          if (found) setActive(found);
+      .then((x) => {
+        setData(x);
+        const found = x.projects.find((p) => p.id === params.get("project"));
+        if (found) setActive(found);
+        if (params.get("connection") === "failed")
+          setError(
+            "GitHub connection failed. Use the same verified email as your WingOS account.",
+          );
+        if (params.get("import") === "github") {
+          history.replaceState({}, "", "/workspace");
+          open("repo");
         }
       })
-      .catch((e) => {
-        if (e.status === 401 || /sign in/i.test(e.message)) {
-          location.replace("/login?next=/workspace");
-        } else {
-          setMsg(e.message);
-        }
-      });
+      .catch(fail);
+    historyList();
   }, []);
-
-  function openProject(p) {
-    setActive(p);
-    const u = new URL(location.href);
-    u.searchParams.set("project", p.id);
-    history.replaceState({}, "", u.pathname + u.search);
-  }
-
-  function exitProject() {
-    setActive(null);
-    const u = new URL(location.href);
-    u.searchParams.delete("project");
-    history.replaceState({}, "", u.pathname);
-  }
-
-  function openCreateModal(repo = false) {
-    setRepoFirst(repo);
-    setEditing(null);
-    setMsg("");
-    modal.current.showModal();
-  }
-
-  function openEditModal(p) {
-    setRepoFirst(!p.url);
-    setEditing(p);
-    setMsg("");
-    modal.current.showModal();
-  }
-
-  async function saveProject(e) {
-    e.preventDefault();
-    const form = e.currentTarget;
+  async function run(fn) {
+    setError("");
     setBusy(true);
-    setMsg("");
     try {
-      const fields = new FormData(form);
-      const raw = fields.get("url").trim();
-      const url = raw ? target(raw) : "";
-      if (!url && !fields.get("repo").trim()) throw Error("Enter a URL or public GitHub repository.");
-      if (url && new URL(url).origin === location.origin) {
-        throw Error("Use a separate app or port from WingOS itself.");
-      }
-      const payload = {
-        name: String(fields.get("name") || "").trim(),
-        url,
-        repo: String(fields.get("repo") || "").trim(),
-        envType: String(fields.get("envType") || "local"),
-        description: String(fields.get("description") || "").trim(),
-        authorized: editing ? true : fields.has("allowed"),
-      };
-      if (editing) {
-        const updated = await api(`projects/${editing.id}`, payload, "PATCH");
-        setData((prev) => ({
-          ...prev,
-          projects: prev.projects.map((x) => (x.id === updated.id ? updated : x)),
-        }));
-        modal.current.close();
-      } else {
-        const created = await api("projects", payload, "POST");
-        setData((prev) => ({ ...prev, projects: [created, ...prev.projects] }));
-        form.reset();
-        modal.current.close();
-        openProject(created);
-      }
-    } catch (err) {
-      setMsg(err.message);
+      await fn();
+    } catch (e) {
+      fail(e);
     } finally {
       setBusy(false);
     }
   }
-
-  async function remove(p) {
-    if (!confirm(`Delete project “${p.name}” and its saved snapshots?`)) return;
-    try {
-      await api("projects/" + p.id, null, "DELETE");
+  function enter(p, tab, report) {
+    setActive({ ...p, tab, report });
+    if (!p.localOnly)
+      history.replaceState({}, "", "/workspace?project=" + p.id);
+  }
+  function exit() {
+    setActive(null);
+    setError("");
+    history.replaceState({}, "", "/workspace");
+    historyList();
+  }
+  async function listRepos(page = 1) {
+    const x = await api("github/repos?page=" + page);
+    setRepos((old) => ({
+      ...x,
+      page,
+      repos: [...(page === 1 ? [] : old.repos), ...(x.repos || [])],
+    }));
+  }
+  function open(type, p = null) {
+    modal.current.querySelector("form")?.reset();
+    setEditing(p);
+    setMode(type);
+    setError("");
+    setRepos(null);
+    modal.current.showModal();
+    if (type === "repo") run(() => listRepos());
+  }
+  function connect() {
+    run(async () => {
+      const { url } = await api("auth/link-social", {});
+      if (new URL(url).origin !== "https://github.com")
+        throw Error("Could not connect to GitHub.");
+      location.assign(url);
+    });
+  }
+  function save(e) {
+    e.preventDefault();
+    const f = Object.fromEntries(new FormData(e.currentTarget));
+    run(async () => {
+      const clean = f.url.trim() ? target(f.url) : "";
+      if (!clean && !f.repo.trim()) throw Error("Provide a URL or repository.");
+      const payload = {
+        ...f,
+        name:
+          f.name.trim() ||
+          f.repo.trim().split("/").filter(Boolean).pop() ||
+          new URL(clean).hostname,
+        url: clean,
+        authorized: true,
+      };
+      const result = await api(
+        editing ? "projects/" + editing.id : "projects",
+        payload,
+        editing ? "PATCH" : "POST",
+      );
       setData((prev) => ({
         ...prev,
-        projects: prev.projects.filter((x) => x.id !== p.id),
+        projects: [result, ...prev.projects.filter((p) => p.id !== result.id)],
       }));
-    } catch (err) {
-      setMsg(err.message);
-    }
+      modal.current.close();
+      setUrl("");
+      enter(result);
+    });
   }
-
-  if (active && data) {
-    return (
-      <Workspace
-        project={active}
-        onExit={exitProject}
-        providers={data.providers || {}}
-      />
+  function remove(p) {
+    if (!confirm("Delete " + p.name + " and its saved reports?")) return;
+    run(async () => {
+      await api("projects/" + p.id, null, "DELETE");
+      setData({
+        ...data,
+        projects: data.projects.filter((x) => x.id !== p.id),
+      });
+      historyList();
+    });
+  }
+  function importFiles(e) {
+    const files = Array.from(e.target.files);
+    e.target.value = "";
+    if (!files.length) return;
+    run(async () =>
+      enter(
+        {
+          id: crypto.randomUUID(),
+          localOnly: true,
+          name: files[0].webkitRelativePath.split("/")[0],
+          url: "",
+          repo: "",
+          initialCode: await fromFolder(files),
+        },
+        "Source Code",
+      ),
     );
   }
-
-  const urlField = (<label>
-            Website or localhost URL
-            <input
-              name="url"
-              required={!editing && !repoFirst}
-              maxLength={1800}
-              defaultValue={editing?.url || ""}
-              placeholder="http://localhost:5173"
-            />
-          </label>);
-  const repoField = (<label>
-            Public GitHub repository
-            <input
-              name="repo" required={!editing && repoFirst}
-              maxLength={160}
-              defaultValue={editing?.repo || ""}
-              placeholder="owner/repository"
-            />
-          </label>);
-  const filtered = (data?.projects || []).filter((p) => {
-    const matchEnv = envFilter === "all" || (p.envType || "local") === envFilter;
-    const q = filterText.toLowerCase();
-    const matchQ =
-      !q ||
-      p.name.toLowerCase().includes(q) ||
-      p.url.toLowerCase().includes(q) ||
-      (p.repo || "").toLowerCase().includes(q);
-    return matchEnv && matchQ;
+  if (active && data)
+    return (
+      <Workspace project={active} providers={data.providers} onExit={exit} />
+    );
+  const projects = data?.projects || [];
+  const filtered = projects.filter((p) =>
+    [p.name, p.repo, p.url]
+      .join(" ")
+      .toLowerCase()
+      .includes(query.toLowerCase()),
+  );
+  const days = Array.from({ length: 7 }, (_, i) => {
+    const d = new Date();
+    d.setDate(d.getDate() - 6 + i);
+    return {
+      label: d.toLocaleDateString("en", { weekday: "short" }),
+      detail: dayKey(d),
+      value: reports.filter((r) => dayKey(r.created) === dayKey(d)).length,
+    };
   });
-
+  const totals = (key) =>
+    reports.reduce((n, r) => n + (Number(r.summary?.[key]) || 0), 0);
   return (
-    <main className="projectList">
-      <Backdrop />
-      <TopNav active="studio" user={data?.user} />
-
-      <section className="projectPanel">
-        {msg && !modal.current?.open && (
-          <div className="alert" role="alert">
-            {msg}
+    <main className="control">
+      <header>
+        <Brand />
+        <span className="trail">/ &nbsp; Workspace</span>
+        <div className="push">{data && <Agents />}</div>
+      </header>
+      <aside>
+        <div className="identity">
+          <small>Workspace</small>
+          <strong>{data?.user?.name || "Personal"}</strong>
+        </div>
+        {sections.map(([key, I]) => (
+          <button
+            key={key}
+            aria-current={section === key ? "page" : undefined}
+            onClick={() => {
+              setSection(key);
+              setQuery("");
+              setError("");
+            }}
+          >
+            <I size={17} />
+            {key}
+          </button>
+        ))}
+        <div className="navFoot" />
+        <a href="/guide">
+          <BookOpen size={17} />
+          Guide
+        </a>
+        <button
+          onClick={() =>
+            run(async () => {
+              await api("auth/sign-out", {});
+              location.replace("/");
+            })
+          }
+        >
+          <LogOut size={17} />
+          Log out
+        </button>
+        <a href="/tools">
+          <PanelsTopLeft size={17} />
+          Tools
+        </a>
+      </aside>
+      <section className="controlBody">
+        <div className="row spread gap wrap">
+          <h1>{section}</h1>
+          <div className="row gap wrap">
+            <button
+              className="btn"
+              disabled={!data || busy}
+              onClick={() => open("repo")}
+            >
+              <GitBranch size={16} />
+              Import repo
+            </button>
+            <button
+              className="btn secondary"
+              disabled={!data || busy}
+              onClick={() => folder.current.click()}
+            >
+              <FolderOpen size={16} />
+              Import folder
+            </button>
+            <input
+              hidden
+              ref={folder}
+              type="file"
+              multiple
+              webkitdirectory=""
+              onChange={importFiles}
+            />
           </div>
+        </div>
+        {error && !modal.current?.open && (
+          <p role="alert" className="alert">
+            {error}
+          </p>
         )}
-
-        {!data ? (
-          <p className="dim">{msg ? "" : "Opening your WingOS Studio…"}</p>
-        ) : (
+        {busy && <p role="status">Working…</p>}
+        {!data && !error && <p>Loading workspace…</p>}
+        {data && (
           <>
-            <div className="row spread gap stack">
-              <div>
-                <div className="label">
-                  <Box size={15} /> WingOS Debug Studio
-                </div>
-                <h1>Projects</h1>
-                <a className="textLink" href="/guide">How to connect an app and test a route →</a>
-              </div>
-              <div className="row gap wrap">
-                <button className="btn secondary" onClick={() => openCreateModal(true)}>
-                  <FolderCode size={17} /> Import repo
-                </button>
-                <button className="btn" onClick={() => openCreateModal()}>
-                  <Plus size={17} /> Add URL
-                </button>
-              </div>
-            </div>
-
-            {data.projects.length > 0 && (
-              <div className="projectFilters row spread gap stack">
-                <div className="searchBox">
-                  <Search size={15} className="dim" />
+            {["Home", "Projects"].includes(section) && (
+              <>
+                <form
+                  className="urlLine"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    open("url");
+                  }}
+                >
+                  <Globe size={18} />
                   <input
-                    placeholder="Search projects, URLs, or repos…"
-                    value={filterText}
-                    onChange={(e) => setFilterText(e.target.value)}
+                    aria-label="Website URL"
+                    value={url}
+                    onChange={(e) => setUrl(e.target.value)}
+                    maxLength={1800}
+                    placeholder="Enter a website or API URL"
+                    required
                   />
+                  <button disabled={busy}>
+                    Analyze <ArrowRight size={15} />
+                  </button>
+                </form>
+                {section === "Home" && (
+                  <>
+                    <div className="steps">
+                      {[
+                        ["Projects", projects.length],
+                        ["Reports", reports.length],
+                        ["Recorded requests", totals("requests")],
+                        ["Failed requests", totals("failed")],
+                      ].map(([k, v]) => (
+                        <div key={k}>
+                          <small>{k}</small>
+                          <strong>{v}</strong>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="plotPair">
+                      <Plot
+                        title="Saved reports"
+                        unit="7 days"
+                        rows={days}
+                        empty={
+                          !days.some((d) => d.value)
+                            ? "No reports saved this week."
+                            : ""
+                        }
+                      />
+                      <Plot
+                        title="Request failures"
+                        unit="latest reports"
+                        rows={reports
+                          .slice(0, 8)
+                          .reverse()
+                          .map((r, i) => ({
+                            label: i + 1,
+                            detail: r.label,
+                            value: Number(r.summary?.failed) || 0,
+                            bad: true,
+                          }))}
+                        empty={
+                          !reports.length
+                            ? "Save a project snapshot to start tracking."
+                            : ""
+                        }
+                      />
+                    </div>
+                    <p className="hint">
+                      Activity uses up to 100 recent saved reports. Repeated
+                      snapshots can include the same requests.
+                    </p>
+                  </>
+                )}
+                <div className="row spread gap wrap">
+                  <h2>
+                    {section === "Home" ? "Recent projects" : "All projects"}
+                  </h2>
+                  <div className="searchBox row gap">
+                    <Search size={16} />
+                    <input
+                      aria-label="Filter projects"
+                      value={query}
+                      onChange={(e) => setQuery(e.target.value)}
+                      placeholder="Filter projects"
+                    />
+                  </div>
                 </div>
-                <div className="row gap wrap">
-                  {["all", "local", "staging", "production"].map((env) => (
-                    <button
-                      key={env}
-                      className={"pillBtn " + (envFilter === env ? "active" : "")}
-                      onClick={() => setEnvFilter(env)}
-                    >
-                      {env === "all" ? "All" : env}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {!data.projects.length ? (
-              <div className="empty">
-                <Globe size={38} className="orange" />
-                <h2>Start with a URL or a repository</h2>
-                <p>Inspect a running app or map routes in public GitHub code. You can connect both to one project.</p>
-              </div>
-            ) : !filtered.length ? (
-              <p className="hint" style={{ marginTop: 24 }}>
-                No projects match your current filter.
-              </p>
-            ) : (
-              <div className="libraryGrid">
-                {filtered.map((p) => (
-                  <article key={p.id}>
-                    <Spotlight size={320} />
-                    <button className="openProject" onClick={() => openProject(p)}>
-                      <div className="row gap">
-                        <Box className="orange" size={22} />
-                        <span className={"envBadge " + (p.envType || "local")}>
-                          {p.envType || "local"}
-                        </span>
-                      </div>
-                      <h3>{p.name}</h3>
-                      <p className="mono dim">{p.url}</p>
-                      {p.repo && <p className="mono dim" style={{ fontSize: 11 }}>{p.repo}</p>}
-                      <span className="textLink">
-                        Open studio <ArrowRight size={15} />
-                      </span>
-                    </button>
-                    <div className="cardActions">
+                <div className="sheet">
+                  {filtered.slice(0, section === "Home" ? 6 : 100).map((p) => (
+                    <div key={p.id}>
+                      <button className="itemName" onClick={() => enter(p)}>
+                        <strong>{p.name}</strong>
+                        <small>{p.url || p.repo}</small>
+                      </button>
+                      <span className="envBadge">{p.envType}</span>
                       <button
-                        className="icon"
-                        aria-label={`Edit ${p.name}`}
-                        onClick={() => openEditModal(p)}
+                        aria-label={"Edit " + p.name}
+                        onClick={() => open("edit", p)}
                       >
-                        <Pencil size={15} />
+                        <Pencil size={16} />
                       </button>
                       <button
-                        className="icon"
-                        aria-label={`Delete ${p.name}`}
+                        aria-label={"Delete " + p.name}
                         onClick={() => remove(p)}
                       >
-                        <Trash2 size={15} />
+                        <Trash2 size={16} />
                       </button>
                     </div>
-                  </article>
-                ))}
+                  ))}
+                  {!filtered.length && (
+                    <p>
+                      {query
+                        ? "No matching projects."
+                        : "Add a URL or import a repository above. Local folders stay in this tab."}
+                    </p>
+                  )}
+                </div>
+              </>
+            )}
+            {section === "Reports" && (
+              <div className="sheet">
+                {!reports.length && (
+                  <p>Open a project and choose Save to keep a report.</p>
+                )}
+                {reports.map((r) => {
+                  const project = projects.find((p) => p.id === r.projectId);
+                  return (
+                    <div key={r.id}>
+                      <button
+                        className="itemName"
+                        disabled={!project}
+                        onClick={() => enter(project, "Overview", r.id)}
+                      >
+                        <strong>{r.label}</strong>
+                        <small>
+                          {project?.name} ·{" "}
+                          {new Date(r.created).toLocaleString()}
+                        </small>
+                      </button>
+                      <span>{r.summary?.failed || 0} failed</span>
+                      <ArrowRight size={16} />
+                    </div>
+                  );
+                })}
               </div>
+            )}
+            {section === "Integrations" && (
+              <>
+                <p>
+                  Configuration shows which services have server credentials.
+                  The top bar checks AI model availability separately.
+                </p>
+                <div className="sheet">
+                  {Object.entries(integrations).map(([key, name]) => (
+                    <div key={key}>
+                      <strong className="itemName">{name}</strong>
+                      {data.providers[key] ? "Configured" : "Not configured"}
+                    </div>
+                  ))}
+                </div>
+              </>
             )}
           </>
         )}
       </section>
-
       <dialog
         className="newProject"
         ref={modal}
-        onClose={() => setMsg("")}
-        aria-label={editing ? "Edit project" : repoFirst ? "Import repository" : "Add URL"}
+        onClose={() => {
+          setError("");
+          setMode("");
+        }}
       >
         <div className="row spread">
-          <h2>{editing ? "Edit project" : repoFirst ? "Import repository" : "Add URL"}</h2>
-          <button
-            className="icon"
-            aria-label="Close"
-            onClick={() => modal.current.close()}
-          >
-            <X />
+          <h2>
+            {editing
+              ? "Edit project"
+              : mode === "repo"
+                ? "Import repository"
+                : "Analyze URL"}
+          </h2>
+          <button aria-label="Close" onClick={() => modal.current.close()}>
+            <X size={18} />
           </button>
         </div>
-        <p>Use an HTTPS URL for hosted checks. Add a public GitHub repository to compare routes. Only test apps you have permission to inspect.</p>
-        <form key={editing?.id || String(repoFirst)} onSubmit={saveProject}>
+        {mode === "repo" && (
+          <>
+            <p>
+              Choose a public GitHub repository or paste its address. For
+              private code, use Import folder.
+            </p>
+            {!repos && busy && <p>Checking GitHub connection…</p>}
+            {repos && !repos.connected && (
+              <button
+                className="btn full secondary"
+                disabled={busy}
+                onClick={connect}
+              >
+                Connect GitHub
+              </button>
+            )}
+            {repos?.connected && (
+              <div className="repoList">
+                {repos.repos.map((r) => (
+                  <button
+                    key={r.name}
+                    onClick={() => {
+                      const f = modal.current.querySelector("form");
+                      f.elements.repo.value = r.name;
+                      f.elements.namedItem("name").value = r.name.split("/")[1];
+                    }}
+                  >
+                    {r.name} · {r.branch}
+                  </button>
+                ))}
+                {!repos.repos.length && <p>No public repositories found.</p>}
+                {repos.more && (
+                  <button
+                    disabled={busy}
+                    onClick={() => run(() => listRepos(repos.page + 1))}
+                  >
+                    Load more
+                  </button>
+                )}
+              </div>
+            )}
+          </>
+        )}
+        <form key={mode + (editing?.id || "") + url} onSubmit={save}>
+          <label>
+            GitHub repository {mode !== "repo" && "(optional)"}
+            <input
+              name="repo"
+              defaultValue={editing?.repo || ""}
+              required={mode === "repo"}
+              placeholder="owner/repository"
+              maxLength={160}
+            />
+          </label>
+          <label>
+            Website URL {mode !== "url" && "(optional)"}
+            <input
+              name="url"
+              defaultValue={editing?.url ?? (mode === "url" ? url : "")}
+              required={mode === "url"}
+              maxLength={1800}
+              placeholder="https://example.com"
+            />
+          </label>
           <label>
             Project name
             <input
-              autoFocus
               name="name"
-              required
+              placeholder="Use site or repository name"
               maxLength={64}
               defaultValue={editing?.name || ""}
-              placeholder="Acme API"
             />
           </label>
-          {repoFirst ? <>{repoField}{urlField}</> : <>{urlField}{repoField}</>}
           <label>
             Environment
-            <select name="envType" defaultValue={editing?.envType || "local"}>
-              <option value="local">Local (localhost / dev server)</option>
-              <option value="staging">Staging</option>
+            <select
+              name="envType"
+              defaultValue={editing?.envType || "production"}
+            >
               <option value="production">Production</option>
+              <option value="staging">Staging</option>
+              <option value="local">Local</option>
             </select>
           </label>
           <label>
-            Description (optional)
+            Description
             <input
               name="description"
               maxLength={240}
               defaultValue={editing?.description || ""}
-              placeholder="Main storefront frontend & checkout API"
             />
           </label>
-          {!editing && (
-            <label className="check">
-              <input name="allowed" type="checkbox" required /> I own this app or have
-              permission to inspect it.
-            </label>
-          )}
-          {msg && (
-            <div className="alert" role="alert">
-              {msg}
-            </div>
+          <label className="check">
+            <input required type="checkbox" />I have permission to inspect these
+            sources.
+          </label>
+          {error && (
+            <p role="alert" className="alert">
+              {error}
+            </p>
           )}
           <button className="btn full" disabled={busy}>
-            {editing ? "Save Changes" : "Create Project"} <ArrowRight size={16} />
+            {editing ? "Save changes" : "Create and analyze"}
           </button>
         </form>
       </dialog>

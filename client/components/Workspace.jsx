@@ -35,6 +35,7 @@ import {
   readReport,
   apiTarget,
 } from "../lib/inspect.mjs";
+import {Agents, Evidence, checksFor} from "./Diagnostics";
 import { fromFolder } from "../lib/source.mjs";
 
 const tabs = [
@@ -93,7 +94,13 @@ function RequestTable({ rows }) {
           {rows.map((x, i) => (
             <tr key={i}>
               <td className="orange">{x.method}</td>
-              <td>{x.path}</td>
+              <td>{x.timings || x.protocol || x.bytes!=null ? <details>
+                <summary>{x.path}</summary>
+                <div className="flow pad">
+                  <strong>{x.protocol} {x.bytes!=null && x.bytes+" bytes"}</strong>
+                  {Object.entries(x.timings||{}).map(([phase,time])=><div key={phase}>{phase} · {time} ms</div>)}
+                </div>
+              </details> : x.path}</td>
               <td className={!x.status || x.status >= 400 ? "orange" : ""}>
                 {x.status || "Unreadable"}
               </td>
@@ -112,6 +119,7 @@ function ConnectBridge({ url, setEvents, setNetwork }) {
   const frame = useRef(null);
   const [running, setRunning] = useState(false);
   const [connected, setConnected] = useState(false);
+  const [performanceData, setPerformanceData] = useState([]);
   const [properties, setProperties] = useState(null);
   const local = url && ["localhost", "127.0.0.1"].includes(new URL(url).hostname);
   useEffect(() => {
@@ -125,6 +133,8 @@ function ConnectBridge({ url, setEvents, setNetwork }) {
       if (data.kind === "ready") {
         setConnected(true);
         setProperties([data.width, data.height, data.dpr].map(n => Number(n) || 0));
+      } else if (data.kind === "performance") {
+        setPerformanceData(["dns","connect","firstByte","domReady","load","paint","resources"].filter(k=>Number.isFinite(data[k])&&data[k]>=0).map(k=>[k,Math.round(data[k])]));
       } else if (data.kind === "request" && typeof data.url === "string" &&
           data.url.startsWith(origin + "/") && typeof data.method === "string") {
         const row = requestRow(data);
@@ -172,6 +182,7 @@ function ConnectBridge({ url, setEvents, setNetwork }) {
         {running && <>
           <p role="status">{connected ? `Connected · ${properties[0]} × ${properties[1]} · DPR ${properties[2]}` :
             "Waiting for bridge. The local app must allow embedding."}</p>
+          {connected && performanceData.length>0 && <div className="kvGrid mono">{performanceData.map(([k,v])=><div key={k}><span>{k}</span><strong>{v}{k!=="resources"&&" ms"}</strong></div>)}</div>}
           <iframe title="Local development preview" sandbox="allow-scripts allow-same-origin"
             referrerPolicy="no-referrer" width="100%" height="300" ref={frame} src={url} />
         </>}
@@ -200,16 +211,20 @@ async function textPreview(response, limit = 32768) {
 }
 
 export default function Workspace({ project, onExit, providers = {} }) {
-  const [tab, setTab] = useState(project.url ? "Overview" : "Source Code");
+  const [tab, setTab] = useState(project.tab || (project.url ? "Overview" : "Source Code"));
   const [network, setNetwork] = useState([]);
   const [events, setEvents] = useState([]);
-  const [code, setCode] = useState(emptyCode);
+  const [code, setCode] = useState(project.initialCode || emptyCode);
   const [page, setPage] = useState(null);
 
   // API Runner + RapidAPI Postman Hub
   const [reqMethod, setReqMethod] = useState("GET");
   const [reqUrl, setReqUrl] = useState(project.url);
   const [reqHeaders, setReqHeaders] = useState('{\n  "Accept": "application/json"\n}');
+  const [bearer,setBearer]=useState("");
+  const [params,setParams]=useState("");
+  const [expected,setExpected]=useState("200");
+  const [notice,setNotice]=useState(project.localOnly?"Local folder · Only the analysis is available for export. No files are uploaded.":"");
   const [reqBody, setReqBody] = useState("{}");
   const [reqMode, setReqMode] = useState("server");
   const [reply, setReply] = useState(null);
@@ -244,6 +259,7 @@ export default function Workspace({ project, onExit, providers = {} }) {
     async (task, fn) => {
       if (busy) return;
       setError("");
+      if(!project.localOnly)setNotice("");
       setBusy(task);
       try {
         await fn();
@@ -260,15 +276,34 @@ export default function Workspace({ project, onExit, providers = {} }) {
     try {
       const data = await api(`projects/${project.id}/reports`);
       setSavedReports(data.reports || []);
-    } catch {}
+    } catch(e) { setError(e.message); }
   }, [project.id]);
 
   // Automatically inspect the project URL once when opening a project with no evidence yet.
   useEffect(() => {
-    loadReports();
+    if(!project.localOnly) loadReports();
   }, [loadReports]);
+  function restore(r) {
+    const data=r.payload || {};
+    setNetwork(data.network || []);
+    setEvents(data.events || []);
+    setPage(data.page || null);
+    setCode(data.code || emptyCode);
+    setMessages(data.messages || []);
+    setNotice("Loaded report · "+r.label);
+    setTab("Overview");
+  }
+  const opened=useRef(false);
+  useEffect(()=>{
+    if(project.report && !opened.current && savedReports.length){
+      const selected=savedReports.find(r=>r.id===project.report);
+      if(selected)restore(selected);
+      opened.current=true;
+    }
+  },[savedReports,project.report]);
 
   useEffect(() => {
+    if(project.report)return;
     if (project.repo) {
       run("Importing public GitHub source", async () => {
         setCode(await api("github/repo", { repo: project.repo }));
@@ -323,7 +358,10 @@ export default function Workspace({ project, onExit, providers = {} }) {
   function sendApiRequest(e) {
     e.preventDefault();
     return run("Sending API request", async () => {
-      const cleanUrl = apiTarget(reqUrl, project.url);
+      const endpoint=new URL(apiTarget(reqUrl, project.url));
+      for(const [key,value] of new URLSearchParams(params)) endpoint.searchParams.append(key,value);
+      const cleanUrl=apiTarget(endpoint.href);
+      if(endpoint.origin===location.origin)throw Error("Use a separate test application.");
       let headersObj = {};
       if (reqHeaders.trim()) {
         try {
@@ -332,6 +370,8 @@ export default function Workspace({ project, onExit, providers = {} }) {
           throw Error("Headers must be a valid JSON object.");
         }
       }
+      if (!headersObj || typeof headersObj!=="object" || Array.isArray(headersObj) || Object.values(headersObj).some(v=>typeof v!=="string")) throw Error("Headers must contain string values.");
+      if(bearer.trim()) headersObj.Authorization="Bearer "+bearer.trim();
       setReply(null);
 
       if (reqMode === "server") {
@@ -455,6 +495,8 @@ export default function Workspace({ project, onExit, providers = {} }) {
         label,
         summary,
         payload: {
+          code,
+          messages: messages.slice(-3).map(({question,answer,plan,writerModel,plannerModel})=>({question,answer,plan,writerModel,plannerModel})),
           network: network.slice(-150),
           events: events.slice(-80),
           findings,
@@ -463,6 +505,7 @@ export default function Workspace({ project, onExit, providers = {} }) {
       });
       setSavedReports((prev) => [created, ...prev]);
       setReportLabel("");
+      setNotice("Saved · "+label);
     });
   }
 
@@ -472,6 +515,7 @@ export default function Workspace({ project, onExit, providers = {} }) {
         JSON.stringify(
           {
             project: { name: project.name, url: project.url, envType: project.envType },
+            messages,
             exportedAt: new Date().toISOString(),
             network,
             events,
@@ -497,10 +541,11 @@ export default function Workspace({ project, onExit, providers = {} }) {
     e.preventDefault();
     const q = prompt.trim();
     if (!q) return;
-    return run("Running Groq Planner → Writer pipeline", async () => {
+    return run("Running Groq Planner → Manager pipeline", async () => {
       const data = await api("explain", {
         question: q,
         summary,
+        checks:checksFor(page,summary,findings),
         statusGroups: network.filter(r => !r.status || r.status >= 400).slice(0, 12)
           .map(r => ({ status: r.status, method: r.method, ms: r.ms })),
         includeNews,
@@ -531,6 +576,7 @@ export default function Workspace({ project, onExit, providers = {} }) {
           </span>
         </div>
         <div className="row gap push">
+          <Agents/>
           <button className="btn small secondary" onClick={onExit}>
             <ArrowLeft size={15} /> Projects
           </button>
@@ -556,6 +602,7 @@ export default function Workspace({ project, onExit, providers = {} }) {
             )}
           </button>
         ))}
+        <a className="studioTools" href="/tools" target="_blank" rel="noopener noreferrer">Tools ↗</a>
       </aside>
 
       <section className="desk">
@@ -567,7 +614,7 @@ export default function Workspace({ project, onExit, providers = {} }) {
           <div className="row gap">
             <button
               className="btn secondary small"
-              disabled={!has || !!busy}
+              disabled={!has || !!busy || project.localOnly}
               onClick={saveSnapshot}
             >
               <Save size={14} /> Save
@@ -582,6 +629,7 @@ export default function Workspace({ project, onExit, providers = {} }) {
           </div>
         </div>
 
+        {notice && <p className="hint" role="status">{notice}</p>}
         {error && (
           <div role="alert" className="alert">
             {error}
@@ -644,6 +692,7 @@ export default function Workspace({ project, onExit, providers = {} }) {
               </div>
             )}
 
+            <Evidence network={network} events={events} page={page} code={code}/>
             <div className="metrics">
               {metricCards.map(([label, val, dest]) => (
                 <button key={label} className="surface" onClick={() => setTab(dest)}>
@@ -683,7 +732,7 @@ export default function Workspace({ project, onExit, providers = {} }) {
                     className={reqMode === "server" ? "active" : ""}
                     onClick={() => setReqMode("server")}
                   >
-                    Server Proxy (no CORS)
+                    Server Proxy
                   </button>
                   <button
                     type="button"
@@ -694,6 +743,7 @@ export default function Workspace({ project, onExit, providers = {} }) {
                   </button>
                 </div>
               </div>
+              <p className="hint">1. Choose a method and endpoint. 2. Review headers, authorization and body. 3. Send and compare the status. Server Proxy forwards your input through WingOS.</p>
               <div className="row gap requestBar">
                 <select
                   aria-label="HTTP Method"
@@ -707,7 +757,7 @@ export default function Workspace({ project, onExit, providers = {} }) {
                 <input
                   aria-label="Request URL"
                   value={reqUrl}
-                  onChange={(e) => setReqUrl(e.target.value)}
+                  onChange={(e) => {setReqUrl(e.target.value);setBearer("");}}
                   placeholder="https://api.example.com/v1/users?page=1"
                   required
                 />
@@ -716,6 +766,9 @@ export default function Workspace({ project, onExit, providers = {} }) {
                 </button>
               </div>
               <div className="twoColForm">
+                <label>Query parameters<input value={params} placeholder="page=1&limit=10" onChange={e=>setParams(e.target.value)}/></label>
+                <label>Bearer token<input type="password" autoComplete="off" value={bearer} placeholder="Optional · never saved in reports" onChange={e=>setBearer(e.target.value)}/></label>
+                <label>Expected status<input type="number" min="100" max="599" required value={expected} onChange={e=>setExpected(e.target.value)}/></label>
                 <label>
                   Headers (JSON)
                   <textarea
@@ -741,7 +794,7 @@ export default function Workspace({ project, onExit, providers = {} }) {
                 <div className="flow">
                   <div className="row spread">
                     <span className="mono orange">
-                      HTTP {reply.status} · {reply.ms} ms · {reply.contentType || "unknown"}
+                      {Number(expected)===reply.status?"PASS":"FAIL"} · Expected {expected} · HTTP {reply.status} · {reply.ms} ms · {reply.contentType || "unknown"}
                     </span>
                     {reply.limited && <span className="dim mono">Truncated preview</span>}
                   </div>
@@ -763,6 +816,7 @@ export default function Workspace({ project, onExit, providers = {} }) {
                   {providers.postman ? "Configured" : "Unavailable"}
                 </span>
               </div>
+              <p className="hint">1. Choose a method and endpoint. 2. Review headers, authorization and body. 3. Send and compare the status. Server Proxy forwards your input through WingOS.</p>
               <div className="row gap requestBar">
                 <select
                   value={pmMethod}
@@ -925,6 +979,14 @@ export default function Workspace({ project, onExit, providers = {} }) {
                 </div>
 
                 <div className="surface pad flow">
+                  <h3>Response details</h3>
+                  <div className="kvGrid mono">
+                    <div><span>Headers received</span><strong>{page.ms} ms</strong></div>
+                    <div><span>Inspection time</span><strong>{page.totalMs??"—"} ms</strong></div>
+                    {Object.entries(page.responseHeaders||{}).map(([k,v])=><div key={k}><span>{k}</span><strong>{v}</strong></div>)}
+                    {page.html&&<div><span>Robots</span><strong>{page.html.robots||"No directive"}</strong></div>}
+                  </div>
+                  {page.limited&&<p>Partial HTML analysis · response exceeded the scan limit.</p>}
                   <h3>Security Headers</h3>
                   <div className="kvGrid mono">
                     <div><span>CSP</span><strong>{page.security?.contentSecurityPolicy ? "Present" : "Missing"}</strong></div>
@@ -1016,7 +1078,13 @@ export default function Workspace({ project, onExit, providers = {} }) {
                     {code.routes.map((x, i) => (
                       <tr key={i}>
                         <td className="orange">{x.method}</td>
-                        <td>{x.path}</td>
+                        <td>{x.timings || x.protocol || x.bytes!=null ? <details>
+                <summary>{x.path}</summary>
+                <div className="flow pad">
+                  <strong>{x.protocol} {x.bytes!=null && x.bytes+" bytes"}</strong>
+                  {Object.entries(x.timings||{}).map(([phase,time])=><div key={phase}>{phase} · {time} ms</div>)}
+                </div>
+              </details> : x.path}</td>
                         <td>{code.repo && code.commit ? <a target="_blank" rel="noopener noreferrer"
                           href={`https://github.com/${code.repo}/blob/${code.commit}/${x.file.split("/").map(encodeURIComponent).join("/")}#L${x.line}`}>{x.file} ↗</a> : x.file}</td>
                         <td>{x.line}</td>
@@ -1025,7 +1093,7 @@ export default function Workspace({ project, onExit, providers = {} }) {
                             const endpoint = new URL(x.path, project.url);
                             if (endpoint.origin !== new URL(project.url).origin) return;
                             setReqMethod(x.method === "ANY" ? "GET" : x.method);
-                            setReqUrl(endpoint.href);
+                            setBearer("");setParams("");setReqUrl(endpoint.href);
                             setReqHeaders('{"Accept":"application/json"}');
                             setReqBody("{}");
                             setReply(null);
@@ -1051,7 +1119,7 @@ export default function Workspace({ project, onExit, providers = {} }) {
                 <div>
                   <h2>Wing AI Diagnosis</h2>
                   <p className="hint">
-                    Send your question and diagnostic counts to Groq. Raw logs and source files stay out of this request.
+                    Send your question, flagged checks, response status and timing summaries to Groq. Raw logs and source files stay out of this request.
                   </p>
                 </div>
                 <span className={"statusPill " + (providers.ai ? "ok" : "warn")}>
@@ -1059,6 +1127,8 @@ export default function Workspace({ project, onExit, providers = {} }) {
                 </span>
               </div>
 
+              <button className="btn secondary small" disabled={!has} onClick={()=>setPrompt("Prioritize the observed failures, identify possible bugs and give a verification step for each fix.")}>Prepare a diagnosis</button>
+              <p className="hint">Checks to include · {checksFor(page,summary,findings).join(", ")||"No flagged checks"}</p>
               {messages.map((m, i) => (
                 <article className="finding flow" key={i}>
                   <div className="row spread stack">
@@ -1073,6 +1143,7 @@ export default function Workspace({ project, onExit, providers = {} }) {
                       <p className="answer" style={{ marginTop: 8 }}>{m.plan}</p>
                     </details>
                   )}
+                  <strong>Manager · {m.writerModel}</strong>
                   <p className="answer">{m.answer}</p>
                 </article>
               ))}
@@ -1107,7 +1178,7 @@ export default function Workspace({ project, onExit, providers = {} }) {
                   className="btn small"
                   disabled={!providers.ai || !!busy || !prompt.trim()}
                 >
-                  <Send size={14} /> Run Planner → Writer
+                  <Send size={14} /> Run Planner → Manager
                 </button>
               </form>
             </section>
@@ -1178,11 +1249,12 @@ export default function Workspace({ project, onExit, providers = {} }) {
                 placeholder="Snapshot label (e.g., After API fix)"
                 style={{ maxWidth: 360 }}
               />
-              <button className="btn small" disabled={!has || !!busy} onClick={saveSnapshot}>
+              <button className="btn small" disabled={!has || !!busy || project.localOnly} onClick={saveSnapshot}>
                 <Save size={14} /> Save Current Snapshot
               </button>
             </div>
             <div className="surface pad flow">
+              <p className="hint">Snapshots include up to 150 requests, 80 console events, route findings and the last three AI answers. Review sensitive details before saving.</p>
               <h3>Saved Snapshots ({savedReports.length})</h3>
               {savedReports.length ? (
                 savedReports.map((r) => (
@@ -1197,12 +1269,7 @@ export default function Workspace({ project, onExit, providers = {} }) {
                     <div className="row gap">
                       <button
                         className="btn small secondary"
-                        onClick={() => {
-                          if (Array.isArray(r.payload?.network)) setNetwork(r.payload.network);
-                          if (Array.isArray(r.payload?.events)) setEvents(r.payload.events);
-                          if (r.payload?.page) setPage(r.payload.page);
-                          setTab("Overview");
-                        }}
+                        onClick={()=>restore(r)}
                       >
                         Load
                       </button>
@@ -1211,7 +1278,7 @@ export default function Workspace({ project, onExit, providers = {} }) {
                         aria-label="Delete snapshot"
                         onClick={async () => {
                           await api(`projects/${project.id}/reports/${r.id}`, null, "DELETE").catch(
-                            () => {},
+                            e => setError(e.message),
                           );
                           loadReports();
                         }}

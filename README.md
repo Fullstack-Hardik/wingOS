@@ -27,7 +27,7 @@ npm run dev:client
 Open [http://localhost:3000](http://localhost:3000). Local mode uses SQLite under `server/.wingos/` automatically.
 
 ## Branches
-- **Debug Studio (`/workspace`)** — Projects (`local`/`staging`/`production`), built-in HTML SEO & security headers audit, API Runner (Server Proxy / Browser Direct), RapidAPI Postman Hub (`postman6.p.rapidapi.com`), Network/HAR import, Console bridge, Source Code route mapping (local folder & public GitHub repo), **Groq Dual-Agent AI (Planner → Writer)** with optional **Real-Time World & Tech News** (`real-time-news-data.p.rapidapi.com`), and saved snapshots.
+- **Debug Studio (`/workspace`)** — Projects (`local`/`staging`/`production`), built-in HTML SEO & security headers audit, API Runner (Server Proxy / Browser Direct), RapidAPI Postman Hub (`postman6.p.rapidapi.com`), Network/HAR import, Console bridge, Source Code route mapping (local folder & public GitHub repo), **Groq Dual-Agent AI (Planner → Manager)** with optional **Real-Time World & Tech News** (`real-time-news-data.p.rapidapi.com`), and saved snapshots.
 - **Fullscreen Browser (`/browser`)** — Separate branch with embedded Google Programmable Search (`cx=73a4d030d06bf404f`) + live fullscreen Chromium (local Chrome auto via Playwright; optional `BROWSER_WS_ENDPOINT` on cloud). **No iframe for websites.**
 - **YouTube Hub (`/youtube`)** — Separate branch with YouTube Data API v3 search, theater player, persistent queue, and `YOUTUBE_DOWNLOAD_API_KEY` download adapter.
 - **Tools (`/tools`)** groups Browser and YouTube outside the project workflow.
@@ -46,6 +46,10 @@ Set these values only on the backend. Never commit an environment file.
 - Provider flags indicate settings are present. Verify OAuth with a real callback and each API with a live request before declaring it operational.
 
 ## Inspection scope
+
+The Home view summarizes up to 100 recent snapshots. Each project supports 50 reports. Local folders stay in the browser and support JSON export. The GitHub picker uses the linked account on the server to list public repositories, 50 at a time. No repository write scope is requested.
+
+The AI indicators check model availability every 90 seconds while visible, using a 60-second server cache. They do not guarantee a successful generation. Manager uses the existing writer credentials.
 
 Projects accept a URL, a public GitHub repository, or both. GitHub import reads up to 18 eligible JS/TS files per scan. Local folder import reads up to 300 within a 6 MB budget. Static route matches are candidates. Use Prepare to review an endpoint and fill parameters before sending a request.
 

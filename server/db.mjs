@@ -249,20 +249,12 @@ async function openMongo(secret) {
     const id = createHmac("sha256", secret)
       .update(bucket + "|" + key)
       .digest("hex");
-    const existing = await limitsCol.findOne({ id });
-    if (!existing || existing.expires <= now) {
-      await limitsCol.updateOne(
-        { id },
-        { $set: { id, hits: 1, expires: now + seconds * 1000 } },
-        { upsert: true },
-      );
-      return 1 <= max;
-    }
-    const res = await limitsCol.findOneAndUpdate(
-      { id },
-      { $inc: { hits: 1 } },
-      { returnDocument: "after" },
-    );
+    // Calculate expiry and increment in one operation, including concurrent first hits.
+    const expired = { $lte: [{ $ifNull: ["$expires", 0] }, now] };
+    const res = await limitsCol.findOneAndUpdate({ id }, [{ $set: {
+      hits: { $cond: [expired, 1, { $add: ["$hits", 1] }] },
+      expires: { $cond: [expired, now + seconds * 1000, "$expires"] },
+    } }], { upsert: true, returnDocument: "after", updatePipeline: true });
     if (Math.random() < 0.01) {
       await limitsCol.deleteMany({ expires: { $lte: now } });
     }
@@ -319,12 +311,16 @@ async function openMongo(secret) {
         return res.deletedCount > 0;
       },
     },
+    async history(owner) {
+      return reportsCol.find({owner}, {projection:{_id:0, id:1, label:1, projectId:1, summary:1, created:1}})
+        .sort({created:-1}).limit(100).toArray();
+    },
     reports: {
       async list(owner, projectId) {
         const docs = await reportsCol
           .find({ owner, projectId })
           .sort({ created: -1 })
-          .limit(30)
+          .limit(50)
           .toArray();
         return docs.map((d) => ({
           id: d.id,
@@ -516,10 +512,14 @@ async function openSql(migrate, secret) {
         return removed.length > 0;
       },
     },
+    async history(owner) {
+      const rows = await query("SELECT id,project_id,label,summary_json,created FROM wing_reports WHERE owner=$1 ORDER BY created DESC LIMIT 100",[owner]);
+      return rows.map(r=>({id:r.id,projectId:r.project_id,label:r.label,summary:JSON.parse(r.summary_json),created:Number(r.created)}));
+    },
     reports: {
       async list(owner, projectId) {
         const rows = await query(
-          "SELECT id,project_id,label,summary_json,payload_json,created FROM wing_reports WHERE owner=$1 AND project_id=$2 ORDER BY created DESC LIMIT 30",
+          "SELECT id,project_id,label,summary_json,payload_json,created FROM wing_reports WHERE owner=$1 AND project_id=$2 ORDER BY created DESC LIMIT 50",
           [owner, projectId],
         );
         return rows.map((r) => ({
@@ -583,8 +583,8 @@ export function clientIP(request) {
     return ip && isIP(ip) ? ip : "127.0.0.1";
   }
   if (env.RENDER || env.RENDER_EXTERNAL_URL || isHosted) {
-    for (const h of ["cf-connecting-ip", "true-client-ip", "x-forwarded-for"]) {
-      const candidate = request.headers.get(h)?.split(",")[0]?.trim();
+    for (const h of ["cf-connecting-ip", "x-forwarded-for"]) {
+      const candidate = request.headers.get(h)?.split(",").at(-1)?.trim();
       if (candidate && isIP(candidate)) return candidate;
     }
   }

@@ -2496,3 +2496,89 @@ summary {
     grid-template-columns: 1fr;
   }
 }
+
+/* Workspace navigation and analysis */
+.control,.studio {--line:#303039;--dim:#aaaab7;--copper:#b7a1ff;--orange:#b7a1ff;background:#101014;color:#f5f4fa}
+.control {display:grid;grid-template-columns:minmax(0,1fr) 232px;grid-template-rows:66px 1fr;min-height:100dvh}
+.control>header,.studio .workHeader {grid-column:1/-1;display:flex;align-items:center;gap:18px;padding:0 28px;background:#16161c;border-bottom:1px solid var(--line)}
+.control .brand {font-size:22px}
+.trail,.control small,.plot small,.steps small,.control p {color:var(--dim);font-size:13px}
+.agentLine,.agentLine span {display:flex;align-items:center;gap:8px}
+.agentLine {gap:20px;font-size:13px;text-transform:capitalize}
+.agentLine small {color:var(--dim);font-size:12px}
+.agentLine i {height:7px;width:7px;border-radius:50%;background:#aaa}
+.agentLine [data-state="Available"] {background:#51d8a8;box-shadow:0 0 0 3px #51d8a817}
+.agentLine [data-state="Unavailable"],.agentLine [data-state="Rate limited"] {background:#ff936d}
+.control>aside,.studio .rail {background:#17171d;border-left:1px solid var(--line);border-right:0}
+.control>aside {display:flex;flex-direction:column;gap:5px;padding:24px 14px;position:sticky;top:0;max-height:calc(100dvh - 66px);overflow:auto;grid-column:2;grid-row:2}
+.identity {display:grid;gap:6px;margin:0 12px 14px;padding-bottom:20px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.navFoot {flex:1;min-height:40px}
+.control aside a,.control aside button,.studioTools {display:flex;align-items:center;gap:12px;padding:11px 14px;color:#c5c4cf;border-radius:7px;font-size:14px;white-space:nowrap}
+.control aside :is(a,button):hover,.sheet>div:hover,.repoList button:hover,.studioTools:hover {background:#23232c}
+.control aside [aria-current],.studio .rail button.active {background:#302744;color:#d1bfff}
+.controlBody {padding:38px clamp(22px,4vw,70px);min-width:0;grid-area:2/1;max-width:1560px;width:100%;margin:0 auto;display:flex;flex-direction:column;gap:24px}
+.controlBody h1 {font-size:32px;font-weight:550;letter-spacing:-1.3px}
+.controlBody h2,.control .newProject h2 {font-size:20px}
+.control .btn,.studio .btn {border-radius:7px;min-height:39px;font-size:14px;padding:9px 15px;box-shadow:none}
+.control .btn:not(.secondary),.studio .btn:not(.secondary) {background:#baa2ff;color:#190f30}
+.control .btn.secondary,.studio .btn.secondary {background:#212129;border:1px solid #42424e}
+.control .urlLine {display:flex;align-items:center;gap:12px;border:1px solid #454553;padding:5px 6px 5px 17px;background:#17171e;border-radius:9px;color:#bdbccb}
+.control .urlLine input {background:none;border:0;padding:8px 0;flex:1}
+.urlLine button {display:flex;align-items:center;gap:9px;font-weight:550;background:#2c283d;padding:10px 16px;color:#d7cbff;border-radius:5px}
+.steps,.plot,.sheet,.studio .surface {background:#18181f;border:1px solid var(--line);border-radius:10px;box-shadow:none}
+.steps {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:20px 0}
+.steps>div {display:grid;gap:10px;padding:0 20px;border-left:1px solid var(--line)}
+.steps>div:first-child {border:0}
+.steps strong {font-size:26px;letter-spacing:-.8px;font-weight:550}
+.studio .steps strong {font-size:16px;letter-spacing:0}
+.plotPair {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+.plot {padding:20px 22px 38px;min-width:0}
+.plot h3,.studio .plot h3 {font-size:15px;letter-spacing:0;font-weight:550}
+.plotArea {position:relative;height:142px;margin:36px 0 8px 32px;display:flex;gap:4px}
+.rule {position:absolute;width:100%;border-top:1px dashed #393941}
+.rule span {position:absolute;right:102%;transform:translateY(-50%);font:11px var(--mono);color:var(--dim)}
+.column {display:flex;flex:1;align-items:flex-end;position:relative;justify-content:center;min-width:0}
+.column>div {background:#aa8cff;border-radius:4px 4px 0 0;position:relative;width:min(70%,42px)}
+.column b,.column small {position:absolute;left:50%;transform:translateX(-50%);font:11px var(--mono)}
+.column b {bottom:calc(100% + 4px)}
+.column small {top:calc(100% + 9px)}
+.plotArea p {position:absolute;align-self:center;text-align:center;width:100%;font-size:12px;background:#18181f;padding:6px;color:#bbbaca}
+.sheet>div {display:flex;align-items:center;gap:15px;padding:15px 18px}
+.sheet>div+div {border-top:1px solid var(--line)}
+.sheet button {text-align:left;color:#dddce6}
+.sheet button:hover {color:#baa2ff}
+.itemName {flex:1;display:grid;gap:4px;min-width:0;overflow-wrap:anywhere;font-size:14px}
+.sheet p {padding:24px}
+.control .newProject {max-height:92dvh;overflow:auto;background:#191920;width:min(520px,94%);border-radius:12px}
+.control .newProject form {margin-top:18px}
+.repoList {max-height:160px;overflow:auto;border:1px solid var(--line);border-radius:7px}
+.repoList button {display:block;width:100%;text-align:left;padding:10px;color:#d1bfff;overflow-wrap:anywhere}
+.studioTools {margin-top:auto}
+.studio .orange {color:#baa2ff}
+@media(min-width:861px){
+ .studio {grid-template-columns:minmax(0,1fr) 220px}
+ .studio .rail {grid-area:2/2;position:sticky;top:0;max-height:100dvh}
+ .studio .desk {grid-area:2/1}
+}
+@media(max-width:1050px){.plotPair{grid-template-columns:1fr}.studio .agentLine small{display:none}}
+@media(max-width:860px){
+ .control {display:block}
+ .control>header {height:65px;padding:0 16px}
+ .control>aside {position:static;flex-direction:row;overflow:auto;padding:9px;border-bottom:1px solid var(--line)}
+ .control aside :is(a,button){padding:9px 12px}
+ .control .identity,.control .navFoot,.trail {display:none}
+ .controlBody {padding:24px 16px;gap:16px}
+ .steps {grid-template-columns:1fr 1fr;row-gap:20px}
+ .steps>div:nth-child(3){border:0}
+ .studioTools {margin:0}
+ .agentLine {gap:10px;font-size:12px}
+ .agentLine small {display:none}
+ .studio .workHeader .agentLine {display:none}
+ .control .sheet>div {gap:10px;padding:12px}
+ .control .plot,.studio .plot {padding-inline:14px}
+ .control .searchBox {max-width:100%}
+ .control .urlLine {gap:6px;padding-left:8px}
+ .urlLine button {padding:10px}
+}
+
+@media(max-width:860px){.control>aside{max-height:none}.studio .rail{align-items:center}.studioTools{flex:none}}

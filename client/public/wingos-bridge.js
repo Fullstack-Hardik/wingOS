@@ -59,5 +59,20 @@
       } catch {}
     }
   };
+  function reportTiming() {
+    const nav=performance.getEntriesByType("navigation")[0];
+    if (!nav) return;
+    send("performance", {
+      dns:nav.domainLookupEnd-nav.domainLookupStart,
+      connect:nav.connectEnd-nav.connectStart,
+      firstByte:nav.responseStart-nav.requestStart,
+      domReady:nav.domContentLoadedEventEnd,
+      load:nav.loadEventEnd,
+      paint:performance.getEntriesByName("first-contentful-paint")[0]?.startTime,
+      resources:performance.getEntriesByType("resource").length
+    });
+  }
+  if(document.readyState==="complete") reportTiming();
+  else window.addEventListener("load",()=>setTimeout(reportTiming,100),{once:true});
   send("ready", { width: innerWidth, height: innerHeight, dpr: devicePixelRatio });
 })();
