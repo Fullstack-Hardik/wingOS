@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 const env = process.env;
 const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
-const WINGOS_DIR = join(SERVER_DIR, ".wingos");
+const WINGOS_DIR = env.WINGOS_DATA_DIR || join(SERVER_DIR, ".wingos");
 const rawOrigin =
   env.BETTER_AUTH_URL ||
   env.CLIENT_ORIGIN?.split(",")[0]?.trim() ||
@@ -49,10 +49,10 @@ export const missingAuth = [];
 if (dbMode === "unconfigured") {
   missingAuth.push("DATABASE_URL (Postgres) or MONGODB_URI (MongoDB)");
 }
-if (!local && !(env.BETTER_AUTH_SECRET && env.BETTER_AUTH_SECRET.length >= 32)) {
+if (!local && !(env.BETTER_AUTH_SECRET && env.BETTER_AUTH_SECRET.trim().length >= 32)) {
   missingAuth.push("BETTER_AUTH_SECRET (minimum 32 characters)");
 }
-if (!local && !/^https:\/\/[^/]+$/i.test(origin)) {
+if (!local && (!URL.canParse(origin) || new URL(origin).origin !== origin || !origin.startsWith("https://"))) {
   missingAuth.push("BETTER_AUTH_URL (exact HTTPS origin, no trailing slash)");
 }
 export const ready = missingAuth.length === 0;
@@ -62,7 +62,7 @@ export const trustedOrigins = (() => {
   if (env.CLIENT_ORIGIN) {
     for (const part of env.CLIENT_ORIGIN.split(",")) {
       const cleaned = part.trim().replace(/\/+$/, "");
-      if (cleaned) list.add(cleaned);
+      if (cleaned && (local || (cleaned.startsWith("https://") && URL.canParse(cleaned) && new URL(cleaned).origin === cleaned))) list.add(cleaned);
     }
   }
   if (local) {
@@ -86,7 +86,7 @@ export const googleSearchEngineId =
   env.GOOGLE_SEARCH_ENGINE_ID?.trim() || "73a4d030d06bf404f";
 
 export const providers = {
-  // Auth (Google & GitHub OAuth only)
+  // Optional OAuth providers
   google: Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET),
   github: Boolean(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET),
 
@@ -133,7 +133,9 @@ function buildAuthOptions(databaseAdapter, secret) {
     secret,
     trustedOrigins,
     emailAndPassword: {
-      enabled: false,
+      enabled: true,
+      minPasswordLength: 12,
+      maxPasswordLength: 128,
     },
     socialProviders: {
       ...(providers.google
@@ -158,8 +160,7 @@ function buildAuthOptions(databaseAdapter, secret) {
     account: {
       encryptOAuthTokens: true,
       accountLinking: {
-        enabled: true,
-        trustedProviders: ["google", "github"],
+        enabled: false,
       },
     },
     advanced: {
@@ -200,7 +201,23 @@ async function openMongo(secret) {
     maxPoolSize: 8,
     serverSelectionTimeoutMS: 5000,
   });
-  await client.connect();
+  try {
+    await client.connect();
+  } catch (error) {
+    // Report only driver codes and categories. Connection messages may contain secrets.
+    const kinds = new Set([error.name]);
+    for (const server of error.reason?.servers?.values?.() || []) {
+      const problem = server.error;
+      if (!problem) continue;
+      kinds.add(problem.name);
+      if (/tls|ssl/i.test(problem.message)) kinds.add("TLS");
+      if (/timed? ?out/i.test(problem.message)) kinds.add("timeout");
+      if (problem.cause?.code) kinds.add(problem.cause.code);
+    }
+    console.error("MongoDB connect failed", ...[...kinds, error.code].filter(k => /^[A-Za-z0-9_]{1,64}$/.test(String(k ?? ""))));
+    await client.close();
+    throw error;
+  }
   const dbName = env.MONGODB_DB || "wingos";
   const mdb = client.db(dbName);
   const projectsCol = mdb.collection("wing_projects");
@@ -208,12 +225,19 @@ async function openMongo(secret) {
   const limitsCol = mdb.collection("wing_limits");
 
   await Promise.all([
+    mdb.collection("user").createIndex({ email: 1 }, { unique: true }),
+    mdb.collection("session").createIndex({ token: 1 }, { unique: true }),
+    mdb.collection("session").createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
+    mdb.collection("account").createIndex({ providerId: 1, accountId: 1 }, { unique: true }),
     projectsCol.createIndex({ owner: 1, created: -1 }),
     projectsCol.createIndex({ id: 1 }, { unique: true }),
     reportsCol.createIndex({ owner: 1, projectId: 1, created: -1 }),
     reportsCol.createIndex({ id: 1 }, { unique: true }),
     limitsCol.createIndex({ id: 1 }, { unique: true }),
-  ]);
+  ]).catch(async error => {
+    await client.close();
+    throw error;
+  });
 
   const options = buildAuthOptions(
     mongoAdapterMod.mongodbAdapter(mdb, { client }),

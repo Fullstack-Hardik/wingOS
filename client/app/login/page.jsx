@@ -32,9 +32,32 @@ export default function LoginPage() {
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState("");
 
+  const [signup, setSignup] = useState(false);
+  const [providers, setProviders] = useState({});
+  async function submit(e) {
+    e.preventDefault();
+    if (busy) return;
+    setBusy("email");
+    setMsg("");
+    try {
+      await api(signup ? "auth/sign-up/email" : "auth/sign-in/email",
+        Object.fromEntries(new FormData(e.currentTarget)));
+      if (!(await api("session")).active) throw Error("Session unavailable. Check browser cookies.");
+      location.replace(nextPath);
+    } catch (err) {
+      setMsg(err.message);
+      setBusy("");
+    }
+  }
+
   useEffect(() => {
     const q = new URLSearchParams(location.search);
     setNextPath(safeNextPath(q.get("next"), "/workspace"));
+    setSignup(q.get("mode") === "signup");
+    api("config").then(config => {
+      if (config.ready) setProviders(config.providers || {});
+      else setMsg("Account service needs configuration.");
+    }).catch(() => setMsg("Account service is unavailable. Please retry."));
     const err = q.get("error");
     if (err) setMsg(ERROR_MESSAGES[err] || "Sign-in failed. Please try again.");
   }, []);
@@ -70,27 +93,28 @@ export default function LoginPage() {
         <div className="label" style={{ marginBottom: 14 }}>
           <ShieldCheck size={14} /> WingOS Account
         </div>
-        <h1>Sign in to WingOS</h1>
-        <p>Continue with your Google or GitHub account to access your workspace.</p>
-
-        <button
-          className="btn secondary full"
-          disabled={!!busy}
-          onClick={() => signIn("google")}
-        >
-          <GoogleIcon />
-          {busy === "google" ? "Redirecting to Google…" : "Continue with Google"}
-        </button>
-
-        <button
-          className="btn secondary full"
-          disabled={!!busy}
-          onClick={() => signIn("github")}
-        >
-          <GitHubIcon />
-          {busy === "github" ? "Redirecting to GitHub…" : "Continue with GitHub"}
-        </button>
-
+        <h1>{signup ? "Create your account" : "Sign in to WingOS"}</h1>
+        <p>{signup ? "Start a workspace for your projects." : "Continue to your projects."}</p>
+        <form onSubmit={submit} key={String(signup)} method="post">
+          {signup && <label>Name<input name="name" autoComplete="name" maxLength={64} required /></label>}
+          <label>Email<input name="email" type="email" autoComplete="email" required maxLength={254} /></label>
+          <label>Password<input name="password" type="password" required minLength={12} maxLength={128}
+            placeholder="At least 12 characters" autoComplete={signup ? "new-password" : "current-password"} /></label>
+          <button disabled={!!busy} className="btn full">{busy === "email" ? "Please wait…" : signup ? "Create account" : "Sign in"}</button>
+        </form>
+        {(providers.github || providers.google) && <div className="or">or</div>}
+        {providers.github && <button className="btn secondary full" disabled={!!busy} onClick={() => signIn("github")}>
+          <GitHubIcon /> Continue with GitHub
+        </button>}
+        {providers.google && <button className="btn secondary full" disabled={!!busy} onClick={() => signIn("google")}>
+          <GoogleIcon /> Continue with Google
+        </button>}
+        <div className="switch">
+          {signup ? "Already registered? " : "New to WingOS? "}
+          <a className="textLink" href={`/login?mode=${signup ? "login" : "signup"}&next=${encodeURIComponent(nextPath)}`}>
+            {signup ? "Sign in" : "Sign up"}
+          </a>
+        </div>
         {msg && (
           <div className="alert" role="status" style={{ marginTop: 18 }}>
             {msg}

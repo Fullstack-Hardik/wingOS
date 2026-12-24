@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-export function proxy(request) {
+export async function proxy(request) {
   const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
   const dev = process.env.NODE_ENV === "development";
   const path = request.nextUrl.pathname;
@@ -8,13 +8,34 @@ export function proxy(request) {
   const isWorkspace = path.startsWith("/workspace");
   const isYouTube = path.startsWith("/youtube");
   const isBrowser = path.startsWith("/browser");
+  if (isWorkspace || path === "/tools") {
+    const base = (process.env.API_URL || process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:4000").replace(/\/+$/, "");
+    let active = false;
+    if (request.headers.has("cookie")) {
+      try {
+        const res = await fetch(base + "/api/session", {
+          headers: { cookie: request.headers.get("cookie") },
+          redirect: "error", cache: "no-store", signal: AbortSignal.timeout(6000),
+        });
+        if (!res.ok) throw Error();
+        active = (await res.json()).active === true;
+      } catch {
+        return new NextResponse("Account service unavailable. Please retry.", { status: 503 });
+      }
+    }
+    if (!active) {
+      const login = new URL("/login", request.url);
+      login.searchParams.set("next", path + request.nextUrl.search);
+      return NextResponse.redirect(login);
+    }
+  }
   const targets = "https: http://localhost:* http://127.0.0.1:* http://[::1]:*";
 
   const frameSrc = isYouTube
     ? "https://www.youtube-nocookie.com https://www.youtube.com"
     : isBrowser
       ? "https://cse.google.com https://www.google.com https://syndicatedsearch.goog"
-      : "'none'";
+      : isWorkspace ? "http://localhost:* http://127.0.0.1:*" : "'none'";
 
   const scriptSrc = isBrowser
     ? "'self' 'unsafe-inline' 'unsafe-eval' https://cse.google.com https://www.google.com https://*.google.com https://*.googleapis.com https://*.gstatic.com"
@@ -75,6 +96,7 @@ export const config = {
     "/workspace/:path*",
     "/workspace",
     "/login",
+    "/tools",
     "/browser",
     "/youtube",
   ],

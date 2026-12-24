@@ -215,7 +215,7 @@ export async function callRapidApiPostman({ path = "/", method = "GET", body } =
 /**
  * Public GitHub repository route analyzer (no token required).
  */
-export async function fetchGitHubRepoRoutes(value) {
+export function repoSlug(value) {
   const slug = String(value || "")
     .trim()
     .replace(/^https?:\/\/github\.com\//i, "")
@@ -224,6 +224,11 @@ export async function fetchGitHubRepoRoutes(value) {
   if (!/^[a-z\d-]{1,39}\/[\w.-]{1,100}$/i.test(slug) || /\/\.+$/.test(slug)) {
     throw Error("Enter a valid GitHub owner/repository slug.");
   }
+  return slug;
+}
+
+export async function fetchGitHubRepoRoutes(value) {
+  const slug = repoSlug(value);
   const headers = {
     Accept: "application/vnd.github+json",
     "User-Agent": "WingOS/1.0",
@@ -264,17 +269,17 @@ export async function fetchGitHubRepoRoutes(value) {
   let files = 0;
   let skipped = 0;
 
-  for (const item of eligibleFiles.slice(0, 18)) {
+  async function readItem(item) {
     try {
       const blob = await get("blobs/" + item.sha);
       if (blob.encoding !== "base64") {
         skipped++;
-        continue;
+        return;
       }
       const text = Buffer.from(blob.content.replace(/\n/g, ""), "base64").toString("utf8");
       if (text.length > 250000) {
         skipped++;
-        continue;
+        return;
       }
       const part = analyzeCode(item.path, text);
       routes.push(...part.routes.slice(0, 300 - routes.length));
@@ -284,9 +289,14 @@ export async function fetchGitHubRepoRoutes(value) {
       skipped++;
     }
   }
+  const selected = eligibleFiles.slice(0, 18);
+  for (let i = 0; i < selected.length; i += 4) {
+    await Promise.all(selected.slice(i, i + 4).map(readItem));
+  }
   if (!files) throw Error("No readable JS/TS files found in " + slug);
   return {
     repo: slug,
+    commit: tree.sha,
     files,
     skipped,
     available: eligibleFiles.length,
@@ -319,15 +329,14 @@ async function callGroq(apiKey, model, system, userContent) {
     }),
   });
   if (!res.ok) {
-    const errText = await res.text().catch(() => "");
-    throw Error(`Groq HTTP ${res.status}: ${errText.slice(0, 160)}`);
+    throw Error(`Groq request failed (HTTP ${res.status}). Check server configuration.`);
   }
   const text = (await res.json()).choices?.[0]?.message?.content?.trim();
   if (!text) throw Error("Groq returned an empty response.");
   return text;
 }
 
-export async function askGroqDualAgent({ question, summary, includeNews = false, newsQuery = "" }) {
+export async function askGroqDualAgent({ question, summary, statusGroups, includeNews = false, newsQuery = "" }) {
   const plannerKey = env.GROQ_PLANNER_API_KEY?.trim() || env.GROQ_WRITER_API_KEY?.trim();
   const writerKey = env.GROQ_WRITER_API_KEY?.trim() || env.GROQ_PLANNER_API_KEY?.trim();
   if (!plannerKey) {
@@ -359,7 +368,7 @@ export async function askGroqDualAgent({ question, summary, includeNews = false,
 
   const evidencePayload = JSON.stringify({
     question,
-    summary,
+    summary, statusGroups,
     ...(newsContext ? { recentWorldAndTechNews: newsContext } : {}),
   });
 
@@ -374,7 +383,7 @@ export async function askGroqDualAgent({ question, summary, includeNews = false,
     writerKey,
     writerModel,
     writerSystem,
-    JSON.stringify({ question, summary, plannerPlan: plan, news: newsContext }),
+    JSON.stringify({ question, summary, statusGroups, plannerPlan: plan, news: newsContext }),
   );
 
   return {

@@ -3,7 +3,6 @@ import { useState } from "react";
 import {
   Box,
   Compass,
-  MonitorPlay,
   LogOut,
   LogIn,
 } from "lucide-react";
@@ -33,13 +32,8 @@ export function TopNav({ active = "", user = null, right = null }) {
             <Box size={15} />
             <span>Projects</span>
           </a>
-          <a href="/browser" className={active === "browser" ? "active" : ""} title="Side tool: Browser">
-            <Compass size={15} />
-            <span>Browser</span>
-          </a>
-          <a href="/youtube" className={active === "youtube" ? "active" : ""} title="Side tool: YouTube">
-            <MonitorPlay size={15} />
-            <span>YouTube</span>
+          <a href="/tools" className={active === "tools" ? "active" : ""} aria-label="Tools">
+            <Compass size={15} /><span>Tools</span>
           </a>
         </nav>
         <div className="topNavRight">

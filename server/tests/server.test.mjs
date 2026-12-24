@@ -162,3 +162,12 @@ test("file limits omit sensitive inputs and empty data invents nothing", () => {
   assert(!scrub("Authorization: Bearer private").includes("private"));
   assert.deepEqual(insights([], [], { routes: [], notes: [] }).findings, []);
 });
+
+test("maps literal Node path comparisons and skips test fixtures", () => {
+  const source = `const path = reqUrl.pathname.slice("/api/".length);
+  if (path === "projects" && method === "POST") {}`;
+  assert.deepEqual(analyzeCode("server/index.mjs", source).routes,
+    [{ file: "server/index.mjs", line: 2, method: "POST", path: "/api/projects" }]);
+  assert.equal(eligible("server/tests/routes.test.js"), false);
+  assert.equal(safeNextPath("/\t/other.example"), "/workspace");
+});

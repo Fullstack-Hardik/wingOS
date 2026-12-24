@@ -88,7 +88,7 @@ export function browserTarget(input) {
 
 export function safeNextPath(input, fallback = "/workspace") {
   const raw = String(input ?? "").trim();
-  if (!raw || !raw.startsWith("/") || raw.startsWith("//") || raw.includes("\\")) {
+  if (/[\x00-\x20]/.test(raw) || !raw || !raw.startsWith("/") || raw.startsWith("//") || raw.includes("\\")) {
     return fallback;
   }
   return raw;
@@ -195,6 +195,7 @@ export function readReport(raw) {
 export function eligible(path, size = 0) {
   return (
     path.length <= 240 &&
+    !/(?:^|\/)(?:tests?|__tests__|fixtures?|mocks?)\/|\.(?:test|spec)\.[cm]?[jt]sx?$/i.test(path) &&
     size <= 250000 &&
     !/(^|\/)(\.|node_modules\/|dist\/|build\/|coverage\/|vendor\/)|secret|credential|token|password|private.?key/i.test(
       path,
@@ -206,6 +207,8 @@ export function eligible(path, size = 0) {
 export function analyzeCode(file, source) {
   const routes = [],
     notes = [];
+  // Node handlers sometimes strip a literal prefix before comparing path and method.
+  const strippedPrefix = source.match(/\bconst\s+path\s*=\s*\w+\.pathname\.slice\(["'](\/[\w/-]*\/)["']\.length\)/)?.[1];
   const nextAppRoute = file.match(/(?:^|\/)app\/(.+?)\/route\.[cm]?[jt]s$/);
   const nextPagesApi = file.match(/(?:^|\/)pages\/(api\/.+?)\.[cm]?[jt]sx?$/);
 
@@ -234,6 +237,10 @@ export function analyzeCode(file, source) {
       /\b(?:app|router|fastify|server)\.(get|post|put|delete|patch|head|options)\s*\(\s*['"](\/[\w\-/:.*]*)['"]/gi,
     )) {
       add(m[1], m[2]);
+    }
+    if (strippedPrefix) {
+      const branch = line.match(/^\s*if\s*\(path\s*===\s*["']([\w/-]+)["']\s*&&\s*method\s*===\s*["'](GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)["']\s*\)/);
+      if (branch) add(branch[2], strippedPrefix + branch[1]);
     }
     const next = line.match(
       /\bexport\s+(?:async\s+)?(?:function|const)\s+(GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)\b/,

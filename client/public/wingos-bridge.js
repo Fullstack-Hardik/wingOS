@@ -59,5 +59,5 @@
       } catch {}
     }
   };
-  send("ready", {});
+  send("ready", { width: innerWidth, height: innerHeight, dpr: devicePixelRatio });
 })();

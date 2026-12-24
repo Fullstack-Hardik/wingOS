@@ -7,9 +7,9 @@
     "node": ">=22.16.0"
   },
   "scripts": {
-    "build": "node -e \"console.log('wingos-server ready (no build step required)')\"",
+    "build": "node service.mjs build",
     "dev": "node --watch --env-file-if-exists=.env index.mjs",
-    "start": "node --env-file-if-exists=.env index.mjs",
+    "start": "node --env-file-if-exists=.env service.mjs",
     "db:init": "node --env-file-if-exists=.env migrate.mjs",
     "test": "node --test tests/*.test.mjs"
   },
