@@ -201,7 +201,23 @@ async function openMongo(secret) {
     maxPoolSize: 8,
     serverSelectionTimeoutMS: 5000,
   });
-  await client.connect();
+  try {
+    await client.connect();
+  } catch (error) {
+    // Report only driver codes and categories. Connection messages may contain secrets.
+    const kinds = new Set([error.name]);
+    for (const server of error.reason?.servers?.values?.() || []) {
+      const problem = server.error;
+      if (!problem) continue;
+      kinds.add(problem.name);
+      if (/tls|ssl/i.test(problem.message)) kinds.add("TLS");
+      if (/timed? ?out/i.test(problem.message)) kinds.add("timeout");
+      if (problem.cause?.code) kinds.add(problem.cause.code);
+    }
+    console.error("MongoDB connect failed", ...[...kinds, error.code].filter(k => /^[A-Za-z0-9_]{1,64}$/.test(String(k ?? ""))));
+    await client.close();
+    throw error;
+  }
   const dbName = env.MONGODB_DB || "wingos";
   const mdb = client.db(dbName);
   const projectsCol = mdb.collection("wing_projects");

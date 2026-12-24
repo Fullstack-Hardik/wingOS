@@ -55,7 +55,12 @@ const frontend = spawn(
     cwd: CLIENT_DIR,
     stdio: "inherit",
     env: {
-      ...process.env,
+      PATH: process.env.PATH,
+      HOME: process.env.HOME,
+      NODE_ENV: "production",
+      RENDER: process.env.RENDER,
+      NEXT_PUBLIC_APP_URL: process.env.NEXT_PUBLIC_APP_URL,
+      NEXT_PUBLIC_GOOGLE_SEARCH_ENGINE_ID: process.env.NEXT_PUBLIC_GOOGLE_SEARCH_ENGINE_ID,
       PORT: publicPort,
       API_URL: backendUrl,
     },

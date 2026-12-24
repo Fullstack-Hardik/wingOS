@@ -563,9 +563,7 @@ const server = createServer(async (req, res) => {
 
     return fail("Unknown endpoint.", 404);
   } catch (e) {
-    if (process.env.NODE_ENV !== "production") {
-      console.error("[WingOS Server]", path, e.name, e.code || "");
-    }
+    console.error("[WingOS Server]", e.name, Number.isInteger(e.code) ? e.code : "");
     return fail(
       e?.message?.includes("MongoDB driver")
         ? e.message
