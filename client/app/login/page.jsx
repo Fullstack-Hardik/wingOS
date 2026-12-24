@@ -24,7 +24,7 @@ function GitHubIcon() {
 const ERROR_MESSAGES = {
   oauth: "Sign-in was cancelled or could not be completed. Please try again.",
   access_denied: "Access was denied by the sign-in provider.",
-  account_not_linked: "An account already exists with this email using a different provider.",
+  account_not_linked: "Use your original sign-in provider. Linking requires the same verified email on both accounts.",
 };
 
 export default function LoginPage() {
@@ -85,7 +85,7 @@ export default function LoginPage() {
           <ShieldCheck size={14} /> WingOS Account
         </div>
         <h1>{signup ? "Create your account" : "Sign in to WingOS"}</h1>
-        <p>{signup ? "Your first sign-in creates a workspace for your projects." : "Use the provider you chose when you created your account."}</p>
+        <p>{signup ? "Your first sign-in creates a workspace for your projects." : "Google and GitHub share a workspace when both verify the same email."}</p>
         {loading && <p role="status">Checking sign-in options…</p>}
         {providers.github && <button className="btn secondary full" disabled={!!busy} onClick={() => signIn("github")}>
           <GitHubIcon /> Continue with GitHub

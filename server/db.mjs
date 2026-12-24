@@ -157,7 +157,11 @@ function buildAuthOptions(databaseAdapter, secret) {
     account: {
       encryptOAuthTokens: true,
       accountLinking: {
-        enabled: false,
+        enabled: true,
+        requireLocalEmailVerified: true,
+        allowDifferentEmails: false,
+        // No provider may bypass the incoming email verification check.
+        trustedProviders: [],
       },
     },
     advanced: {

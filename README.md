@@ -34,7 +34,7 @@ Open [http://localhost:3000](http://localhost:3000). Local mode uses SQLite unde
 
 ## Accounts and deployment
 
-Google and GitHub are the only sign-in methods. The first successful callback creates an account. Password routes are disabled. Existing password records are preserved. Automatic account linking is disabled. Production authentication starts and ends on https://wingoslive.vercel.app so the state and session cookies stay on one host. Register both exact production callbacks below.
+Google and GitHub are the only sign-in methods. The first successful callback creates an account. Password routes are disabled. Existing password records are preserved. Linking requires matching verified email addresses on both accounts. Production authentication starts and ends on https://wingoslive.vercel.app so the state and session cookies stay on one host. Register both exact production callbacks below.
 
 Set these values only on the backend. Never commit an environment file.
 

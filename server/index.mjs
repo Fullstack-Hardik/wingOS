@@ -266,7 +266,7 @@ const server = createServer(async (req, res) => {
           provider: parsed.data.provider,
           disableRedirect: true,
           callbackURL: activeOrigin + nextPath,
-          errorCallbackURL: activeOrigin + "/login?error=oauth",
+          errorCallbackURL: activeOrigin + "/login",
         };
       }
 
