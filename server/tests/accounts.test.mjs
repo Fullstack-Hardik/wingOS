@@ -5,15 +5,16 @@ import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { DatabaseSync } from "node:sqlite";
+
 import { fileURLToPath } from "node:url";
 import { createServer } from "node:http";
 
 test("account lifecycle, project ownership and authenticated HTTP requests", { timeout: 30000 }, async t => {
   const dir = mkdtempSync(join(tmpdir(), "wingos-"));
   const origin = "http://localhost:3000";
-  const server = spawn(process.execPath, [fileURLToPath(new URL("../index.mjs", import.meta.url))], {
+  const server = spawn(process.execPath, ["--import", new URL("./github-fixture.mjs", import.meta.url).href, fileURLToPath(new URL("../index.mjs", import.meta.url))], {
     env: { PORT: "0", HOST: "127.0.0.1", BETTER_AUTH_URL: origin, WINGOS_DATA_DIR: dir,
+      GOOGLE_CLIENT_ID: "google-test", GOOGLE_CLIENT_SECRET: crypto.randomUUID(),
       GITHUB_CLIENT_ID: "test-client", GITHUB_CLIENT_SECRET: crypto.randomUUID() },
     stdio: ["ignore", "pipe", "inherit"],
   });
@@ -28,32 +29,35 @@ test("account lifecycle, project ownership and authenticated HTTP requests", { t
       method, headers: { origin: site, "Content-Type": "application/json", cookie },
       body: JSON.stringify(body), redirect: "manual",
     });
-  const credentials = { name: "Tester", email: "user@example.org", password: crypto.randomUUID() };
-  const signup = "auth/sign-up/email";
   assert.equal((await request("projects")).status, 401);
-  assert.equal((await request(signup, credentials, "", "POST", "https://example.org")).status, 403);
-  assert.equal((await request(signup, { ...credentials, password: "short" })).status, 400);
-  const oauth = await request("auth/sign-in/social", { provider: "github" });
-  assert.equal(new URL((await oauth.json()).url).origin, "https://github.com");
-  async function account(path, fields) {
-    const res = await request(path, fields);
-    assert.equal(res.status, 200);
-    assert.deepEqual(await res.json(), { ok: true });
-    const header = res.headers.get("set-cookie");
-    assert.match(header, /HttpOnly/i);
-    return header.split(";")[0];
+  for (const path of ["auth/sign-up/email", "auth/sign-in/email"]) {
+    assert.equal((await request(path, {})).status, 404);
   }
-  const first = await account(signup, credentials);
-  const db = new DatabaseSync(join(dir, "data.sqlite"), { readOnly: true });
-  const row = db.prepare('SELECT password FROM account JOIN user ON user.id = account.userId WHERE email=?').get(credentials.email);
-  db.close();
-  assert.ok(row.password && row.password !== credentials.password);
-  assert.equal((await request(signup, credentials)).ok, false);
+  const social = "auth/sign-in/social";
+  assert.equal((await request(social, {provider:"github"}, "", "POST", "https://example.org")).status, 403);
+  const google = await request(social, {provider:"google"});
+  const dest = new URL((await google.json()).url);
+  assert.equal(dest.origin, "https://accounts.google.com");
+  assert.equal(dest.searchParams.get("redirect_uri"), origin + "/api/auth/callback/google");
+  async function account(id) {
+    const start = await request(social, {provider:"github", next:"//example.org"});
+    const url = new URL((await start.json()).url);
+    assert.equal(url.origin, "https://github.com");
+    const state = url.searchParams.get("state");
+    assert.ok(state);
+    const cookies = start.headers.getSetCookie().map(c=>c.split(";")[0]).join("; ");
+    const callback = await request("auth/callback/github?" + new URLSearchParams({code:id,state}), undefined, cookies);
+    assert.equal(callback.headers.get("location"), origin + "/workspace");
+    const session = callback.headers.getSetCookie().find(c=>c.includes("session_token="));
+    assert.match(session, /HttpOnly/i);
+    return session.split(";")[0];
+  }
+  const first = await account("101");
   const project = { name: "Service", authorized: true, repo: "https://github.com/owner/app.git" };
   assert.equal((await request("projects", { ...project, repo: "" }, first)).status, 400);
   const created = await (await request("projects", project, first)).json();
   assert.equal(created.repo, "owner/app");
-  const second = await account(signup, { ...credentials, email: "second@example.org" });
+  const second = await account("102");
   assert.deepEqual((await (await request("projects", undefined, second)).json()).projects, []);
   assert.equal((await request("projects/" + created.id, project, second, "PATCH")).status, 404);
   assert.equal((await request("projects/" + created.id, undefined, second, "DELETE")).status, 404);
@@ -70,8 +74,8 @@ test("account lifecycle, project ownership and authenticated HTTP requests", { t
   }
   assert.ok((await request("auth/sign-out", {}, first)).ok);
   assert.equal((await request("projects", undefined, first)).status, 401);
-  const login = "auth/sign-in/email";
-  assert.equal((await request(login, { ...credentials, password: crypto.randomUUID() })).status, 401);
-  const fresh = await account(login, credentials);
+  // Better Auth limits sign-in attempts within a ten-second window.
+  await new Promise(resolve => setTimeout(resolve, 10500));
+  const fresh = await account("101");
   assert.equal((await (await request("projects", undefined, fresh)).json()).projects[0].id, created.id);
 });

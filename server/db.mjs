@@ -132,11 +132,8 @@ function buildAuthOptions(databaseAdapter, secret) {
     baseURL: origin,
     secret,
     trustedOrigins,
-    emailAndPassword: {
-      enabled: true,
-      minPasswordLength: 12,
-      maxPasswordLength: 128,
-    },
+    emailAndPassword: { enabled: false },
+    onAPIError: { errorURL: origin + "/login" },
     socialProviders: {
       ...(providers.google
         ? {

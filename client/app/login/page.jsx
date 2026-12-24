@@ -34,30 +34,21 @@ export default function LoginPage() {
 
   const [signup, setSignup] = useState(false);
   const [providers, setProviders] = useState({});
-  async function submit(e) {
-    e.preventDefault();
-    if (busy) return;
-    setBusy("email");
-    setMsg("");
-    try {
-      await api(signup ? "auth/sign-up/email" : "auth/sign-in/email",
-        Object.fromEntries(new FormData(e.currentTarget)));
-      if (!(await api("session")).active) throw Error("Session unavailable. Check browser cookies.");
-      location.replace(nextPath);
-    } catch (err) {
-      setMsg(err.message);
-      setBusy("");
-    }
-  }
-
+  const [loading, setLoading] = useState(true);
   useEffect(() => {
     const q = new URLSearchParams(location.search);
     setNextPath(safeNextPath(q.get("next"), "/workspace"));
     setSignup(q.get("mode") === "signup");
     api("config").then(config => {
-      if (config.ready) setProviders(config.providers || {});
-      else setMsg("Account service needs configuration.");
-    }).catch(() => setMsg("Account service is unavailable. Please retry."));
+      if (config.authOrigin && config.authOrigin !== location.origin &&
+          config.authOrigin.startsWith("https://")) {
+        location.replace(config.authOrigin + "/login" + location.search);
+        return;
+      }
+      if (!config.ready || !(config.providers?.github || config.providers?.google)) {
+        setMsg("Sign-in is unavailable. Please try again later.");
+      } else setProviders(config.providers);
+    }).catch(() => setMsg("Account service is unavailable. Please retry.")).finally(() => setLoading(false));
     const err = q.get("error");
     if (err) setMsg(ERROR_MESSAGES[err] || "Sign-in failed. Please try again.");
   }, []);
@@ -94,21 +85,15 @@ export default function LoginPage() {
           <ShieldCheck size={14} /> WingOS Account
         </div>
         <h1>{signup ? "Create your account" : "Sign in to WingOS"}</h1>
-        <p>{signup ? "Start a workspace for your projects." : "Continue to your projects."}</p>
-        <form onSubmit={submit} key={String(signup)} method="post">
-          {signup && <label>Name<input name="name" autoComplete="name" maxLength={64} required /></label>}
-          <label>Email<input name="email" type="email" autoComplete="email" required maxLength={254} /></label>
-          <label>Password<input name="password" type="password" required minLength={12} maxLength={128}
-            placeholder="At least 12 characters" autoComplete={signup ? "new-password" : "current-password"} /></label>
-          <button disabled={!!busy} className="btn full">{busy === "email" ? "Please wait…" : signup ? "Create account" : "Sign in"}</button>
-        </form>
-        {(providers.github || providers.google) && <div className="or">or</div>}
+        <p>{signup ? "Your first sign-in creates a workspace for your projects." : "Use the provider you chose when you created your account."}</p>
+        {loading && <p role="status">Checking sign-in options…</p>}
         {providers.github && <button className="btn secondary full" disabled={!!busy} onClick={() => signIn("github")}>
           <GitHubIcon /> Continue with GitHub
         </button>}
         {providers.google && <button className="btn secondary full" disabled={!!busy} onClick={() => signIn("google")}>
           <GoogleIcon /> Continue with Google
         </button>}
+        <p className="hint">Signing in shares your profile and email. Importing a public repository is a separate step. <a className="textLink" href="/privacy">Privacy</a></p>
         <div className="switch">
           {signup ? "Already registered? " : "New to WingOS? "}
           <a className="textLink" href={`/login?mode=${signup ? "login" : "signup"}&next=${encodeURIComponent(nextPath)}`}>

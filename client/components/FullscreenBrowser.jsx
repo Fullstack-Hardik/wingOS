@@ -592,8 +592,9 @@ export default function FullscreenBrowser({ initialUrl = "" }) {
                   <Sparkles size={14} /> Personal Browser · YouTube · News · AI
                 </div>
                 <h1>
-                  One space for <em>everything you search.</em>
+                  Search the <em>web.</em>
                 </h1>
+                <p className="dim">Enter a topic or URL above. Search history is saved in this browser. Keep private links and access tokens out of searches.</p>
                 <GoogleCseWidget cx={cseId} />
                 {topInterests.length > 0 && (
                   <div className="interestChips">
@@ -710,7 +711,7 @@ export default function FullscreenBrowser({ initialUrl = "" }) {
                 {/* Live News & Personal History */}
                 <div className="flow">
                   <section className="surface pad flow">
-                    <h2 className="row gap"><Newspaper size={18} className="orange" /> Personalized News</h2>
+                    <h2 className="row gap"><Newspaper size={18} className="orange" /> Related news</h2>
                     {newsArticles.length ? (
                       <div className="newsMiniList">
                         {newsArticles.slice(0, 5).map((a, idx) => (

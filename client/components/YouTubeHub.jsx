@@ -148,21 +148,20 @@ export default function YouTubeHub() {
       <div className="hubContainer">
         <div className="hubHead row spread gap">
           <div>
-            <div className="label">WingOS Media Branch</div>
+            <div className="label">WingOS Tools</div>
             <h1>
-              YouTube <em>Player &amp; Downloads</em>
+              YouTube <em>Player</em>
             </h1>
             <p className="dim">
-              Separate from the Project Analyzer. Search via YouTube Data API v3, play in theater
-              mode, manage your queue, and fetch download links.
+              Paste a video link to start watching or search for a tutorial. Select another video to build your queue.
             </p>
           </div>
           <div className="statusStack">
             <span className={"statusPill " + (ytDataReady ? "ok" : "warn")}>
-              Search: {ytDataReady ? "Active" : "Offline"}
+              Search: {ytDataReady ? "Configured" : "Offline"}
             </span>
             <span className={"statusPill " + (ytDlReady ? "ok" : "warn")}>
-              Downloads: {ytDlReady ? "Active" : "Pending"}
+              Downloads: {ytDlReady ? "Configured" : "Unavailable"}
             </span>
           </div>
         </div>

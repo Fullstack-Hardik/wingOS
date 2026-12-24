@@ -193,6 +193,7 @@ export default function ProjectsPage() {
                   <Box size={15} /> WingOS Debug Studio
                 </div>
                 <h1>Projects</h1>
+                <a className="textLink" href="/guide">How to connect an app and test a route →</a>
               </div>
               <div className="row gap wrap">
                 <button className="btn secondary" onClick={() => openCreateModal(true)}>
@@ -297,7 +298,7 @@ export default function ProjectsPage() {
             <X />
           </button>
         </div>
-        <p>Add one or both sources. Only inspect projects you own or have permission to test.</p>
+        <p>Use an HTTPS URL for hosted checks. Add a public GitHub repository to compare routes. Only test apps you have permission to inspect.</p>
         <form key={editing?.id || String(repoFirst)} onSubmit={saveProject}>
           <label>
             Project name

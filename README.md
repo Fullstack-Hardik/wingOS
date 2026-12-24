@@ -34,7 +34,7 @@ Open [http://localhost:3000](http://localhost:3000). Local mode uses SQLite unde
 
 ## Accounts and deployment
 
-Use `/login?mode=signup` to create a password account (12–128 characters). Sign-in sets an HttpOnly session cookie. Email verification and password reset are not configured. Automatic account linking is disabled. Use the original provider for an existing email.
+Google and GitHub are the only sign-in methods. The first successful callback creates an account. Password routes are disabled. Existing password records are preserved. Automatic account linking is disabled. Production authentication starts and ends on https://wingoslive.vercel.app so the state and session cookies stay on one host. Register both exact production callbacks below.
 
 Set these values only on the backend. Never commit an environment file.
 
@@ -60,6 +60,6 @@ npm run build
 
 ## OAuth Callback URLs (Google & GitHub)
 - `http://localhost:3000/api/auth/callback/google`
-- `https://wingos-d6ld.onrender.com/api/auth/callback/google`
+- `https://wingoslive.vercel.app/api/auth/callback/google`
 - `http://localhost:3000/api/auth/callback/github`
-- `https://wingos-d6ld.onrender.com/api/auth/callback/github`
+- `https://wingoslive.vercel.app/api/auth/callback/github`

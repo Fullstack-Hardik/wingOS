@@ -185,6 +185,7 @@ const server = createServer(async (req, res) => {
     const browserEngine = await getBrowserEngineStatus();
     return sendJson(res, {
       ready,
+      authOrigin: origin,
       googleSearchEngineId,
       providers: {
         google: providers.google,
@@ -243,22 +244,9 @@ const server = createServer(async (req, res) => {
         method === "GET"
           ? ["auth/callback/google", "auth/callback/github", "auth/error", "auth/ok"]
           : method === "POST"
-            ? ["auth/sign-up/email", "auth/sign-in/email", "auth/sign-in/social", "auth/sign-out"]
+            ? ["auth/sign-in/social", "auth/sign-out"]
             : [];
       if (!allowedRoutes.includes(path)) return fail("Unknown auth endpoint.", 404);
-
-      const emailAuth = path === "auth/sign-up/email" || path === "auth/sign-in/email";
-      if (emailAuth) {
-        if (!(await allow("email", ip, 20))) return many();
-        const fields = {
-          email: z.string().trim().max(254).email().toLowerCase(),
-          password: z.string().min(12).max(128),
-        };
-        if (path === "auth/sign-up/email") fields.name = z.string().trim().min(1).max(64);
-        const parsed = z.object(fields).safeParse(body);
-        if (!parsed.success) return fail("Check your name, email and password (12–128 characters).");
-        body = parsed.data;
-      }
 
       if (method === "POST" && path === "auth/sign-in/social") {
         if (!(await allow("login", ip, 25))) return many();
@@ -273,9 +261,10 @@ const server = createServer(async (req, res) => {
           );
         }
         const nextPath = safeNextPath(parsed.data.next, "/workspace");
-        const activeOrigin = getRequestOrigin(req);
+        const activeOrigin = origin;
         body = {
           provider: parsed.data.provider,
+          disableRedirect: true,
           callbackURL: activeOrigin + nextPath,
           errorCallbackURL: activeOrigin + "/login?error=oauth",
         };
@@ -292,14 +281,6 @@ const server = createServer(async (req, res) => {
           body: method === "POST" ? JSON.stringify(body) : undefined,
         }),
       );
-      if (emailAuth) {
-        if (result.status === 429) return many();
-        if (!result.ok) return fail(path === "auth/sign-in/email"
-          ? "Incorrect email or password." : "Could not create account. Try signing in.", result.status);
-        const cookies = result.headers.getSetCookie();
-        if (!cookies.length) return fail("Session unavailable. Please sign in.", 503);
-        return sendJson(res, { ok: true }, 200, { "Set-Cookie": cookies });
-      }
       result.headers.set("Cache-Control", "no-store");
       return pipeWebResponse(res, result);
     }

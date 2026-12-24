@@ -43,12 +43,12 @@ const features = [
   [
     FolderCode,
     "Code-to-Error Mapping",
-    "Scan local folders or public GitHub repositories to trace failing API paths straight to Express, Fastify, and Next.js route handlers.",
+    "Scan local folders or public GitHub repositories to find possible matches in Express, Fastify, and Next.js route handlers.",
   ],
   [
     Sparkles,
     "Wing AI Diagnosis",
-    "When configured, Wing AI uses your site telemetry and errors to separate facts from hypotheses and generate step-by-step fixes.",
+    "Send a question, request counts, status codes and timings to Wing AI for suggested checks.",
   ],
 ];
 
@@ -72,6 +72,7 @@ export default function HomePage() {
         <nav className={menu ? "open" : ""}>
           <a onClick={() => setMenu(false)} href="#features">Features</a>
           <a onClick={() => setMenu(false)} href="#workflow">How it works</a>
+          <a href="/guide">Guide</a>
           <a onClick={() => setMenu(false)} href="/tools">Tools</a>
         </nav>
         <div className="row actions">
@@ -146,13 +147,12 @@ export default function HomePage() {
             <Waypoints size={15} /> How it works
           </div>
           <h2>
-            From URL to <em>root cause.</em>
+            Follow a <em>failed request.</em>
           </h2>
         </div>
         <div className="flow">
           <p>
-            <strong>1. Connect your project</strong> — add a public GitHub repository, HTTPS site or local dev
-            server like <code>http://localhost:5173</code>.
+            <strong>1. Connect your project</strong> — add your HTTPS site or a public GitHub repository. For localhost, use Browser Direct or run WingOS locally.
           </p>
           <p>
             <strong>2. Choose a check</strong> — WingOS checks status, latency, SEO metadata,
@@ -167,7 +167,10 @@ export default function HomePage() {
 
       <footer>
         <Brand />
-        <span>© 2026 WingOS</span>
+        <nav className="row wrap gap" aria-label="Resources">
+          <a href="/about">About</a><a href="/guide">Guide</a><a href="/references">References</a>
+          <a href="/privacy">Privacy</a><a href="/contact">Contact</a>
+        </nav>
         <a className="textLink" href={studioUrl}>
           {logged ? "Open Workspace" : "Create Account"} <ArrowUpRight size={16} />
         </a>
