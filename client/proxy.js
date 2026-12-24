@@ -34,7 +34,7 @@ export async function proxy(request) {
   const frameSrc = isYouTube
     ? "https://www.youtube-nocookie.com https://www.youtube.com"
     : isBrowser
-      ? "https://cse.google.com https://www.google.com https://syndicatedsearch.goog"
+      ? "https://www.youtube-nocookie.com"
       : isWorkspace ? "http://localhost:* http://127.0.0.1:*" : "'none'";
 
   const scriptSrc = isBrowser

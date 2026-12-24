@@ -714,12 +714,7 @@ export default function FullscreenBrowser({ initialUrl = "" }) {
                       <p className="mono dim">{activeVideo.channel}</p>
                     </div>
                     <div className="row gap">
-                      <button
-                        className="btn small"
-                        onClick={() => requestDownload(activeVideo.id)}
-                      >
-                        <Download size={14} /> Download
-                      </button>
+                      <a className="btn small" target="_blank" rel="noreferrer" href={"https://youtu.be/"+activeVideo.id}>YouTube ↗</a>
                       <button
                         className="btn small secondary"
                         onClick={() => {

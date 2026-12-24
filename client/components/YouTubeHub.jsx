@@ -66,7 +66,7 @@ export default function YouTubeHub() {
     [topic, setTopic] = useState("For you"),
     [notice, setNotice] = useState("");
   const request = useRef(0);
-  const library = auth.user?.id ? "wing.video." + auth.user.id : null;
+  const library = auth.user?.id ? "wing.video." + auth.user.id : auth.checked ? "wing.video.guest" : null;
   useEffect(() => {
     Promise.all([
       api("config").catch(() => null),
@@ -84,7 +84,8 @@ export default function YouTubeHub() {
       setQueue(saved.queue || []);
       setLikes(saved.likes || []);
     } catch {}
-    search("Web development coding tutorial", "For you");
+    if(auth.active) search("Web development coding tutorial", "For you");
+    else {setTopic("Coding essentials");setResults(starterVideos)}
   }, [library]);
   useEffect(() => {
     if (library)
@@ -144,6 +145,7 @@ export default function YouTubeHub() {
     search(query.trim(), "Search results");
   }
   async function search(q, label) {
+    if(!auth.active){setError("Sign in to search for more videos.");return}
     const id = ++request.current;
     setTopic(label);
     setError("");
@@ -282,7 +284,7 @@ export default function YouTubeHub() {
               size={15}
               style={{ display: "inline", marginRight: 6 }}
             />
-            {error}
+            {error} {!auth.active&&<a href="/login?next=/youtube">Sign in</a>}
           </div>
         )}
 
