@@ -91,6 +91,20 @@ export const PROJECT_SECTIONS = [
 
 const emptyCode = { files: 0, available: 0, routes: [], notes: [], packages: [], imports: [] };
 
+function ScoreRing({ label, score, detail }) {
+  const valid = typeof score === "number" && Number.isFinite(score);
+  const value = valid ? Math.max(0, Math.min(100, score)) : 0;
+  const tone = !valid ? "#9ca3af" : value >= 90 ? "#22c55e" : value >= 50 ? "#e59a38" : "#ef4444";
+  return <div className="surface auditScore" title={detail}>
+    <svg width="86" height="86" viewBox="0 0 86 86" role="img" aria-label={label + ": " + (valid ? Math.round(value) : "not measured")}>
+      <circle cx="43" cy="43" r="35" fill="none" stroke="var(--line)" strokeWidth="5" />
+      {valid && <circle cx="43" cy="43" r="35" fill="none" stroke={tone} strokeWidth="5" strokeLinecap="round" strokeDasharray={2 * Math.PI * 35} strokeDashoffset={2 * Math.PI * 35 * (1 - value / 100)} transform="rotate(-90 43 43)" />}
+      <text x="43" y="49" fill={tone} fontSize="22" textAnchor="middle" fontWeight="600">{valid ? Math.round(value) : "—"}</text>
+    </svg>
+    <strong>{label}</strong><small className="hint">{detail}</small>
+  </div>;
+}
+
 function loadState(projectId) {
   try {
     const raw = sessionStorage.getItem(`wingos_v2_${projectId}`);
@@ -493,7 +507,7 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
         const ct = res.headers.get("content-type") || "";
         const body = /json|text|xml/i.test(ct) ? (await res.text()).slice(0, 32768) : "Binary body omitted.";
         setReply({ url: cleanUrl, method: reqMethod, status: res.status, ms, contentType: ct, body });
-        setNetwork((n) => [...n, { ...requestRow({ url: cleanUrl, method: reqMethod, status: res.status, ms }), source: "Browser Direct" }].slice(-500));
+        setNetwork((n) => [...n, { ...requestRow({ url: cleanUrl, method: reqMethod, status: res.status, ms }), source: "Direct from browser" }].slice(-500));
       }
     });
   }
@@ -513,6 +527,24 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
       setReportLabel("");
       setNotice("Snapshot saved.");
     });
+  }
+
+  async function exportPdf(snapshot = null) {
+    try {
+      const { downloadProjectPdf } = await import("../lib/project-pdf.mjs");
+      downloadProjectPdf({
+        name: project.name, url: project.url,
+        date: snapshot?.created ?? Date.now(),
+        label: snapshot?.label || "Current project analysis",
+        summary: snapshot?.summary || summary,
+        network: snapshot ? snapshot.payload?.network : (deep?.network?.length ? deep.network : network),
+        events: snapshot ? snapshot.payload?.events : allConsoleEvents,
+        findings: snapshot ? [] : findings,
+        seo: snapshot ? null : seo,
+        performance: snapshot ? null : deep?.performance,
+        loadTest: snapshot ? null : loadTestResult,
+      });
+    } catch (e) { setError(e.message || "PDF export failed"); }
   }
 
   function exportJson() {
@@ -661,6 +693,11 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
                 </div>
               </div>
 
+              <div className="auditScoreGrid">
+                <ScoreRing label="Technical SEO" score={seo?.score} detail="WingOS SEO audit · not Google ranking" />
+                <ScoreRing label="Security headers" score={audits.security?.score} detail="Header checks only · not a penetration test" />
+                <ScoreRing label="Lighthouse performance" score={null} detail="Official Lighthouse score not collected yet" />
+              </div>
               <div className="answerGrid">
                 {overviewAnswers.map((item) => (
                   <div key={item.q} className={"surface answerTile tone-" + item.tone}>
@@ -725,13 +762,13 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
             <div className="flow">
               <div className="row spread wrap gap">
                 <div>
-                  <h1>Website Inspector</h1>
+                  <h1>Website analysis</h1>
                   <p className="hint" style={{ marginTop: 2 }}>
-                    Server-side Playwright + Chrome DevTools Protocol + axe-core accessibility &amp; responsive inspection.
+                    Open the page in an isolated browser and capture its rendered HTML, CSS, network activity, console messages, accessibility and screen layout.
                   </p>
                 </div>
                 <button type="button" className="btn small" disabled={!project.url || Boolean(busy)} onClick={runDeepInspect}>
-                  <MonitorCheck size={14} /> Run Deep Inspection
+                  <MonitorCheck size={14} /> Run website analysis
                 </button>
               </div>
               <DomTreeInspector deep={deep} />
@@ -837,8 +874,9 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
                 )}
               </div>
 
-              <details className="surface pad">
+              <details className="surface pad localBridgePanel">
                 <summary>Local app connection (optional)</summary>
+                <button className="btn small secondary" type="button" onClick={async () => { try { await navigator.clipboard.writeText(`Add ${bridgeTag} before the application scripts in development only. Do not add it to production. Preserve CSP and frame security; if embedding is blocked, use HAR export instead. Verify network and console events in WingOS.`); } catch { setError("Clipboard unavailable"); } }}>Copy setup prompt</button>
                 <p className="hint">Connect an app running on your own computer to observe its browser events. Add this script before app scripts in local development only; remove before production. A hosted scan cannot reach your computer’s localhost.</p>
                 <div className="snippet">
                   <code>{bridgeTag}</code>
@@ -1005,8 +1043,9 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
 
               {seo ? (
                 <>
+                  <ScoreRing label="Technical SEO" score={seo.score} detail="WingOS audit score, not official Lighthouse" />
                   <div className="kvGrid mono">
-                    <div><span>Technical Score</span><strong>{seo.score}%</strong></div>
+                    <div><span>Technical SEO score</span><strong>{seo.score}%</strong></div>
                     <div><span>Technical Indexability</span><strong>{seo.indexability.technicalStatus}</strong></div>
                     <div><span>robots.txt</span><strong>HTTP {seo.crawlFiles.robotsTxt.status} {seo.crawlFiles.robotsTxt.blocksAll ? "(Blocks All!)" : ""}</strong></div>
                     <div><span>sitemap.xml</span><strong>HTTP {seo.crawlFiles.sitemapXml.status} ({seo.crawlFiles.sitemapXml.urlCount} URLs)</strong></div>
@@ -1054,12 +1093,13 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
               <h1>API Testing</h1>
               <form onSubmit={sendApiReq} className="surface pad flow">
                 <div className="row spread wrap gap">
-                  <h3>HTTP Request Runner</h3>
+                  <h3>Send an API request</h3>
                   <div className="modeToggle">
-                    <button type="button" className={reqMode === "server" ? "active" : ""} onClick={() => setReqMode("server")}>Server Proxy (no CORS)</button>
+                    <button type="button" className={reqMode === "server" ? "active" : ""} onClick={() => setReqMode("server")}>Via WingOS server</button>
                     <button type="button" className={reqMode === "browser" ? "active" : ""} onClick={() => setReqMode("browser")}>Browser Direct</button>
                   </div>
                 </div>
+                <p className="hint">Choose the HTTP method and endpoint. Server mode measures the request from WingOS; browser mode is subject to the target’s CORS policy.</p>
                 <div className="row gap requestBar">
                   <select value={reqMethod} onChange={(e) => setReqMethod(e.target.value)}>
                     {["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"].map((m) => <option key={m}>{m}</option>)}
@@ -1225,13 +1265,13 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
                   </div>
                   {audits.security ? (
                     audits.security.checks.map((c) => (
-                      <div key={c.id} className="checkRow">
+                      <div key={c.id} className="checkRow" title={`${c.label}: ${c.detail || (c.pass ? "Passed" : "Needs review")}`}>
                         {c.pass ? <CheckCircle2 size={15} className="green" /> : <AlertCircle size={15} className="orange" />}
                         <div><strong>{c.label}</strong><div className="mono dim" style={{ fontSize: 11 }}>{c.detail}</div></div>
                       </div>
                     ))
                   ) : (
-                    <p className="hint">Run Quick HTTP or Inspect Website to verify response headers.</p>
+                    <p className="hint">Run HTTP & headers to verify response security headers.</p>
                   )}
                 </div>
                 <ChartCard
@@ -1306,6 +1346,7 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
                   <button type="button" className="btn small" disabled={!hasAny || Boolean(busy) || project.localOnly} onClick={saveSnapshot}>
                     <Save size={14} /> Save Snapshot
                   </button>
+                  <button type="button" className="btn small secondary" disabled={!hasAny} onClick={() => exportPdf()}><Download size={14} /> Download PDF</button>
                   <button type="button" className="btn small secondary" disabled={!hasAny} onClick={exportJson}>
                     <Download size={14} /> Export JSON
                   </button>
@@ -1321,6 +1362,7 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
                         <p className="mono dim">{new Date(r.created).toLocaleString()} · {r.summary?.requests ?? 0} req · {r.summary?.failed ?? 0} failed</p>
                       </div>
                       <div className="row gap">
+                        <button type="button" className="btn small secondary" onClick={() => exportPdf(r)}><Download size={14} /> PDF</button>
                         <button
                           type="button"
                           className="btn small secondary"

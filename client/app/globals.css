@@ -3548,3 +3548,8 @@ summary {
 .answerTile { border-left-width: 2px; border-radius: 12px; min-height: 88px; }
 .answerTile strong { font-size: 17px; font-weight: 600; }
 @media (prefers-reduced-motion: reduce) { .wsBody { transition: none; } }
+
+.auditScoreGrid { display: grid; grid-template-columns: repeat(auto-fit,minmax(160px,1fr)); gap: 12px; }
+.auditScore { display:flex; flex-direction:column; align-items:center; text-align:center; gap:5px; padding:16px; border-radius:14px; }
+.auditScore .hint { margin:0; max-width:220px; }
+.localBridgePanel { width: min(100%, 540px); align-self: flex-end; }
