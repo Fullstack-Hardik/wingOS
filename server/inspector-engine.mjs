@@ -134,10 +134,11 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
     const launched = await launchInspectorBrowser();
     browser = launched.browser;
     context = await browser.newContext({
-      viewport: { width: 1440, height: 900 },
+      viewport: options.device === "mobile" ? { width: 390, height: 844 } : { width: 1440, height: 900 },
+      isMobile: options.device === "mobile", hasTouch: options.device === "mobile",
       userAgent: "WingOS-Inspector/2.0 ChromeDevTools",
       ignoreHTTPSErrors: false,
-      serviceWorkers: "allow",
+      serviceWorkers: "block",
     });
 
     // Block private/metadata IPs on sub-requests too (SSRF protection).
@@ -155,6 +156,9 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
     // Attach Chrome DevTools Protocol session for real timings, WS, JS/CSS coverage.
     const cdp = await context.newCDPSession(page);
     await cdp.send("Network.enable");
+    await cdp.send("Network.setCacheDisabled", { cacheDisabled: Boolean(options.disableCache) });
+    const profiles = { fast4g: { offline:false, latency:60, downloadThroughput:500000, uploadThroughput:375000 }, slow4g:{offline:false,latency:150,downloadThroughput:200000,uploadThroughput:93750}, offline:{offline:true,latency:0,downloadThroughput:0,uploadThroughput:0} };
+    if (profiles[options.throttle]) await cdp.send("Network.emulateNetworkConditions", profiles[options.throttle]);
     await cdp.send("Page.enable");
     await cdp.send("CSS.enable").catch(() => {});
     await cdp.send("DOM.enable").catch(() => {});
@@ -261,6 +265,9 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
       entry.mimeType = ev.response.mimeType || "";
       entry.resourceType = classifyResourceType(ev.type || entry.rawType, ev.response.url);
       entry.responseHeaders = sanitizeHeaders(ev.response.headers);
+      entry.protocol = ev.response.protocol || null;
+      const tls = ev.response.securityDetails;
+      if (tls) entry.tls = { protocol: tls.protocol, cipher: tls.cipher, issuer: scrub(tls.issuer), validFrom: tls.validFrom, validTo: tls.validTo };
       const t = ev.response.timing;
       if (t) {
         entry.timings = {
@@ -349,7 +356,8 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
       const loc = msg.location() || {};
       const type = msg.type();
       consoleEvents.push({
-        kind: type === "warning" ? "warn" : type === "error" ? "error" : "log",
+        kind: type === "warning" ? "warn" : type === "debug" ? "verbose" : type,
+        timestamp: Date.now(),
         source: "console",
         message: scrub(msg.text()).slice(0, 800),
         url: scrub(loc.url || "").slice(0, 400),
@@ -372,16 +380,8 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
       });
     });
 
-    const navRes = await page.goto(safeUrl.href, {
-      waitUntil: "networkidle",
-      timeout: 22000,
-    }).catch(async (err) => {
-      // Fall back to domcontentloaded for streaming/polling sites that never settle networkidle.
-      if (/timeout/i.test(err.message || "")) {
-        return page.goto(safeUrl.href, { waitUntil: "domcontentloaded", timeout: 15000 });
-      }
-      throw err;
-    });
+    const navRes = await page.goto(safeUrl.href, { waitUntil: "domcontentloaded", timeout: 18000 });
+    await page.waitForLoadState("load", { timeout: 4500 }).catch(() => {});
 
     await page.waitForTimeout(800);
 
@@ -678,6 +678,7 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
       mode: launched.mode,
       measurementType: "laboratory",
       observedAt: Date.now(),
+      captureOptions: { device: options.device || "desktop", throttle: options.throttle || "none", disableCache: Boolean(options.disableCache) },
       durationMs: Date.now() - startedAt,
       url: safeUrl.href,
       finalUrl: domAndPerf.finalUrl,

@@ -23,3 +23,15 @@ export async function api(path, body, method = body !== undefined && body !== nu
   }
   return data;
 }
+
+export async function analysisJob(kind, url, options = {}) {
+  const { id } = await api("inspect/jobs", { kind, url, ...options });
+  const deadline = Date.now() + 150000;
+  while (Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 1800));
+    const job = await api("inspect/jobs/" + id);
+    if (job.state === "done") return job.result;
+    if (job.state === "failed") throw Error(job.error || "Analysis failed");
+  }
+  throw Error("Analysis exceeded the time limit. Try a smaller page or retry later.");
+}

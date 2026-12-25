@@ -95,10 +95,12 @@ export function FindingItem({ f, onViewSource = null }) {
   );
 }
 
-export default function AiSuggestionsPanel({ findings = [], execResult = null, aiBusy = "", onRunExecutor, onViewSource }) {
+export default function AiSuggestionsPanel({ section = "overview", findings = [], execResult = null, aiBusy = "", onRunExecutor, onViewSource }) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState("");
   const [instruction, setInstruction] = useState("");
+  const [scope, setScope] = useState("All findings");
+  const categories = [...new Set(findings.map(f=>f.category).filter(Boolean))];
   const [copied, setCopied] = useState(false);
   useEffect(() => { if (execResult?.answer) setDraft(execResult.answer); }, [execResult]);
   return (
@@ -107,10 +109,10 @@ export default function AiSuggestionsPanel({ findings = [], execResult = null, a
         <Sparkles size={15} /> {open ? "Minimize assistant" : "AI repair assistant"} {findings.length ? "· " + findings.length : ""}
       </button>
       {open && <section className="surface pad flow repairDrawer">
-        <h3>Repair prompt</h3>
+        <h3>Wing AI · Repair prompts</h3><label>Repair category<select value={scope} onChange={e=>{setScope(e.target.value);setDraft("");}}>{["All findings", ...categories].map(c=><option key={c}>{c}</option>)}</select></label>
         <p className="hint">Generate one editable coding prompt from the current project evidence.</p>
         <textarea rows={3} value={instruction} onChange={(e) => setInstruction(e.target.value)} placeholder="Optional: focus on a specific issue or request a rewrite" />
-        <button type="button" className="btn small" disabled={Boolean(aiBusy)} onClick={() => onRunExecutor?.(draft ? ["Rewrite the existing repair prompt.", instruction, draft].filter(Boolean).join("\n\n") : instruction)}>
+        <button type="button" className="btn small" disabled={Boolean(aiBusy)} onClick={() => onRunExecutor?.(["Focus category: "+scope, "Current workspace: "+section, instruction, draft ? "Rewrite previous prompt:\n"+draft : ""].filter(Boolean).join("\n\n"))}>
           {aiBusy ? "Analyzing…" : draft ? "Rewrite prompt" : "Generate prompt"}
         </button>
         {draft && <>

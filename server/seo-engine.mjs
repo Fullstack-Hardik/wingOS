@@ -51,6 +51,8 @@ export async function runDeepSeoAnalysis(rawUrl) {
   const start = performance.now();
   const main = await safeFetchText(safe.href, 262144, 12000);
   const fetchMs = Math.round(performance.now() - start);
+  if (main.status < 200 || main.status >= 300) throw Error(`Target returned HTTP ${main.status}; use the final working page URL before running SEO.`);
+  if (!main.contentType.toLowerCase().includes("html")) throw Error("SEO analysis requires an HTML page, not an API response or file.");
   const origin = safe.origin;
 
   // Check robots.txt and sitemap.xml in parallel.

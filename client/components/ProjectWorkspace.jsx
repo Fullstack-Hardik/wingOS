@@ -42,7 +42,7 @@ import DataTable from "./DataTable";
 import DomTreeInspector from "./DomTreeInspector";
 import AiSuggestionsPanel, { FindingItem } from "./AiSuggestionsPanel";
 import ProjectConnectionView from "./ProjectConnectionView";
-import { api } from "../lib/api.mjs";
+import { api, analysisJob } from "../lib/api.mjs";
 import { insights, eventRow, requestRow, readReport, apiTarget } from "../lib/inspect.mjs";
 import { computeAudits } from "../lib/outcomes.mjs";
 import {
@@ -131,6 +131,13 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
   const [page, setPage] = useState(initial?.page || null);
   const [deep, setDeep] = useState(initial?.deep || null);
   const [seo, setSeo] = useState(initial?.seo || null);
+  const [lighthouse, setLighthouse] = useState(null);
+  const [device, setDevice] = useState("desktop");
+  const [throttle, setThrottle] = useState("none");
+  const [disableCache, setDisableCache] = useState(false);
+  const [keepLog, setKeepLog] = useState(false);
+  const [consoleQuery, setConsoleQuery] = useState("");
+  const [consoleLevel, setConsoleLevel] = useState("all");
   const [network, setNetwork] = useState(initial?.network || []);
   const [events, setEvents] = useState(initial?.events || []);
   const [code, setCode] = useState(project.initialCode || initial?.code || emptyCode);
@@ -322,7 +329,8 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
   const runDeepInspect = () =>
     runTask("Running Playwright + CDP deep inspection", async () => {
       if (!project.url) throw Error("Add a URL to run Website Inspector.");
-      const result = await api("inspect/deep", { url: project.url, projectId: project.localOnly ? undefined : project.id });
+      const result = await analysisJob("deep", project.url, { device, throttle, disableCache });
+      if (keepLog && deep?.console?.length) setEvents(prev => [...prev, ...deep.console].slice(-500));
       setDeep(result);
       setNotice(`Deep inspection finished in ${(result.durationMs / 1000).toFixed(1)}s (${result.network.length} requests, ${result.dom.totalNodes} DOM nodes).`);
       loadMonitors();
@@ -331,11 +339,17 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
   const runSeoInspect = () =>
     runTask("Running technical SEO analysis", async () => {
       if (!project.url) throw Error("Add a URL to run SEO analysis.");
-      const result = await api("inspect/seo", { url: project.url, projectId: project.localOnly ? undefined : project.id });
+      const result = await analysisJob("seo", project.url);
       setSeo(result);
       setNotice(`SEO scan complete — technical score ${result.score}%.`);
       loadMonitors();
     });
+
+  const runLighthouse = () => runTask("Running official Lighthouse navigation audit", async () => {
+    if (!project.url) throw Error("Add a public website URL first.");
+    setLighthouse(await analysisJob("lighthouse", project.url, { device }));
+    setNotice("Lighthouse audit completed.");
+  });
 
   const runQuickAnalyze = () =>
     runTask("Inspecting HTTP & headers", async () => {
@@ -406,7 +420,7 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
         plan: plan.plan || "",
         findings,
         sourceContext: (code.routes || []).slice(0, 8).map((r) => `${r.method} ${r.path} -> ${r.file}:${r.line}`),
-        question: customQ,
+        question: "Produce a coding-agent repair prompt with exact evidence, affected files or URLs, prioritized steps, and acceptance tests. Do not invent root causes or files. " + customQ,
       });
       setExecResult(res);
       api("agents").then(setAiStatus).catch(() => {});
@@ -596,44 +610,14 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
   }, [section, findings]);
 
   return (
-    <main className={"wsShell " + (sidebarOpen ? "" : "is-collapsed")}>
-      <header className="workHeader">
-        <button
-          type="button"
-          className="icon"
-          onClick={() => setSidebarOpen((o) => !o)}
-          aria-label="Toggle sidebar"
-          title="Toggle sidebar"
-        >
-          {sidebarOpen ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />}
-        </button>
-        <Brand />
-        <div className="crumb row gap">
-          <ChevronRight size={14} />
-          <Box size={14} className="orange" />
-          <strong>{project.name}</strong>
-          <span className={"envBadge " + (project.envType || "local")}>{project.envType || "local"}</span>
-        </div>
-        <div className="row gap push">
-          <span className="aiHealthChip" title="AI service availability"><i data-state={aiStatus?.planner === "Available" && (aiStatus?.executor || aiStatus?.manager) === "Available" ? "Available" : "Unavailable"} /> AI {aiStatus?.planner === "Available" && (aiStatus?.executor || aiStatus?.manager) === "Available" ? "Available" : "Unavailable"}</span>
-          <Assistant />
-          {project.url && (
-            <button type="button" className="btn small" disabled={Boolean(busy)} onClick={runDeepInspect}>
-              {busy.includes("Playwright") ? <Loader2 size={13} className="spin" /> : <MonitorCheck size={14} />}
-              <span className="wideOnly">Run website analysis</span>
-            </button>
-          )}
-          <button type="button" className="cmdTrigger" onClick={() => setCmdOpen(true)} aria-label="Command palette">
-            <Command size={13} />
-            <kbd>⌘K</kbd>
-          </button>
-          <button type="button" className="icon" onClick={toggleTheme} aria-label="Toggle theme">
-            {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
-          </button>
-          <button type="button" className="btn small secondary" onClick={onExit}>
-            <ArrowLeft size={14} /> Projects
-          </button>
-        </div>
+    <main className={"wsShell devWorkspace " + (sidebarOpen ? "" : "is-collapsed")}>
+      <header className="workHeader devTitlebar">
+        <button className="icon" type="button" onClick={onExit} title="Back to projects" aria-label="Back to projects"><ArrowLeft size={16}/></button>
+        <button className="icon" type="button" onClick={() => setSidebarOpen(v => !v)} title="Toggle explorer" aria-label="Toggle explorer">{sidebarOpen ? <PanelLeftClose size={16}/> : <PanelLeftOpen size={16}/>}</button>
+        <strong className="devProjectName">{project.name}</strong>
+        <button type="button" className="devCommand" onClick={() => setCmdOpen(true)}><Search size={13}/> <span>Search commands</span><kbd>Ctrl K</kbd></button>
+        <span className="aiHealthChip"><i data-state={aiStatus?.planner === "Available" && (aiStatus?.executor || aiStatus?.manager) === "Available" ? "Available" : "Unavailable"}/> AI</span>
+        <button className="icon" type="button" onClick={toggleTheme} aria-label="Toggle theme">{theme === "dark" ? <Sun size={15}/> : <Moon size={15}/>}</button>
       </header>
 
       <div className="wsBody">
@@ -658,6 +642,7 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
         </aside>
 
         <section className="wsContent flow">
+          <nav className="devTabBar" aria-label="Current workspace"><strong>{PROJECT_SECTIONS.find(s => s.id === section)?.label}</strong><span>{project.url || "Local source project"}</span></nav>
           {error && <div role="alert" className="alert">{error}</div>}
           {notice && !error && <div role="status" className="busyBar">{notice}</div>}
           {busy && (
@@ -696,7 +681,7 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
               <div className="auditScoreGrid">
                 <ScoreRing label="Technical SEO" score={seo?.score} detail="WingOS SEO audit · not Google ranking" />
                 <ScoreRing label="Security headers" score={audits.security?.score} detail="Header checks only · not a penetration test" />
-                <ScoreRing label="Lighthouse performance" score={null} detail="Official Lighthouse score not collected yet" />
+                <ScoreRing label="Lighthouse performance" score={lighthouse?.scores?.performance} detail="Official Google Lighthouse navigation audit" />
               </div>
               <div className="answerGrid">
                 {overviewAnswers.map((item) => (
@@ -771,6 +756,7 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
                   <MonitorCheck size={14} /> Run website analysis
                 </button>
               </div>
+              <div className="devToolbar"><label>Device <select value={device} onChange={e => setDevice(e.target.value)}><option value="desktop">Desktop</option><option value="mobile">Mobile</option></select></label><label>Network <select value={throttle} onChange={e => setThrottle(e.target.value)}><option value="none">No throttling</option><option value="fast4g">Fast 4G</option><option value="slow4g">Slow 4G</option><option value="offline">Offline</option></select></label><label><input type="checkbox" checked={disableCache} onChange={e => setDisableCache(e.target.checked)}/> Disable cache</label></div>
               <DomTreeInspector deep={deep} />
               
             </div>
@@ -809,11 +795,11 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
                           url: r.path,
                           method: r.method,
                           status: r.status,
-                          resourceType: "Fetch/XHR",
-                          startOffsetMs: i * 40,
+                          resourceType: "Other",
+                          startOffsetMs: null,
                           durationMs: r.ms,
                           failed: !r.status || r.status >= 400,
-                          timings: { ttfbMs: r.ms || 0 },
+                          timings: {},
                         }))
                   }
                   onSelectRequest={setSelectedNetReq}
@@ -855,10 +841,10 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
               </div>
 
               <div className="surface pad flow">
-                <h3>Observed Console Events ({allConsoleEvents.length})</h3>
+                <div className="devToolbar"><input aria-label="Search console" placeholder="Filter messages" value={consoleQuery} onChange={e=>setConsoleQuery(e.target.value)}/><select aria-label="Console level" value={consoleLevel} onChange={e=>setConsoleLevel(e.target.value)}>{["all","error","warn","info","log","verbose","exception","rejection"].map(x=><option key={x}>{x}</option>)}</select><label><input type="checkbox" checked={keepLog} onChange={e=>setKeepLog(e.target.checked)}/> Preserve log</label></div><h3>Observed Console Events ({allConsoleEvents.length})</h3>
                 {allConsoleEvents.length ? (
-                  allConsoleEvents.map((ev, i) => (
-                    <div key={i} className="event mono" style={{ flexDirection: "column", gap: 4 }}>
+                  allConsoleEvents.filter(ev => (consoleLevel === "all" || ev.kind === consoleLevel) && (ev.message || "").toLowerCase().includes(consoleQuery.toLowerCase())).map((ev, i) => (
+                    <div key={i} className={"event mono consoleEntry level-" + ev.kind} style={{ flexDirection: "column", gap: 4 }}>
                       <div className="row gap wrap">
                         <span className={ev.kind === "error" || ev.kind === "exception" || ev.kind === "rejection" ? "sevTag high" : "sevTag low"}>
                           {ev.kind}
@@ -1031,7 +1017,7 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
             <div className="flow">
               <div className="row spread wrap gap">
                 <div>
-                  <h1>Technical SEO Inspector</h1>
+                  <h1>SEO &amp; Lighthouse</h1>
                   <p className="hint" style={{ marginTop: 2 }}>
                     Powered by cheerio — checks metadata, headings, Open Graph, JSON-LD, robots.txt, sitemap.xml, and broken links.
                   </p>
@@ -1041,6 +1027,7 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
                 </button>
               </div>
 
+              <section className="surface pad flow"><div className="row spread wrap"><h3>Lighthouse navigation audit</h3><button type="button" className="btn small" disabled={!project.url || Boolean(busy)} onClick={runLighthouse}>Run Lighthouse</button></div><div className="devToolbar"><label>Device <select value={device} onChange={e=>setDevice(e.target.value)}><option value="desktop">Desktop</option><option value="mobile">Mobile</option></select></label><span>Mode: Navigation · Public URLs only</span></div>{lighthouse ? <><div className="auditScoreGrid">{Object.entries(lighthouse.scores).map(([key,value]) => <ScoreRing key={key} label={key} score={value} detail="Google Lighthouse"/>)}</div><div className="flow">{lighthouse.audits.map(a => <details key={a.id}><summary>{a.title} {a.displayValue || ""}</summary><p>{a.description}</p><small>Score: {a.score == null ? "Not scored" : Math.round(a.score*100)}</small></details>)}</div></> : <p className="hint">Run to collect actual performance, accessibility, best practices and SEO audits. No estimated scores.</p>}</section>
               {seo ? (
                 <>
                   <ScoreRing label="Technical SEO" score={seo.score} detail="WingOS audit score, not official Lighthouse" />
@@ -1091,6 +1078,7 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
           {section === "api-testing" && (
             <div className="flow">
               <h1>API Testing</h1>
+              <section className="surface pad flow"><h3>Discovered API endpoints</h3><p className="hint">Observed browser Fetch/XHR requests and routes found in imported code. This is not a complete server route inventory.</p>{[...new Map([...(deep?.network || []).filter(n=>n.resourceType === "Fetch/XHR").map(n=>({method:n.method,path:n.url,source:"Observed browser",status:n.status})), ...(code.routes || []).map(n=>({...n,source:"Imported source"}))].map(n=>[n.method+" "+n.path,n])).values()].slice(0,80).map(n=><div className="row spread wrap" key={n.method+" "+n.path}><span className="mono">{n.method} {n.path}</span><small>{n.source} {n.status || ""}</small><button className="btn small secondary" type="button" onClick={()=>{setReqUrl(n.path);if(["GET","HEAD","POST","PUT","PATCH","DELETE","OPTIONS"].includes(n.method))setReqMethod(n.method);}}>Open request</button></div>)}{!deep?.network?.some(n=>n.resourceType === "Fetch/XHR") && !code.routes?.length && <p className="hint">Capture the website or import source to discover endpoints.</p>}</section>
               <form onSubmit={sendApiReq} className="surface pad flow">
                 <div className="row spread wrap gap">
                   <h3>Send an API request</h3>
@@ -1413,7 +1401,7 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
       }} />
       <input hidden type="file" multiple webkitdirectory="" ref={folderRef} onChange={handleFolderScan} />
 
-      <AiSuggestionsPanel findings={sectionFindings} execResult={execResult} aiBusy={aiBusy} onRunExecutor={runAiExecutor} onViewSource={openFileInEditor} />
+      <AiSuggestionsPanel section={section} findings={findings} execResult={execResult} aiBusy={aiBusy} onRunExecutor={runAiExecutor} onViewSource={openFileInEditor} />
 
       <CommandPalette
         open={cmdOpen}

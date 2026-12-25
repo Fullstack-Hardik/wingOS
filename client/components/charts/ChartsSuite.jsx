@@ -56,10 +56,11 @@ const NET_FILTERS = ["All", "Fetch/XHR", "Document", "CSS", "JavaScript", "Image
 
 export function CdpNetworkWaterfall({ requests = [], onSelectRequest = null }) {
   const [filter, setFilter] = useState("All");
+  const [query,setQuery] = useState(""); const [invert,setInvert] = useState(false);
   const filtered = useMemo(
     () =>
-      requests.filter((r) => filter === "All" || r.resourceType === filter).slice(0, 60),
-    [requests, filter],
+      requests.filter(r => (filter === "All" || r.resourceType === filter) && (invert ? !(r.url || "").toLowerCase().includes(query.toLowerCase()) : (r.url || "").toLowerCase().includes(query.toLowerCase()))).slice(0, 60),
+    [requests, filter, query, invert],
   );
 
   if (!requests.length) {
@@ -97,6 +98,7 @@ export function CdpNetworkWaterfall({ requests = [], onSelectRequest = null }) {
         ))}
       </div>
 
+      <div className="devToolbar"><input placeholder="Filter URLs" value={query} onChange={e=>setQuery(e.target.value)}/><label><input type="checkbox" checked={invert} onChange={e=>setInvert(e.target.checked)}/> Invert</label><small>{filtered.length} shown</small></div>
       <div className="wfLegend mono">
         <span><i style={{ background: "#a78bfa" }} /> DNS</span>
         <span><i style={{ background: "#fbbf24" }} /> Connect</span>

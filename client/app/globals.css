@@ -3553,3 +3553,12 @@ summary {
 .auditScore { display:flex; flex-direction:column; align-items:center; text-align:center; gap:5px; padding:16px; border-radius:14px; }
 .auditScore .hint { margin:0; max-width:220px; }
 .localBridgePanel { width: min(100%, 540px); align-self: flex-end; }
+
+/* Editor-style workspace chrome */
+.devWorkspace .workHeader.devTitlebar{height:46px;min-height:46px;padding:0 12px;gap:10px;display:flex;background:var(--tile);border-bottom:1px solid var(--line)}
+.devProjectName{max-width:25vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
+.devCommand{margin:0 auto;display:flex;align-items:center;gap:8px;max-width:360px;width:35%;padding:5px 10px;border:1px solid var(--line);border-radius:6px;color:var(--dim);background:var(--bg);font-size:12px}.devCommand kbd{margin-left:auto}
+.devWorkspace .wsBody{grid-template-columns:164px minmax(0,1fr)}.devWorkspace.is-collapsed .wsBody{grid-template-columns:48px minmax(0,1fr)}
+.devWorkspace .wsSidebar{top:46px;height:calc(100dvh - 46px);padding:8px 5px;gap:2px;scrollbar-width:thin}.devWorkspace .wsNavItem{font-size:12px;padding:8px;gap:8px;border-radius:4px}.devWorkspace .wsContent{padding:12px 20px 65px;max-width:none}.devWorkspace .wsContent h1{font-size:20px}.devTabBar{display:flex;gap:12px;align-items:center;min-width:0;padding:7px 0;border-bottom:1px solid var(--line);font-size:12px}.devTabBar span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dim)}
+.devToolbar{display:flex;align-items:center;flex-wrap:wrap;gap:10px;font-size:12px}.devToolbar label{display:inline-flex;gap:6px;align-items:center;margin:0}.devToolbar input:not([type=checkbox]){max-width:240px}.devToolbar select{width:auto}.consoleEntry{border-left:2px solid var(--line);padding:8px 10px}.consoleEntry.level-error,.consoleEntry.level-exception{border-left-color:#ef4444;background:#ef44440b}.consoleEntry.level-warn{border-left-color:#e59a38;background:#e59a380b}.repairDrawer{scrollbar-width:thin}.repairDrawer textarea{max-height:38vh}.devWorkspace .repairDock{bottom:12px;right:12px}
+@media(max-width:700px){.devWorkspace .wsBody,.devWorkspace.is-collapsed .wsBody{grid-template-columns:44px minmax(0,1fr)}.devWorkspace .wsNavLabel{display:none}.devWorkspace .wsContent{padding:10px 10px 65px}.devCommand span,.devCommand kbd{display:none}.devCommand{width:auto}.devProjectName{max-width:36vw}}
