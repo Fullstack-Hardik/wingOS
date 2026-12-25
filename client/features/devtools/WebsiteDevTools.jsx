@@ -99,11 +99,15 @@ export default function WebsiteDevTools({
             Disable cache
           </label>
           <button type="button" className="btn small" disabled={!project.url || busy} onClick={() => runCapture()}>
-            <RefreshCw size={12} /> Capture (CDP)
+            <RefreshCw size={12} /> {busy ? "Working…" : "Capture page"}
           </button>
         </div>
       </div>
 
+      <div className="wingDetails">
+        {deep ? <span>Captured {new Date(deep.observedAt).toLocaleString()} · {network.length} requests · {events.length} console messages · {deep.dom?.totalNodes} elements</span>
+          : "Capture page opens this URL in a separate browser. It records requests, console messages, DOM and storage metadata."}
+      </div>
       {/* ELEMENTS */}
       {tab === "elements" && (
         deep?.dom?.tree ? (
@@ -131,7 +135,7 @@ export default function WebsiteDevTools({
             </div>
           </div>
         ) : (
-          <div className="flatEmpty">Click <strong>Capture (CDP)</strong> to inspect the live rendered DOM tree and computed styles.</div>
+          <div className="flatEmpty">Click <strong>{busy ? "Working…" : "Capture page"}</strong> to inspect the live rendered DOM tree and computed styles.</div>
         )
       )}
 
@@ -209,7 +213,7 @@ export default function WebsiteDevTools({
               </div>
             </div>
           ) : (
-            <div className="flatEmpty">Click <strong>Capture (CDP)</strong> to inspect loaded stylesheets and script coverage.</div>
+            <div className="flatEmpty">Click <strong>{busy ? "Working…" : "Capture page"}</strong> to inspect loaded stylesheets and script coverage.</div>
           )}
         </div>
       )}
@@ -227,11 +231,11 @@ export default function WebsiteDevTools({
               <div><small>INP (Field)</small><strong className="dim">N/A</strong></div>
             </div>
             <p className="hint" style={{ margin: 0 }}>
-              Laboratory timings captured via CDP ({device}, throttle: {throttle}, cache {disableCache ? "disabled" : "enabled"}). Use <strong>Performance &amp; Lighthouse</strong> for full Lighthouse audits.
+              Laboratory timings captured via CDP ({device}, throttle: {throttle}, cache {disableCache ? "disabled" : "enabled"}). Use <strong>Performance &amp; SEO</strong> for full Lighthouse audits.
             </p>
           </div>
         ) : (
-          <div className="flatEmpty">Click <strong>Capture (CDP)</strong> to measure live navigation and paint timings.</div>
+          <div className="flatEmpty">Click <strong>{busy ? "Working…" : "Capture page"}</strong> to measure live navigation and paint timings.</div>
         )
       )}
 
@@ -258,7 +262,7 @@ export default function WebsiteDevTools({
             </div>
           </div>
         ) : (
-          <div className="flatEmpty">Click <strong>Capture (CDP)</strong> to inspect redacted storage keys, cookie flags, and service workers.</div>
+          <div className="flatEmpty">Click <strong>{busy ? "Working…" : "Capture page"}</strong> to inspect redacted storage keys, cookie flags, and service workers.</div>
         )
       )}
 

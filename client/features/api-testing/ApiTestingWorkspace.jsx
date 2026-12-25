@@ -15,14 +15,14 @@ import { api } from "../../lib/api.mjs";
 import { apiTarget } from "../../lib/inspect.mjs";
 
 const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
-const STORE_COL = "wingos_api_collections_v1";
+
 const descriptions = {
   GET: "Read a resource without changing it.", POST: "Submit data or create a record.",
   PUT: "Replace an existing record.", PATCH: "Update selected fields.",
   DELETE: "Remove a resource. Check the address before sending.",
   HEAD: "Read response headers only.", OPTIONS: "Ask which operations the server supports."
 };
-const STORE_ENV = "wingos_api_env_v1";
+
 
 function loadJson(key, fallback) {
   try {
@@ -48,6 +48,8 @@ function evalPath(obj, pathStr) {
 }
 
 export default function ApiTestingWorkspace({ projectUrl = "", onRecordNetwork = null, projectId, routes = [] }) {
+  const STORE_COL = "wingos_api_collections_v2:" + projectId;
+  const STORE_ENV = "wingos_api_env_v2:" + projectId;
   const STORE_HIST = "wingos_api_history_v2:" + projectId;
   const [method, setMethod] = useState("GET");
   const [url, setUrl] = useState(projectUrl || "");
@@ -238,7 +240,7 @@ export default function ApiTestingWorkspace({ projectUrl = "", onRecordNetwork =
       method,
       url,
       params,
-      headers,
+      headers: headers.filter(h => !/authorization|cookie|key|secret|token/i.test(h.key)),
       bodyType,
       bodyText,
       assertions,
@@ -312,15 +314,15 @@ export default function ApiTestingWorkspace({ projectUrl = "", onRecordNetwork =
         <div>
           <h1>API Testing Workspace</h1>
           <p className="hint" style={{ marginTop: 2 }}>
-            Postman-style single HTTP endpoint runner. Individual API requests are <strong>not</strong> counted as website visitors or browser traffic sessions.
+            {mode === "server" ? "WingOS sends the request from its server. Use this for a hosted API." : "Your browser sends the request directly. The API must allow your browser origin (CORS)."}
           </p>
         </div>
         <div className="modeToggle">
           <button type="button" className={mode === "server" ? "active" : ""} onClick={() => setMode("server")}>
-            Server Proxy (no CORS)
+            Send from WingOS
           </button>
           <button type="button" className={mode === "browser" ? "active" : ""} onClick={() => setMode("browser")}>
-            Browser Direct
+            Send from my browser
           </button>
         </div>
       </div>

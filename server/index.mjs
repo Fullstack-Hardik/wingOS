@@ -43,14 +43,22 @@ const repairCache = new Map();
 
 function inspectionBusy(owner) {
   for (const [id, job] of inspectionJobs) {
-    if (job.state !== "running" && Date.now() - job.created > 600000) inspectionJobs.delete(id);
+    const age = Date.now() - job.created;
+    if (job.state === "running" && age > 180000) {
+      Object.assign(job, { state: "failed", error: "Analysis timed out. Retry on a smaller page." });
+    }
+    if (age > 600000) inspectionJobs.delete(id);
+  }
+  if (inspectionJobs.size >= 30) {
+    const oldest = [...inspectionJobs].find(([, job]) => job.state !== "running");
+    if (oldest) inspectionJobs.delete(oldest[0]);
   }
   return inspectionJobs.size >= 30 || [...inspectionJobs.values()].some(j => j.owner === owner && j.state === "running");
 }
 
 // Preserve synchronous clients while allowing the workspace to poll short requests.
 async function respondToAudit(res, job, background, run) {
-  const entry = { owner: job.owner, created: Date.now(), state: "running" };
+  const entry = { key: job.meta.key, owner: job.owner, created: Date.now(), state: "running" };
   if (background) {
     inspectionJobs.set(job.id, entry);
     sendJson(res, { id: job.id, state: "running" }, 202);
@@ -816,7 +824,7 @@ const server = createServer(async (req, res) => {
 
     // Self-hosted Lighthouse Performance Audit (single primary action — no PageSpeed API!)
     if (path === "audit/performance" && method === "POST") {
-      if (!(await allow("lh-audit", owner, 8))) return many();
+
       let safeHref;
       try {
         safeHref = target(body?.url);
@@ -825,8 +833,14 @@ const server = createServer(async (req, res) => {
       }
       const force = Boolean(body?.force);
       const formFactor = body?.formFactor === "mobile" ? "mobile" : "desktop";
-      if (body?.background === true && inspectionBusy(owner)) return fail("An analysis is already running. Please wait.", 429);
-      const job = createJob(owner, "performance-audit", { url: safeHref, formFactor });
+      const key = JSON.stringify([path, safeHref, body.projectId, body.formFactor, body.includeDeep]);
+      if (body.background === true && inspectionBusy(owner)) {
+        const match = [...inspectionJobs].find(([, j]) => j.owner === owner && j.state === "running" && j.key === key);
+        if (match) return sendJson(res, { id: match[0], state: "running" }, 202);
+        return fail("Another inspection is running. Wait for it to finish before changing tests.", 409);
+      }
+      if (!(await allow("lh-audit", owner, 8))) return many();
+      const job = createJob(owner, "performance-audit", { key, url: safeHref, formFactor });
       return respondToAudit(res, job, body?.background === true, async () => {
         const result = await runLighthouseAudit(safeHref, {
           owner,
@@ -857,15 +871,21 @@ const server = createServer(async (req, res) => {
 
     // Combined Full Website Audit (SEO & Accessibility button — reuses compatible Lighthouse!)
     if (path === "audit/full" && method === "POST") {
-      if (!(await allow("full-audit", owner, 6))) return many();
+
       let safeHref;
       try {
         safeHref = target(body?.url);
       } catch (e) {
         return fail(e.message || "Enter a valid URL.", 400);
       }
-      if (body?.background === true && inspectionBusy(owner)) return fail("An analysis is already running. Please wait.", 429);
-      const job = createJob(owner, "full-website-audit", { url: safeHref });
+      const key = JSON.stringify([path, safeHref, body.projectId, body.formFactor, body.includeDeep]);
+      if (body.background === true && inspectionBusy(owner)) {
+        const match = [...inspectionJobs].find(([, j]) => j.owner === owner && j.state === "running" && j.key === key);
+        if (match) return sendJson(res, { id: match[0], state: "running" }, 202);
+        return fail("Another inspection is running. Wait for it to finish before changing tests.", 409);
+      }
+      if (!(await allow("full-audit", owner, 6))) return many();
+      const job = createJob(owner, "full-website-audit", { key, url: safeHref });
       return respondToAudit(res, job, body?.background === true, async () => {
         const result = await runFullWebsiteAudit(safeHref, {
           owner,

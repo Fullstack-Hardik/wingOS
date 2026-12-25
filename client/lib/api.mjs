@@ -20,6 +20,7 @@ export async function api(path, body, method = body !== undefined && body !== nu
         : data.message || `Request failed (HTTP ${response.status}).`,
     );
     err.status = response.status;
+    if (response.status === 429) err.message = "Request limit reached. Try again in " + (Number(response.headers.get("Retry-After")) || 60) + " seconds.";
     throw err;
   }
   return data;
@@ -27,12 +28,33 @@ export async function api(path, body, method = body !== undefined && body !== nu
 
 export async function analysisJob(kind, url, options = {}) {
   const { id } = await api("inspect/jobs", { kind, url, ...options });
-  return pollJob(id);
+  return trackJob(id, kind, {url, ...options});
 }
 
 export async function auditJob(kind, options, onStage) {
   const data = await api("audit/" + kind, { ...options, background: true });
-  return data.id ? pollJob(data.id, onStage) : data;
+  return data.id ? trackJob(data.id, kind, options, onStage) : data;
+}
+
+export function pendingJob(project) {
+  try {
+    const item = JSON.parse(sessionStorage.getItem("wing-job:" + project.id));
+    if (item?.url === project.url && Date.now() - item.started < 180000) return item;
+  } catch {}
+}
+
+export async function trackJob(id, kind, options, onStage) {
+  const key = "wing-job:" + options.projectId;
+  try {
+    if (options.projectId) sessionStorage.setItem(key, JSON.stringify({id, kind, url: options.url, started: Date.now()}));
+  } catch {}
+  try {
+    return await pollJob(id, onStage);
+  } finally {
+    try {
+      if (JSON.parse(sessionStorage.getItem(key))?.id === id) sessionStorage.removeItem(key);
+    } catch {}
+  }
 }
 
 async function pollJob(id, onStage) {
@@ -40,7 +62,14 @@ async function pollJob(id, onStage) {
   const deadline = Date.now() + 150000;
   while (Date.now() < deadline) {
     await new Promise(resolve => setTimeout(resolve, 1800));
-    const job = await api("inspect/jobs/" + id);
+    let job;
+    try { job = await api("inspect/jobs/" + id); }
+    catch (e) {
+      if (e.status !== 429) throw e;
+      onStage?.("Rate limit reached. Resuming automatically in one minute.");
+      await new Promise(resolve => setTimeout(resolve, 60000));
+      continue;
+    }
     if (job.stage) onStage?.(job.stage);
     if (job.state === "done") return job.result;
     if (job.state === "failed") throw Error(job.error || "Analysis failed");

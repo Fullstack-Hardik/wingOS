@@ -141,6 +141,12 @@ export default function TrafficTestingWorkspace({ project }) {
     };
   }
 
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(""), 5000);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
   async function generateToken() {
     setError("");
     setNotice("");
@@ -156,7 +162,7 @@ export default function TrafficTestingWorkspace({ project }) {
       setVerifiedTargets(prev => prev.filter(t => t.origin !== res.target.origin));
       setPendingToken(res.target.token);
       setVerifyInstructions(res.instructions);
-      setNotice("Verification token generated. Complete the verification check below.");
+      setNotice("Publish the value shown below, then check ownership.");
     } catch (e) {
       setError(e.message);
     } finally {
@@ -309,7 +315,7 @@ export default function TrafficTestingWorkspace({ project }) {
       </div>
 
       {error && <div className="alert" role="alert">{error}</div>}
-      {notice && !error && <div className="busyBar" role="status">{notice}</div>}
+      {notice && !error && <div className="wingToast" role="status">{notice}</div>}
 
       {/* Worker Capacity Banner */}
       {capacity && (
@@ -328,11 +334,11 @@ export default function TrafficTestingWorkspace({ project }) {
       )}
 
       {/* 1. Confirm you own the site */}
-      <section className="surface pad flow">
+      <details className="wingDetails" open={!canStart}><summary>{canStart ? "Site verified · change site" : "Connect a site you own"}</summary>
         <div className="row spread wrap gap">
           <h3 className="row gap"><ShieldCheck size={16} className="orange" /> 1. Confirm you own the site ({verifiedCount} verified)</h3>
         </div>
-        <p className="hint">Choose a file or DNS record, create a proof and publish it. This prevents anyone else from sending test traffic to your site. For a local server, run WingOS locally.</p>
+        <p className="hint">Choose file or DNS and follow the one-time setup instructions. This prevents anyone else from sending test traffic to your site. For a local server, run WingOS locally.</p>
         <div className="row gap wrap requestBar">
           <select value={verifyMethod} disabled={!!busy} onChange={(e) => { resetProof(); setVerifyMethod(e.target.value); }} style={{ maxWidth: 180 }}>
             <option value="http">HTTP /.well-known</option>
@@ -340,18 +346,15 @@ export default function TrafficTestingWorkspace({ project }) {
             {localRunner && <option value="local">Localhost only</option>}
           </select>
           <input value={verifyUrl} disabled={!!busy} onChange={(e) => { resetProof(); setVerifyUrl(e.target.value); }} placeholder="https://your-site.com or http://localhost:5173" />
-          {verifyMethod !== "local" && (
-            <button type="button" className="btn small secondary" disabled={Boolean(busy)} onClick={generateToken}>
-              Create proof
-            </button>
-          )}
-          <button type="button" className="btn small" disabled={!!busy || !verifyUrl || (verifyMethod !== "local" && (!pendingToken || !published))} onClick={verifyOwnership}>
-            {busy === "verify" ? <Loader2 size={13} className="spin" /> : "Verify Target"}
+          <button type="button" className="btn small"
+            disabled={!!busy || !verifyUrl || (!!pendingToken && !published)}
+            onClick={verifyMethod === "local" || pendingToken ? verifyOwnership : generateToken}>
+            {busy ? "Checking…" : verifyMethod === "local" || pendingToken ? "Check ownership" : "Set up this site"}
           </button>
         </div>
         {verifyInstructions && (
           <div className="aiOutputBox mono" style={{ fontSize: 11 }}>
-            <button type="button" className="btn small secondary" onClick={() => navigator.clipboard.writeText(pendingToken).then(() => setNotice("Proof copied.")).catch(() => setError("Copy the value manually."))}>Copy proof</button>
+            <button type="button" className="btn small secondary" onClick={() => navigator.clipboard.writeText(pendingToken).then(() => setNotice("Proof copied.")).catch(() => setError("Copy the value manually."))}>Copy value</button>
             <label className="miniCheck"><input type="checkbox" checked={published} onChange={e=>setPublished(e.target.checked)} /> I published this exact value. Check it now.</label>
             <div>{verifyInstructions[verifyMethod]}</div>
           </div>
@@ -370,11 +373,11 @@ export default function TrafficTestingWorkspace({ project }) {
             ))}
           </div>
         )}
-      </section>
+      </details>
 
       {/* 2. Test Configuration */}
       <form onSubmit={createAndStart} className="surface pad flow">
-        <h3>2. Choose how many browser visits to simulate</h3>
+        <h3>Simulate browser visits</h3>
         <div className="twoColForm">
           <label>Test Name<input value={name} onChange={(e) => setName(e.target.value)} required /></label>
           <label>Verified Target URL<input value={targetUrl} onChange={(e) => setTargetUrl(e.target.value)} placeholder="Verify above first…" required /></label>
@@ -398,6 +401,8 @@ export default function TrafficTestingWorkspace({ project }) {
           <label>Concurrent Browsers (max {maxConc})<input type="number" min={1} max={maxConc} value={concurrency} onChange={(e) => setConcurrency(e.target.value)} /></label>
           <label>Planned Sessions (max {maxSess})<input type="number" min={1} max={maxSess} value={plannedSessions} onChange={(e) => setPlannedSessions(e.target.value)} /></label>
           <label>Duration Sec<input type="number" min={5} max={capacity?.limits?.maxDurationSec || 120} value={durationSec} onChange={(e) => setDurationSec(e.target.value)} /></label>
+        </div>
+        <details className="wingDetails"><summary>Advanced timing and browser settings</summary><div className="kvGrid">
           <label>Ramp-up Sec<input type="number" min={0} max={60} value={rampUpSec} onChange={(e) => setRampUpSec(e.target.value)} /></label>
           <label>Nav Timeout (ms)<input type="number" min={3000} max={30000} step={500} value={navTimeoutMs} onChange={(e) => setNavTimeoutMs(e.target.value)} /></label>
           <label>Auto-stop Error %<input type="number" min={5} max={100} value={maxErrorRatePct} onChange={(e) => setMaxErrorRatePct(e.target.value)} /></label>
@@ -446,6 +451,7 @@ export default function TrafficTestingWorkspace({ project }) {
           <label className="miniCheck"><input type="checkbox" checked={captureScreenshots} onChange={(e) => setCaptureScreenshots(e.target.checked)} /> Capture sample screenshot</label>
         </div>
 
+        </details>
         <div className="row gap">
           {!canStart && <span className="hint">Select a verified address above to start.</span>}
           <button type="submit" className="btn small" disabled={Boolean(busy) || !canStart}>

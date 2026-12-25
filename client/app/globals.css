@@ -4184,3 +4184,18 @@ summary {
   .wingToast {animation:wingToastIn .2s ease-out}
   @keyframes wingToastIn {from{opacity:0;transform:translateY(10px)}}
 }
+@media(min-width:701px){
+  .flatWorkspace .wsBody {grid-template-columns:184px minmax(0,1fr)}
+  .flatWorkspace.is-collapsed .wsBody {grid-template-columns:50px minmax(0,1fr)}
+  .flatWorkspace .wsContent {padding:14px 20px 48px;gap:14px}
+  .flatWorkspace .wsSidebar {padding:6px}
+  .flatWorkspace .wsNavItem {padding:9px;font-size:12px}
+}
+.flatWorkspace .wsContent h1 {font-size:19px;font-weight:550;margin:0}
+.flatWorkspace .wsContent h2,.flatWorkspace .wsContent h3,.flatWorkspace .wsContent strong {font-weight:520}
+.flatWorkspace .bentoStats {grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr))}
+.flatWorkspace .devSubTabs {flex-wrap:wrap;gap:3px}
+.flatWorkspace .devSubTab {font-size:12px;padding:7px 9px}
+.flatWorkspace .wingToast {background:#124333;color:#e1fff4;border-color:#4ade98;bottom:16px}
+.flatWorkspace .wingToast .dim {color:#cdf2e8}
+.flatWorkspace .wingDetails a {color:var(--accent)}

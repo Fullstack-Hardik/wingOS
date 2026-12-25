@@ -41,7 +41,7 @@ import WingAiDrawer, { WingAiIcon } from "./WingAiDrawer";
 import WebsiteDevTools from "../features/devtools/WebsiteDevTools";
 import ApiTestingWorkspace from "../features/api-testing/ApiTestingWorkspace";
 import TrafficTestingWorkspace from "../features/traffic-testing/TrafficTestingWorkspace";
-import { api, auditJob, analysisJob } from "../lib/api.mjs";
+import { api, auditJob, analysisJob, pendingJob, trackJob } from "../lib/api.mjs";
 import { insights, eventRow, requestRow, readReport } from "../lib/inspect.mjs";
 import { computeAudits } from "../lib/outcomes.mjs";
 import { buildCentralFindings, buildPerformanceMetricsGuide } from "../lib/findings.mjs";
@@ -116,18 +116,21 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
   const harRef = useRef(null);
   const folderRef = useRef(null);
 
-  const initial = useMemo(() => (project.localOnly ? null : loadState(project.id)), [project.id, project.localOnly]);
+  const initial = useMemo(() => {
+    const saved = project.localOnly ? null : loadState(project.id);
+    return saved?.target === project.url ? saved : null;
+  }, [project.id, project.localOnly, project.url]);
   const defaultTab =
     project.tab === "Source Code" ? "source-mindmap" : project.url ? "overview" : project.repo || project.initialCode ? "source-mindmap" : "overview";
 
   const [section, setSection] = useState(defaultTab);
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
   const [wingAiOpen, setWingAiOpen] = useState(false);
 
   // Real observed telemetry state (zero fake/random defaults!)
   const [page, setPage] = useState(initial?.page || null);
-  const [deep, setDeep] = useState(null);
+  const [deep, setDeep] = useState(initial?.page?.url === project.url || initial?.deep?.url === project.url ? initial?.deep || null : null);
   const [seo, setSeo] = useState(initial?.seo || null);
   const [lhAudit, setLhAudit] = useState(initial?.lhAudit || null);
   const [sslInfo, setSslInfo] = useState(initial?.sslInfo || null);
@@ -167,6 +170,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
   const [reportFilterCat, setReportFilterCat] = useState("All");
   const [reportSearch, setReportSearch] = useState("");
 
+  const [activity, setActivity] = useState(initial?.activity || []);
   // Persist lightweight session snapshot
   useEffect(() => {
     if (project.localOnly) return;
@@ -174,7 +178,8 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
       sessionStorage.setItem(
         `wingos_v4_${project.id}`,
         JSON.stringify({
-          page,
+          target: project.url, page, activity,
+          deep: deep && { ...deep, network: deep.network?.slice(-250), console: deep.console?.slice(-80) },
           seo,
           sslInfo,
           lhAudit: lhAudit ? { ...lhAudit, categories: lhAudit.categories } : null,
@@ -184,7 +189,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
         }),
       );
     } catch {}
-  }, [project.id, project.localOnly, page, seo, sslInfo, lhAudit, network, events, code]);
+  }, [project.id, project.localOnly, activity, page, deep, seo, sslInfo, lhAudit, network, events, code]);
 
   const loadReports = useCallback(async () => {
     if (project.localOnly) return;
@@ -225,6 +230,39 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project.id]);
+
+
+  useEffect(() => {
+    if (lifecycle.status === "IDLE") return;
+    setActivity(prev => [{at: Date.now(), text: busy || lifecycle.stage}, ...prev].slice(0, 20));
+  }, [lifecycle.stage, lifecycle.status]);
+
+  useEffect(() => {
+    if (!project.repo || project.localOnly || repoInput !== project.repo) return;
+    let stopped = false;
+    let previous;
+    async function sync() {
+      if (document.hidden) return;
+      try {
+        const tree = await api("github/tree", {repo: project.repo, ref: activeBranch});
+        if (stopped || !tree.commit) return;
+        if (previous && previous !== tree.commit) {
+          setTreeFiles(tree.files);
+          setActiveFile(null);
+          setOpenTabs([]);
+          setActivity(prev => [{at: Date.now(), text: "Repository files changed · " + tree.commit.slice(0,7)}, ...prev].slice(0,20));
+          if (activeBranch === "HEAD") {
+            const scan = await api("github/repo", {repo: project.repo});
+            if (!stopped) setCode(scan);
+          }
+        }
+        previous = tree.commit;
+      } catch { if (!stopped) setNotice("Repository refresh unavailable. Check GitHub connection."); }
+    }
+    sync();
+    const timer = setInterval(sync, 120000);
+    return () => { stopped = true; clearInterval(timer); };
+  }, [project.repo, project.localOnly, activeBranch, repoInput]);
 
   // Optional live availability poll while tab stays open
   useEffect(() => {
@@ -300,6 +338,32 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
       loadMonitors();
     });
 
+  function applyFull(res) {
+      setPage(res.page || null);
+      setSslInfo(res.ssl || null);
+      setSeo(res.seo || null);
+      setLhAudit(res.lighthouse || null);
+      if (res.deep) { setDeep(res.deep); setEvents(res.deep.console || []); }
+      if (res.errors?.length) setError("Unavailable checks: " + res.errors.map(item => item.source).join(", ") + ". Previous browser capture retained if available.");
+      setLifecycle({ status: res.status || "COMPLETED", stage: res.errors?.length ? `${res.errors.length} sub-audit error(s)` : "All audits complete" });
+      setNotice(`Full Audit ${res.status}: Perf ${res.lighthouse?.scores?.performance ?? "—"}, SEO ${res.lighthouse?.scores?.seo ?? res.seo?.score ?? "—"}, A11y ${res.lighthouse?.scores?.accessibility ?? "—"}.`);
+  }
+
+  useEffect(() => {
+    const job = pendingJob(project);
+    if (!job) return;
+    runTask("Resuming analysis", "Checking saved progress", async () => {
+      const result = await trackJob(job.id, job.kind, {projectId: project.id, url: project.url}, updateStage);
+      if (job.kind === "full") applyFull(result);
+      else if (job.kind === "deep") {
+        setDeep(result);
+        setEvents(result.console || []);
+      } else setLhAudit(result.audit);
+      loadMonitors();
+      if (job.kind !== "full") setNotice("Analysis restored. Results are ready.");
+    });
+  }, [project.id]);
+
   const runFullAudit = () =>
     runTask("Running Full Website Audit", "Checking HTTP, SSL, SEO, Lighthouse & Accessibility", async () => {
       if (!project.url) throw Error("Add a URL first.");
@@ -309,15 +373,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
         force: false,
         includeDeep: true,
       }, updateStage);
-      setPage(res.page || null);
-      setSslInfo(res.ssl || null);
-      setSeo(res.seo || null);
-      setLhAudit(res.lighthouse || null);
-      setDeep(res.deep || null);
-      setEvents(res.deep?.console || []);
-      if (res.errors?.length) setError("Unavailable checks: " + res.errors.map(item => item.source).join(", ") + ". Showing only collected results.");
-      setLifecycle({ status: res.status || "COMPLETED", stage: res.errors?.length ? `${res.errors.length} sub-audit error(s)` : "All audits complete" });
-      setNotice(`Full Audit ${res.status}: Perf ${res.lighthouse?.scores?.performance ?? "—"}, SEO ${res.lighthouse?.scores?.seo ?? res.seo?.score ?? "—"}, A11y ${res.lighthouse?.scores?.accessibility ?? "—"}.`);
+      applyFull(res);
       loadMonitors();
     });
 
@@ -539,7 +595,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
       <div className="wsBody">
         <aside className="wsSidebar" aria-label="Workspace sections">
           {PROJECT_SECTIONS.map(({ id, label, icon: Icon }) => (
-            <button key={id} type="button" className={"wsNavItem " + (section === id ? "active" : "")} onClick={() => setSection(id)} title={label}>
+            <button key={id} type="button" className={"wsNavItem " + (section === id ? "active" : "")} onClick={() => setSection(id)} title={label} aria-label={label}>
               <Icon size={15} />
               <span className="wsNavLabel">{label}</span>
               {id === "devtools" && consoleErrBadge > 0 && <em className="badgeCount">{consoleErrBadge}</em>}
@@ -548,7 +604,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
         </aside>
 
         <section className="wsContent flow">
-          {error && <div role="alert" className="alert">{error}</div>}
+          {error && <div role="alert" className="alert">{error} {error.includes("limit") && <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/429" target="_blank" rel="noreferrer">MDN · 429</a>}</div>}
           {busy && <div role="status" className="wingToast"><Loader2 size={14} className="spin orange" /><strong>{lifecycle.status}</strong><span className="dim">{lifecycle.stage || busy}</span></div>}
           {notice && !error && !busy && <div role="status" className="wingToast">{notice}</div>}
 
@@ -567,8 +623,12 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
                 )}
               </div>
 
+              {!page && !deep && !lhAudit && !network.length && <div className="wingDetails">
+                <h2>Start with a full audit</h2>
+                <p>Measure loading speed, search visibility and accessibility. Browser capture adds network requests, scripts and console events.</p>
+              </div>}
               <div className="bentoStats">
-                {overviewStats.map((s) => (
+                {overviewStats.filter(item => item.val !== "—" && item.val !== "Not analyzed").map((s) => (
                   <button key={s.title} type="button" className={"bentoStat tone-" + s.tone} onClick={() => setSection(s.target)}>
                     <small>{s.title}</small>
                     <strong>{s.val}{s.unit && <span>{s.unit}</span>}</strong>
@@ -588,6 +648,8 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
                 </div>
               )}
 
+              {deep && <div className="wingDetails">Captured {new Date(deep.observedAt).toLocaleString()} · {deep.dom?.totalNodes} DOM nodes · {deep.images?.total} images · {deep.links?.total} links
+                <p>HTTP status groups show which requests succeeded or failed. Transfer size shows which resource types consumed bandwidth.</p></div>}
               <section className="flatSection flow">
                 <div className="flatBar">
                   <h2 className="sectionHeading" style={{ margin: 0 }}>Actionable Findings ({allRecItems.length})</h2>
@@ -625,6 +687,10 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
                   </div>
                 )}
               </section>
+              <details className="wingDetails"><summary>Recent activity · this session</summary>
+                {activity.map((a,i)=><div key={i}>{new Date(a.at).toLocaleTimeString()} · {a.text}</div>)}
+              </details>
+              <div className="row gap"><button className="btn small" onClick={exportPdf} disabled={!hasAny}>Export PDF</button><button className="textLink" onClick={()=>setSection("reports")}>View saved reports</button></div>
             </div>
           )}
 
@@ -677,7 +743,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
                 <select aria-label="Audit device" style={{width:130}} value={device} onChange={e=>setDevice(e.target.value)} disabled={!!busy}>
                   <option value="desktop">Desktop</option><option value="mobile">Mobile</option>
                 </select>
-                <button type="button" className="btn small" disabled={!project.url || Boolean(busy)} onClick={() => runPerformanceAudit(true)}>
+                <button type="button" className="btn small" disabled={!project.url || Boolean(busy)} onClick={() => runPerformanceAudit(false)}>
                   <Gauge size={13} /> Run Performance Audit
                 </button>
               </div>
@@ -709,13 +775,15 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
                   <PageLoadingTimeline perf={lhAudit?.metrics || deep?.performance || null} />
                 </ChartCard>
                 <ChartCard title="Main-Thread Long Tasks" unit="ms" source="PerformanceObserver" period="Single run" updatedAt={deep?.observedAt}>
-                  <JsExecutionTimeline longTasks={deep?.performance?.longTasks || []} />
+                  {deep?.performance ? <JsExecutionTimeline longTasks={deep.performance.longTasks || []} /> :
+                    <button type="button" className="btn small secondary" disabled={!!busy || !project.url} onClick={()=>runLiveBrowserCapture({device})}>Capture browser tasks</button>}
                 </ChartCard>
               </div>
               <div className="flatSection flow">
-                <h2 className="sectionHeading" style={{ margin: 0 }}>Metric Explanations</h2>
+                <h2 className="sectionHeading" style={{ margin: 0 }}>Measured metrics</h2>
+                {!lhAudit && !deep && <p>Run an audit to see timings and recommended improvements.</p>}
                 <div className="flatList">
-                  {perfGuide.map((m) => (
+                  {perfGuide.filter(m=>m.status !== "unavailable").map((m) => (
                     <div key={m.id} className="flatListRow" style={{ flexDirection: "column", alignItems: "flex-start", gap: 3 }}>
                       <div className="row spread wrap gap" style={{ width: "100%" }}>
                         <strong>{m.label}</strong>
@@ -759,9 +827,21 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
                     </div>
                   )) : <p className="hint">Run Full Website Audit to inspect response security headers.</p>}
                 </div>
-                <ChartCard title="Findings by Severity" unit="issues" source="WingOS Findings Engine" period="Current inspection">
-                  <SeverityChart findings={findings.filter(f => f.category === "Security")} />
-                </ChartCard>
+                <div className="wingDetails">
+                  <h2>What needs attention?</h2>
+                  {audits.security?.checks.filter(c => !c.pass).map(c => <p key={c.id}><b>{c.label}</b> · {({
+                    csp:"Restrict where scripts can load from to limit unwanted code.",
+                    hsts:"Tell browsers to use HTTPS for future visits.",
+                    xfo:"Check frame restrictions to protect against clickjacking.",
+                    xcto:"Use nosniff so browsers respect declared content types.",
+                    ref:"Limit how much URL information travels with links.",
+                    perm:"Limit access to device capabilities.",
+                    powered:"Remove unnecessary framework identification.",
+                    cors:"Check which sites may read this response.",
+                    transport:"Use HTTPS to protect traffic in transit."
+                  })[c.id]} <a className="textLink" target="_blank" rel="noreferrer" href={"https://developer.mozilla.org/en-US/search?q="+encodeURIComponent(c.label)}>MDN ↗</a></p>)}
+                  {!audits.security && <p>Run the header check to see recommendations.</p>}
+                </div>
               </div>
             </div>
           )}
