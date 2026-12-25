@@ -1,12 +1,18 @@
 // Render runs both npm commands from server/. Keep standalone API development intact.
 import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 if (process.argv[2] === "build") {
   if (process.env.RENDER) {
     const root = fileURLToPath(new URL("../", import.meta.url));
-    execFileSync(process.execPath, ["node_modules/next/dist/bin/next", "build", "client", "--webpack"], {
-      cwd: root,
+    const clientDir = resolve(root, "client");
+    const clientNextBin = resolve(clientDir, "node_modules/next/dist/bin/next");
+    const rootNextBin = resolve(root, "node_modules/next/dist/bin/next");
+    const nextBin = existsSync(clientNextBin) ? clientNextBin : rootNextBin;
+    execFileSync(process.execPath, [nextBin, "build", "--webpack"], {
+      cwd: clientDir,
       stdio: "inherit",
       env: {
         PATH: process.env.PATH,
