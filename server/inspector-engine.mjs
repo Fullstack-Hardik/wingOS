@@ -68,9 +68,10 @@ async function launchInspectorBrowser() {
     "/usr/bin/chromium-browser",
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   ];
-  if (chromeCandidates.some((p) => existsSync(p))) {
+  const chromePath = chromeCandidates.find((p) => existsSync(p));
+  if (chromePath) {
     return {
-      browser: await chromium.launch({ headless: true, channel: "chrome", args: ["--no-sandbox"] }),
+      browser: await chromium.launch({ headless: true, executablePath: chromePath, args: ["--no-sandbox"] }),
       mode: "local-chrome",
     };
   }
@@ -84,7 +85,7 @@ async function launchInspectorBrowser() {
       mode: "local-edge",
     };
   }
-  throw Error("No Chromium/Chrome browser available. Set BROWSER_WS_ENDPOINT or install Chrome.");
+  throw Error("Browser inspection is unavailable. HTTP and SEO checks can still run. Contact the WingOS administrator to enable the browser worker.");
 }
 
 function isUrlBlockedForSubrequest(urlStr, allowLoopback) {
@@ -153,10 +154,11 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
     const launched = await launchInspectorBrowser();
     browser = launched.browser;
     context = await browser.newContext({
-      viewport: { width: 1440, height: 900 },
+      viewport: options.device === "mobile" ? { width: 390, height: 844 } : { width: 1440, height: 900 },
+      isMobile: options.device === "mobile", hasTouch: options.device === "mobile",
       userAgent: "WingOS-Inspector/2.0 ChromeDevTools",
       ignoreHTTPSErrors: false,
-      serviceWorkers: "allow",
+      serviceWorkers: "block",
     });
 
     // Block private/metadata IPs on sub-requests too (SSRF protection).
@@ -174,6 +176,9 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
     // Attach Chrome DevTools Protocol session for real timings, WS, JS/CSS coverage.
     const cdp = await context.newCDPSession(page);
     await cdp.send("Network.enable");
+    await cdp.send("Network.setCacheDisabled", { cacheDisabled: Boolean(options.disableCache) });
+    const profiles = { fast4g: { offline:false, latency:60, downloadThroughput:500000, uploadThroughput:375000 }, slow4g:{offline:false,latency:150,downloadThroughput:200000,uploadThroughput:93750}, offline:{offline:true,latency:0,downloadThroughput:0,uploadThroughput:0} };
+    if (profiles[options.throttle]) await cdp.send("Network.emulateNetworkConditions", profiles[options.throttle]);
     await cdp.send("Page.enable");
     await cdp.send("CSS.enable").catch(() => {});
     await cdp.send("DOM.enable").catch(() => {});
@@ -298,6 +303,9 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
       entry.resourceType = classifyResourceType(ev.type || entry.rawType, ev.response.url);
       entry.responseHeaders = sanitizeHeaders(ev.response.headers);
       entry.fromCache = Boolean(ev.response.fromDiskCache || ev.response.fromPrefetchCache || ev.response.fromServiceWorker);
+      entry.protocol = ev.response.protocol || null;
+      const tls = ev.response.securityDetails;
+      if (tls) entry.tls = { protocol: tls.protocol, cipher: tls.cipher, issuer: scrub(tls.issuer), validFrom: tls.validFrom, validTo: tls.validTo };
       const t = ev.response.timing;
       if (t) {
         entry.timings = {
@@ -469,16 +477,8 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
     });
 
     onStage?.("Opening target website");
-    const navRes = await page.goto(safeUrl.href, {
-      waitUntil: "networkidle",
-      timeout: 22000,
-    }).catch(async (err) => {
-      // Fall back to domcontentloaded for streaming/polling sites that never settle networkidle.
-      if (/timeout/i.test(err.message || "")) {
-        return page.goto(safeUrl.href, { waitUntil: "domcontentloaded", timeout: 15000 });
-      }
-      throw err;
-    });
+    const navRes = await page.goto(safeUrl.href, { waitUntil: "domcontentloaded", timeout: 18000 });
+    await page.waitForLoadState("load", { timeout: 4500 }).catch(() => {});
 
     onStage?.("Capturing network activity");
     await page.waitForTimeout(800);
@@ -781,6 +781,7 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
       mode: launched.mode,
       measurementType: "laboratory",
       observedAt: Date.now(),
+      captureOptions: { device: options.device || "desktop", throttle: options.throttle || "none", disableCache: Boolean(options.disableCache) },
       durationMs: Date.now() - startedAt,
       url: safeUrl.href,
       finalUrl: domAndPerf.finalUrl,

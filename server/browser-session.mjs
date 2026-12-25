@@ -31,8 +31,9 @@ async function detectLocalChrome() {
       "/usr/bin/chromium-browser",
       "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
     ];
-    if (chromeCandidates.some((p) => existsSync(p))) {
-      return { mode: "local-chrome", channel: "chrome" };
+    const chromePath = chromeCandidates.find((p) => existsSync(p));
+    if (chromePath) {
+      return { mode: "local-chrome", executablePath: chromePath };
     }
     const edgeCandidates = [
       "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
@@ -53,7 +54,7 @@ export async function getBrowserEngineStatus() {
     return {
       available: true,
       mode: env.BROWSER_WS_ENDPOINT ? "remote-ws" : env.BROWSER_API_PROVIDER || "browserless",
-      label: "Cloud Chromium Connected",
+      label: "Remote Chromium configured (connection not yet verified)",
     };
   }
   const detected = await detectLocalChrome();
@@ -72,7 +73,7 @@ export async function getBrowserEngineStatus() {
   return {
     available: false,
     mode: "unavailable",
-    label: "Set BROWSER_WS_ENDPOINT or install local Chrome/Chromium",
+    label: "Browser worker unavailable; HTTP checks remain available",
   };
 }
 
@@ -231,13 +232,14 @@ export async function startBrowserSession(ownerId, initialUrl, width = 1280, hei
     const detected = await detectLocalChrome();
     if (!detected) {
       throw Error(
-        "No browser engine available. Set BROWSER_WS_ENDPOINT or install Chrome / Playwright Chromium.",
+        "Browser worker unavailable. Contact the WingOS administrator.",
       );
     }
     mode = detected.mode;
     browser = await chromium.launch({
       headless: true,
       ...(detected.channel ? { channel: detected.channel } : {}),
+      ...(detected.executablePath ? { executablePath: detected.executablePath } : {}),
       args: [
         "--no-sandbox",
         "--disable-setuid-sandbox",

@@ -4,6 +4,12 @@ import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+const rootDir = fileURLToPath(new URL("../", import.meta.url));
+// Keep downloaded browser binaries in the deployed application, not a build-only home cache.
+if (process.env.RENDER && !process.env.PLAYWRIGHT_BROWSERS_PATH) {
+  process.env.PLAYWRIGHT_BROWSERS_PATH = resolve(rootDir, ".wingos-browsers");
+}
+
 if (process.argv[2] === "build") {
   if (process.env.RENDER) {
     const root = fileURLToPath(new URL("../", import.meta.url));
@@ -18,6 +24,11 @@ if (process.argv[2] === "build") {
         HOME: process.env.HOME,
       },
     });
+    if (!process.env.BROWSER_WS_ENDPOINT?.trim()) {
+      execFileSync(process.platform === "win32" ? "npm.cmd" : "npm", ["exec", "--workspace=server", "--", "playwright", "install", "chromium"], {
+        cwd: root, stdio: "inherit", env: process.env,
+      });
+    }
     const clientNextBin = resolve(clientDir, "node_modules/next/dist/bin/next");
     const rootNextBin = resolve(root, "node_modules/next/dist/bin/next");
     const nextBin = existsSync(clientNextBin) ? clientNextBin : rootNextBin;

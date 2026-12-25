@@ -38,6 +38,7 @@ import { isAdminUser, getApiHealthInventory, runProviderHealthCheck } from "./mo
 import { createJob, updateJobStage, finishJob, getJob, subscribeJob } from "./modules/jobs/lifecycle.mjs";
 import { handleTrafficRoute } from "./modules/traffic-testing/routes/traffic.routes.mjs";
 import { testRedisReachable } from "./modules/traffic-testing/queues/job-manager.mjs";
+const inspectionJobs = new Map();
 import { buildMonitoringSdkSource, buildIntegrationPrompt, WINGOS_SDK_VERSION } from "./sdk-snippet.mjs";
 import {
   getBrowserEngineStatus,
@@ -794,6 +795,27 @@ const server = createServer(async (req, res) => {
       }
     }
 
+    // Owner-scoped asynchronous jobs avoid holding open the Next.js reverse proxy.
+    const jobMatch = path.match(/^inspect\/jobs\/([a-f0-9-]{36})$/);
+    if (jobMatch && method === "GET") {
+      const job = inspectionJobs.get(jobMatch[1]);
+      if (!job || job.owner !== owner) return fail("Analysis job expired or not found.", 404);
+      return sendJson(res, { state: job.state, result: job.result, error: job.error });
+    }
+    if (path === "inspect/jobs" && method === "POST") {
+      const kind = body?.kind;
+      if (!["deep", "seo", "lighthouse"].includes(kind)) return fail("Invalid analysis type.", 400);
+      if (!(await allow("analysis-job", owner, 12))) return many();
+      for (const [id, job] of inspectionJobs) if (job.state !== "running" && Date.now() - job.created > 600000) inspectionJobs.delete(id);
+      if (inspectionJobs.size >= 30 || [...inspectionJobs.values()].some(j => j.owner === owner && j.state === "running")) return fail("An analysis is already running or the worker is busy.", 429);
+      let url; try { url = target(body?.url); } catch (e) { return fail(e.message, 400); }
+      const id = randomUUID(); const job = { owner, created: Date.now(), state: "running" };
+      inspectionJobs.set(id, job);
+      const options = { device: body?.device === "mobile" ? "mobile" : "desktop", throttle: ["none","fast4g","slow4g","offline"].includes(body?.throttle) ? body.throttle : "none", disableCache: body?.disableCache === true };
+      Promise.resolve().then(() => kind === "deep" ? runDeepWebsiteInspection(url, options) : kind === "seo" ? runDeepSeoAnalysis(url) : runLighthouseAudit(url, { owner, formFactor: options.device })).then(result => { job.result = result; job.state = "done"; }).catch(e => { job.error = String(e.message || "Analysis failed").slice(0,500); job.state = "failed"; console.error("[analysis]", kind, job.error); });
+      return sendJson(res, { id, state: "running" }, 202);
+    }
+
     // Deep Website Inspector (Playwright + CDP + axe-core)
     if (path === "inspect/deep" && method === "POST") {
       if (!(await allow("deep-inspect", owner, 8))) return many();
@@ -850,8 +872,8 @@ const server = createServer(async (req, res) => {
     if (path === "inspect/load-test" && method === "POST") {
       if (body?.authorized !== true) return fail("Explicit authorization is required to run a load test.", 400);
       if (!(await allow("load-test", owner, 6))) return many();
-      const total = Math.max(2, Math.min(20, Number(body?.requests) || 10));
-      const concurrency = Math.max(1, Math.min(5, Number(body?.concurrency) || 3));
+      const total = Math.max(2, Math.min(20, Math.trunc(Number(body?.requests) || 10)));
+      const concurrency = Math.max(1, Math.min(5, Math.trunc(Number(body?.concurrency) || 3)));
       let safeUrl;
       try {
         safeUrl = apiTarget(body?.url);
@@ -865,11 +887,12 @@ const server = createServer(async (req, res) => {
         Array.from({ length: concurrency }, async () => {
           while (idx < total) {
             const cur = ++idx;
+            const started = performance.now();
             try {
               const r = await executeServerApiRequest({ url: safeUrl, method: "GET" });
               samples.push({ n: cur, status: r.status, ms: r.ms, ok: r.status >= 200 && r.status < 400 });
             } catch {
-              samples.push({ n: cur, status: 0, ms: 0, ok: false });
+              samples.push({ n: cur, status: 0, ms: Math.round(performance.now() - started), ok: false });
             }
           }
         }),
@@ -877,11 +900,15 @@ const server = createServer(async (req, res) => {
       const totalMs = Math.round(performance.now() - runStart);
       const sorted = samples.map((s) => s.ms).sort((a, b) => a - b);
       const avgMs = sorted.length ? Math.round(sorted.reduce((a, b) => a + b, 0) / sorted.length) : 0;
-      const p95Ms = sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))] : 0;
+      const p95Ms = sorted.length ? sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil(sorted.length * 0.95) - 1))] : 0;
       const okCount = samples.filter((s) => s.ok).length;
       return sendJson(res, {
         url: safeUrl,
         requests: samples.length,
+        requested: total,
+        succeeded: okCount,
+        failed: samples.length - okCount,
+        requestsPerSecond: totalMs > 0 ? Math.round(samples.length * 10000 / totalMs) / 10 : null,
         concurrency,
         totalDurationMs: totalMs,
         successRate: Math.round((okCount / samples.length) * 100),

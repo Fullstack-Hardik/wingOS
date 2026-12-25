@@ -63,7 +63,7 @@ export function TopNav({ active = "", user = null, right = null, onOpenCommand =
           </button>
           {right}
           {user ? (
-            <div className="userChip">
+            <div className="userChip" title={user.email || ""}>
               {user.image ? (
                 <img src={user.image} alt="" className="avatar" />
               ) : (
@@ -73,7 +73,7 @@ export function TopNav({ active = "", user = null, right = null, onOpenCommand =
               )}
               <span className="userMeta">
                 <strong>{user.name || "Developer"}</strong>
-                <small>{user.email}</small>
+                <small>Account</small>
               </span>
               <button
                 className="icon"
