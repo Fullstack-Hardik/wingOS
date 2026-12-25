@@ -339,7 +339,7 @@ export default function WorkspaceHubPage() {
             {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
           </button>
           {data?.user && (
-            <div className="userChip" title={data.user.email || ""}>
+            <a href="/profile" className="userChip" title={data.user.email || "Account profile"} aria-label="Account profile">
               {data.user.image ? (
                 <img src={data.user.image} alt="" className="avatar" />
               ) : (
@@ -349,9 +349,9 @@ export default function WorkspaceHubPage() {
               )}
               <span className="userMeta wideOnly">
                 <strong>{data.user.name || "Developer"}</strong>
-                <small>View account in Settings</small>
+                <small>{data.user.email}</small>
               </span>
-            </div>
+            </a>
           )}
         </div>
       </header>

@@ -6,9 +6,10 @@ export async function proxy(request) {
   const path = request.nextUrl.pathname;
 
   const isWorkspace = path.startsWith("/workspace");
+  const isProfile = path.startsWith("/profile");
   const isYouTube = path.startsWith("/youtube");
   const isBrowser = path.startsWith("/browser");
-  if (isWorkspace || path === "/tools") {
+  if (isWorkspace || isProfile || path === "/tools") {
     const base = (process.env.API_URL || process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:4000").replace(/\/+$/, "");
     let active = false;
     if (request.headers.has("cookie")) {
@@ -95,6 +96,7 @@ export const config = {
     "/",
     "/workspace/:path*",
     "/workspace",
+    "/profile",
     "/login",
     "/tools",
     "/browser",

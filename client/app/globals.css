@@ -3856,3 +3856,294 @@ summary {
 .devWorkspace .wsSidebar{top:46px;height:calc(100dvh - 46px);padding:8px 5px;gap:2px;scrollbar-width:thin}.devWorkspace .wsNavItem{font-size:12px;padding:8px;gap:8px;border-radius:4px}.devWorkspace .wsContent{padding:12px 20px 65px;max-width:none}.devWorkspace .wsContent h1{font-size:20px}.devTabBar{display:flex;gap:12px;align-items:center;min-width:0;padding:7px 0;border-bottom:1px solid var(--line);font-size:12px}.devTabBar span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dim)}
 .devToolbar{display:flex;align-items:center;flex-wrap:wrap;gap:10px;font-size:12px}.devToolbar label{display:inline-flex;gap:6px;align-items:center;margin:0}.devToolbar input:not([type=checkbox]){max-width:240px}.devToolbar select{width:auto}.consoleEntry{border-left:2px solid var(--line);padding:8px 10px}.consoleEntry.level-error,.consoleEntry.level-exception{border-left-color:#ef4444;background:#ef44440b}.consoleEntry.level-warn{border-left-color:#e59a38;background:#e59a380b}.repairDrawer{scrollbar-width:thin}.repairDrawer textarea{max-height:38vh}.devWorkspace .repairDock{bottom:12px;right:12px}
 @media(max-width:700px){.devWorkspace .wsBody,.devWorkspace.is-collapsed .wsBody{grid-template-columns:44px minmax(0,1fr)}.devWorkspace .wsNavLabel{display:none}.devWorkspace .wsContent{padding:10px 10px 65px}.devCommand span,.devCommand kbd{display:none}.devCommand{width:auto}.devProjectName{max-width:36vw}}
+
+/* === WingOS v4 Flat Minimal Production Design System (Render / VS Code / Postman / Claude) === */
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #fafafa;
+  --sidebar: #f3f4f6;
+  --tile: #ffffff;
+  --surface: #ffffff;
+  --elevated: #eceef2;
+  --line: #e4e4e7;
+  --copper: #ea580c;
+  --accent: #ea580c;
+  --accent-hover: #c2410c;
+  --ink: #18181b;
+  --dim: #52525b;
+  --muted: #71717a;
+}
+.flatShell {
+  min-height: 100dvh;
+  background: var(--bg);
+  color: var(--ink);
+  display: flex;
+  flex-direction: column;
+}
+.flatWorkspace .surface {
+  border-color: var(--line);
+  box-shadow: none;
+}
+.flatBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.flatSection {
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+}
+.flatPane {
+  background: var(--surface);
+  border-radius: 6px;
+}
+.flatList {
+  display: flex;
+  flex-direction: column;
+}
+.flatListRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 2px;
+  border-bottom: 1px solid var(--line);
+}
+.flatListRow:last-child { border-bottom: 0; }
+.flatEmpty {
+  padding: 28px 14px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--dim);
+  background: var(--sidebar);
+  border-radius: 6px;
+}
+.sectionHeading {
+  font-size: 13px;
+  font-weight: 560;
+  color: var(--ink);
+  letter-spacing: -0.01em;
+  margin-bottom: 10px;
+}
+.bentoStats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 1px;
+  background: var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.bentoStat {
+  background: var(--surface);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  text-align: left;
+  transition: background 0.12s ease;
+}
+.bentoStat:hover { background: var(--elevated); }
+.bentoStat small { font-size: 11px; color: var(--dim); }
+.bentoStat strong { font: 600 20px var(--mono); color: var(--ink); letter-spacing: -0.03em; }
+.bentoStat strong span { font-size: 11px; color: var(--dim); margin-left: 2px; font-weight: 400; }
+.bentoStat em { font-style: normal; font-size: 10px; color: var(--muted); }
+.bentoStat.tone-good strong { color: #34d399; }
+.bentoStat.tone-warn strong { color: #fbbf24; }
+.bentoStat.tone-bad strong { color: #f87171; }
+:root[data-theme="light"] .bentoStat.tone-good strong { color: #059669; }
+:root[data-theme="light"] .bentoStat.tone-warn strong { color: #b45309; }
+:root[data-theme="light"] .bentoStat.tone-bad strong { color: #dc2626; }
+
+.statStrip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px 28px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+.statStrip.compact { gap: 12px 18px; }
+.statStrip > div { display: flex; flex-direction: column; gap: 2px; }
+.statStrip small { font-size: 11px; color: var(--dim); }
+.statStrip strong { font: 600 17px var(--mono); color: var(--ink); }
+
+.devSubTabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--line);
+}
+.devSubTab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 11px;
+  font-size: 12px;
+  color: var(--dim);
+  border-bottom: 2px solid transparent;
+  white-space: nowrap;
+}
+.devSubTab:hover { color: var(--ink); }
+.devSubTab.active { color: var(--copper); border-bottom-color: var(--copper); font-weight: 550; }
+
+.profileLink {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 99px;
+}
+.profileContainer {
+  width: min(900px, 94vw);
+  margin: 28px auto 64px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.profileHero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px;
+  border-top: 0;
+}
+.profileAvatar,
+.profileAvatarFallback {
+  width: 52px;
+  height: 52px;
+  border-radius: 99px;
+  object-fit: cover;
+  display: grid;
+  place-items: center;
+  background: rgba(249, 115, 22, 0.16);
+  color: var(--copper);
+  font: 600 20px var(--mono);
+}
+
+/* Wing AI Shared Repair Assistant */
+.wingAiTrigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 6px;
+  background: rgba(249, 115, 22, 0.14);
+  color: var(--copper);
+  font-size: 12px;
+  font-weight: 560;
+}
+.wingAiTrigger:hover { background: rgba(249, 115, 22, 0.24); }
+.wingBadge {
+  font: normal 10px var(--mono);
+  padding: 1px 5px;
+  border-radius: 99px;
+  background: var(--copper);
+  color: #fff;
+}
+.wingAiOverlay {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: rgba(0, 0, 0, 0.52);
+  display: flex;
+  justify-content: flex-end;
+}
+.wingAiPanel {
+  width: min(560px, 96vw);
+  height: 100dvh;
+  background: var(--bg);
+  border-left: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+}
+.wingAiHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--sidebar);
+}
+.wingAiMark {
+  width: 30px;
+  height: 30px;
+  border-radius: 7px;
+  display: grid;
+  place-items: center;
+  background: rgba(249, 115, 22, 0.16);
+  color: var(--copper);
+}
+.wingAiTabs {
+  display: flex;
+  gap: 2px;
+  padding: 6px 12px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--line);
+  background: var(--sidebar);
+}
+.wingTab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  color: var(--dim);
+  white-space: nowrap;
+}
+.wingTab:hover { background: var(--elevated); color: var(--ink); }
+.wingTab.active { background: rgba(249, 115, 22, 0.14); color: var(--copper); font-weight: 560; }
+.wingCount { font: 10px var(--mono); opacity: 0.75; }
+.wingAiBody {
+  flex: 1;
+  overflow-y: auto;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.wingPromptItem {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--line);
+}
+.wingPromptPre,
+.wingPromptEdit {
+  margin: 0;
+  padding: 10px;
+  border-radius: 6px;
+  background: var(--sidebar);
+  font-size: 11px;
+  line-height: 1.48;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.wingExecOut {
+  padding: 10px 12px;
+  border-left: 2px solid var(--copper);
+  background: var(--sidebar);
+  border-radius: 0 6px 6px 0;
+}
+.iconBtnSm {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: 5px;
+  font-size: 11px;
+  color: var(--dim);
+  background: var(--elevated);
+}
+.iconBtnSm:hover:not(:disabled) { color: var(--ink); }
+.iconBtnSm.primary { background: rgba(249, 115, 22, 0.16); color: var(--copper); }
+.iconBtnSm.primary:hover:not(:disabled) { background: rgba(249, 115, 22, 0.28); }
+.wsShell .wsBody { transition: grid-template-columns 0.18s ease; }
+@media (max-width: 720px) {
+  .bentoStats { grid-template-columns: repeat(2, 1fr); }
+  .statStrip { gap: 12px 18px; }
+}

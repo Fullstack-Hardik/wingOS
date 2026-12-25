@@ -396,6 +396,84 @@ const server = createServer(async (req, res) => {
     if (!session) return fail("Sign in to continue.", 401);
     const owner = session.user.id;
 
+    // Authenticated profile details, connected OAuth accounts, and real workspace statistics
+    if (path === "profile" && method === "GET") {
+      let connectedAccounts = [];
+      try {
+        const rows = await auth.api.listUserAccounts({ headers: webHeaders });
+        connectedAccounts = (rows || []).map((a) => ({
+          id: a.id,
+          provider: a.providerId,
+          createdAt: a.createdAt || null,
+        }));
+      } catch {}
+      const [userProjects, userHistory, userTests] = await Promise.all([
+        db.projects.list(owner).catch(() => []),
+        db.history(owner).catch(() => []),
+        db.traffic.listTests(owner, null).catch(() => []),
+      ]);
+      return sendJson(res, {
+        user: sanitizeUser(session.user),
+        connectedAccounts,
+        stats: {
+          projects: userProjects.length,
+          reports: userHistory.length,
+          trafficTests: userTests.length,
+          verifiedTargets: (await db.traffic.listVerifiedTargets(owner, null).catch(() => [])).filter((v) => v.verified).length,
+        },
+        dbMode,
+        providers: {
+          google: providers.google,
+          github: providers.github,
+          ai: providers.ai,
+        },
+      });
+    }
+
+    // Wing AI Shared Repair Assistant (runs internal planning and returns ONLY actionable executor output)
+    if (path === "ai/repair" && method === "POST") {
+      if (!providers.ai) {
+        return fail("Wing AI is not configured on the server.", 503);
+      }
+      if (!(await allow("ai-repair", owner, 20))) return many();
+      try {
+        const category = scrub(body?.category || "General").slice(0, 40);
+        const promptText = String(body?.prompt || "").slice(0, 3000);
+        const evidence = String(body?.evidence || "").slice(0, 2000);
+        const targetRef = scrub(body?.target || "").slice(0, 300);
+        // Internal planning step (not displayed to user)
+        const internalPlan = await askAiPlanner({
+          project: body?.project || { name: "WingOS Project" },
+          telemetrySummary: { category, targetRef, evidence },
+          findings: [],
+          missingInfo: [],
+        }).catch(() => ({ plan: "" }));
+        // Actionable executor response returned to user
+        const exec = await askAiExecutor({
+          project: body?.project || { name: "WingOS Project" },
+          plan: internalPlan.plan || "",
+          findings: [
+            {
+              title: body?.title || `${category} issue`,
+              severity: body?.severity || "medium",
+              evidence,
+              suggestedFix: "Provide minimal concrete edits and explicit acceptance tests.",
+            },
+          ],
+          question: promptText || `Fix this ${category} issue at ${targetRef}. Return concrete changes and acceptance tests.`,
+        });
+        return sendJson(res, {
+          category,
+          output: exec.answer,
+          model: exec.model,
+          fallbackUsed: exec.fallbackUsed,
+          generatedAt: Date.now(),
+        });
+      } catch (e) {
+        return fail(e.message || "Wing AI request failed.", 502);
+      }
+    }
+
     // Private Admin API Health Center (strict server-side ADMIN_EMAILS allowlist)
     if (path === "admin/api-health" && method === "GET") {
       if (!isAdminUser(session.user)) return fail("Administrator access required.", 403);
@@ -820,7 +898,12 @@ const server = createServer(async (req, res) => {
     if (path === "inspect/deep" && method === "POST") {
       if (!(await allow("deep-inspect", owner, 8))) return many();
       try {
-        const result = await runDeepWebsiteInspection(target(body?.url));
+        const options = {
+          device: body?.device === "mobile" ? "mobile" : "desktop",
+          throttle: ["none", "fast4g", "slow4g", "offline"].includes(body?.throttle) ? body.throttle : "none",
+          disableCache: body?.disableCache === true,
+        };
+        const result = await runDeepWebsiteInspection(target(body?.url), options);
         if (body?.projectId && /^[a-f0-9-]{36}$/.test(String(body.projectId))) {
           const owned = await db.projects.get(owner, body.projectId);
           if (owned) {

@@ -2,17 +2,15 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import dynamic from "next/dynamic";
 import {
-  Activity,
-  Waypoints,
-  SquareTerminal,
-  Gauge,
-  SearchCheck,
+  LayoutGrid,
+  TerminalSquare,
   Send,
+  Gauge,
+  ShieldCheck,
   Users,
-  LineChart,
+  PlugZap,
+  FolderGit2,
   FileJson,
-  Wrench,
-  Settings,
   ArrowLeft,
   PanelLeftClose,
   PanelLeftOpen,
@@ -22,47 +20,42 @@ import {
   Loader2,
   Save,
   Download,
+  FileDown,
   Printer,
   Trash2,
   RefreshCw,
   FolderCode,
-  ShieldCheck,
   AlertCircle,
   CheckCircle2,
   ChevronRight,
   Box,
-  Compass,
-  MonitorPlay,
-  ExternalLink,
   Lock,
-  PlugZap,
+  ExternalLink,
 } from "lucide-react";
 import { Brand } from "./Brand";
-import Assistant from "./Assistant";
 import { useTheme } from "./ThemeProvider";
 import CommandPalette from "./CommandPalette";
 import DataTable from "./DataTable";
-import AiSuggestionsPanel from "./AiSuggestionsPanel";
 import ProjectConnectionView from "./ProjectConnectionView";
-import ConsolePanel from "../features/console/ConsolePanel";
-import NetworkPanel from "../features/network/NetworkPanel";
+import WingAiDrawer, { WingAiIcon } from "./WingAiDrawer";
+import WebsiteDevTools from "../features/devtools/WebsiteDevTools";
 import ApiTestingWorkspace from "../features/api-testing/ApiTestingWorkspace";
 import TrafficTestingWorkspace from "../features/traffic-testing/TrafficTestingWorkspace";
-import AdminApiHealthCenter from "../features/admin/AdminApiHealthCenter";
 import { api } from "../lib/api.mjs";
 import { insights, eventRow, requestRow, readReport } from "../lib/inspect.mjs";
 import { computeAudits } from "../lib/outcomes.mjs";
 import { buildCentralFindings, buildPerformanceMetricsGuide } from "../lib/findings.mjs";
 import { buildCategorizedRecommendations, RECOMMENDATION_CATEGORIES } from "../lib/recommendations.mjs";
+import { downloadProjectPdf } from "../lib/project-pdf.mjs";
 import { fromFolder } from "../lib/source.mjs";
 
 const CodeViewer = dynamic(() => import("./CodeViewer"), {
   ssr: false,
-  loading: () => <div className="chartEmpty">Loading CodeMirror 6 editor…</div>,
+  loading: () => <div className="flatEmpty">Loading CodeMirror 6…</div>,
 });
 const RepoMindmap = dynamic(() => import("./RepoMindmap"), {
   ssr: false,
-  loading: () => <div className="chartEmpty">Loading repository mindmap…</div>,
+  loading: () => <div className="flatEmpty">Loading repository mindmap…</div>,
 });
 const ChartCard = dynamic(() => import("./charts/ChartsSuite").then((m) => m.ChartCard), { ssr: false });
 const ResourceSizeChart = dynamic(() => import("./charts/ChartsSuite").then((m) => m.ResourceSizeChart), { ssr: false });
@@ -72,18 +65,17 @@ const MonitorHistoryCharts = dynamic(() => import("./charts/ChartsSuite").then((
 const StatusDistributionChart = dynamic(() => import("./charts/AnalyticsCharts").then((m) => m.StatusDistributionChart), { ssr: false });
 const SeverityChart = dynamic(() => import("./charts/AnalyticsCharts").then((m) => m.SeverityChart), { ssr: false });
 
+// Exact 9 primary workspace sections
 export const PROJECT_SECTIONS = [
-  { id: "overview", label: "Overview", icon: Activity },
-  { id: "network", label: "Network", icon: Waypoints },
-  { id: "console", label: "Console", icon: SquareTerminal },
-  { id: "performance", label: "Performance", icon: Gauge },
-  { id: "seo-a11y", label: "SEO & Accessibility", icon: SearchCheck },
+  { id: "overview", label: "Overview", icon: LayoutGrid },
+  { id: "devtools", label: "Website DevTools", icon: TerminalSquare },
   { id: "api-testing", label: "API Testing", icon: Send },
+  { id: "performance", label: "Performance & Lighthouse", icon: Gauge },
+  { id: "security", label: "Security", icon: ShieldCheck },
   { id: "traffic-testing", label: "Traffic Testing", icon: Users },
-  { id: "monitoring", label: "Monitoring", icon: LineChart },
+  { id: "monitoring-sdk", label: "Monitoring SDK", icon: PlugZap },
+  { id: "source-mindmap", label: "Source & Mindmap", icon: FolderGit2 },
   { id: "reports", label: "Reports", icon: FileJson },
-  { id: "tools", label: "Tools", icon: Wrench },
-  { id: "settings", label: "Settings", icon: Settings },
 ];
 
 const REPORT_CATEGORIES = [
@@ -103,7 +95,7 @@ const emptyCode = { files: 0, available: 0, routes: [], notes: [], packages: [],
 
 function loadState(projectId) {
   try {
-    const raw = sessionStorage.getItem(`wingos_v3_${projectId}`);
+    const raw = sessionStorage.getItem(`wingos_v4_${projectId}`);
     return raw ? JSON.parse(raw) : null;
   } catch {
     return null;
@@ -126,11 +118,12 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
 
   const initial = useMemo(() => (project.localOnly ? null : loadState(project.id)), [project.id, project.localOnly]);
   const defaultTab =
-    project.tab === "Source Code" ? "tools" : project.url ? "overview" : project.repo || project.initialCode ? "tools" : "overview";
+    project.tab === "Source Code" ? "source-mindmap" : project.url ? "overview" : project.repo || project.initialCode ? "source-mindmap" : "overview";
 
   const [section, setSection] = useState(defaultTab);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [cmdOpen, setCmdOpen] = useState(false);
+  const [wingAiOpen, setWingAiOpen] = useState(false);
 
   // Real observed telemetry state (zero fake/random defaults!)
   const [page, setPage] = useState(initial?.page || null);
@@ -144,20 +137,16 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
   const [monitors, setMonitors] = useState([]);
   const [monitorIntervalSec, setMonitorIntervalSec] = useState(0);
 
-  // Execution lifecycle feedback
+  // Lifecycle feedback
   const [lifecycle, setLifecycle] = useState({ status: "IDLE", stage: "" });
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
-  // SEO & A11y sub-tab
-  const [auditCatTab, setAuditCatTab] = useState("seo"); // seo | accessibility | best-practices | performance | storage
-
-  // Recommendations tab
+  // Recommendations filter
   const [recCat, setRecCat] = useState("All");
 
-  // Tools sub-tab (preserves Source Code, Repo Mindmap, Project Connection, Browser & YouTube!)
-  const [toolTab, setToolTab] = useState(project.tab === "Source Code" || project.repo ? "source" : "utilities");
+  // Source & Mindmap state
   const [sourceSubTab, setSourceSubTab] = useState("mindmap");
   const [branches, setBranches] = useState([]);
   const [activeBranch, setActiveBranch] = useState("HEAD");
@@ -171,12 +160,6 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
   const [fileError, setFileError] = useState("");
   const [repoInput, setRepoInput] = useState(project.repo || "");
 
-  // AI State
-  const [aiStatus, setAiStatus] = useState({});
-  const [planResult, setPlanResult] = useState(initial?.planResult || null);
-  const [execResult, setExecResult] = useState(initial?.execResult || null);
-  const [aiBusy, setAiBusy] = useState("");
-
   // Reports state
   const [savedReports, setSavedReports] = useState([]);
   const [reportLabel, setReportLabel] = useState("");
@@ -184,15 +167,12 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
   const [reportFilterCat, setReportFilterCat] = useState("All");
   const [reportSearch, setReportSearch] = useState("");
 
-  useEffect(() => {
-    api("agents").then(setAiStatus).catch(() => setAiStatus({ planner: "Unavailable", executor: "Unavailable" }));
-  }, []);
-
+  // Persist lightweight session snapshot
   useEffect(() => {
     if (project.localOnly) return;
     try {
       sessionStorage.setItem(
-        `wingos_v3_${project.id}`,
+        `wingos_v4_${project.id}`,
         JSON.stringify({
           page,
           seo,
@@ -201,12 +181,10 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
           network: network.slice(-150),
           events: events.slice(-80),
           code,
-          planResult,
-          execResult,
         }),
       );
     } catch {}
-  }, [project.id, project.localOnly, page, seo, sslInfo, lhAudit, network, events, code, planResult, execResult]);
+  }, [project.id, project.localOnly, page, seo, sslInfo, lhAudit, network, events, code]);
 
   const loadReports = useCallback(async () => {
     if (project.localOnly) return;
@@ -248,14 +226,12 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project.id]);
 
-  // Optional auto-interval monitoring poll while tab stays open
+  // Optional live availability poll while tab stays open
   useEffect(() => {
     if (!monitorIntervalSec || !project.url || project.localOnly) return;
     const id = setInterval(() => {
       api(`projects/${project.id}/monitors/check`, {})
-        .then((res) => {
-          if (res.sample) setMonitors((prev) => [res.sample, ...prev]);
-        })
+        .then((res) => { if (res.sample) setMonitors((prev) => [res.sample, ...prev]); })
         .catch(() => {});
     }, monitorIntervalSec * 1000);
     return () => clearInterval(id);
@@ -281,28 +257,25 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
     [busy],
   );
 
-  // Unified real capture for Console & Network (Playwright + CDP)
-  const runLiveBrowserCapture = ({ preserve = false } = {}) =>
-    runTask("Capturing live browser telemetry", "Connecting to browser worker", async () => {
+  // Actions
+  const runLiveBrowserCapture = ({ device = "desktop", throttle = "none", disableCache = false, preserve = false } = {}) =>
+    runTask("Capturing live CDP telemetry", "Opening browser worker & capturing CDP data", async () => {
       if (!project.url) throw Error("Add a URL to this project first.");
-      setLifecycle({ status: "RUNNING", stage: "Opening target website & capturing CDP activity" });
       const result = await api("inspect/deep", {
         url: project.url,
         projectId: project.localOnly ? undefined : project.id,
+        device,
+        throttle,
+        disableCache,
       });
       setDeep(result);
-      if (preserve) {
-        setEvents((prev) => [...prev, ...(result.console || [])].slice(-300));
-      } else {
-        setEvents(result.console || []);
-      }
-      setNotice(`Captured ${result.network.length} network request(s) and ${result.console.length} console event(s) in ${(result.durationMs / 1000).toFixed(1)}s.`);
+      setEvents((prev) => (preserve ? [...prev, ...(result.console || [])].slice(-300) : result.console || []));
+      setNotice(`Captured ${result.network.length} requests and ${result.console.length} console events (${device}, ${throttle}).`);
       loadMonitors();
     });
 
-  // Single primary action for Performance: Run Performance Audit (self-hosted Lighthouse!)
   const runPerformanceAudit = (force = true) =>
-    runTask("Running Lighthouse Performance Audit", "Running Lighthouse", async () => {
+    runTask("Running Lighthouse Performance Audit", "Running self-hosted Lighthouse", async () => {
       if (!project.url) throw Error("Add a URL to run Performance Audit.");
       const res = await api("audit/performance", {
         url: project.url,
@@ -311,16 +284,13 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
         formFactor: "desktop",
       });
       setLhAudit(res.audit);
-      setNotice(
-        `Performance Audit completed${res.audit.reusedCache ? " (reused cached run)" : ""} — Performance ${res.audit.scores?.performance ?? "—"}, LCP ${res.audit.metrics?.lcpMs ?? "—"} ms.`,
-      );
+      setNotice(`Lighthouse complete${res.audit.reusedCache ? " (reused cache)" : ""} — Performance ${res.audit.scores?.performance ?? "—"}, LCP ${res.audit.metrics?.lcpMs ?? "—"} ms.`);
       loadMonitors();
     });
 
-  // Single primary action for SEO & Accessibility: Run Full Website Audit
   const runFullAudit = () =>
-    runTask("Running Full Website Audit", "Running SEO, Lighthouse, Accessibility & SSL checks", async () => {
-      if (!project.url) throw Error("Add a URL to run Full Website Audit.");
+    runTask("Running Full Website Audit", "Checking HTTP, SSL, SEO, Lighthouse & Accessibility", async () => {
+      if (!project.url) throw Error("Add a URL first.");
       const res = await api("audit/full", {
         url: project.url,
         projectId: project.localOnly ? undefined : project.id,
@@ -331,22 +301,14 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
       if (res.ssl) setSslInfo(res.ssl);
       if (res.seo) setSeo(res.seo);
       if (res.lighthouse) setLhAudit(res.lighthouse);
-      if (res.deep) {
-        setDeep(res.deep);
-        setEvents(res.deep.console || []);
-      }
-      setLifecycle({
-        status: res.status || "COMPLETED",
-        stage: res.errors?.length ? `Finished with ${res.errors.length} sub-audit error(s)` : "All audits complete",
-      });
-      setNotice(
-        `Full Website Audit ${res.status}: SEO ${res.lighthouse?.scores?.seo ?? res.seo?.score ?? "—"}, Accessibility ${res.lighthouse?.scores?.accessibility ?? "—"}, Best Practices ${res.lighthouse?.scores?.bestPractices ?? "—"}.`,
-      );
+      if (res.deep) { setDeep(res.deep); setEvents(res.deep.console || []); }
+      setLifecycle({ status: res.status || "COMPLETED", stage: res.errors?.length ? `${res.errors.length} sub-audit error(s)` : "All audits complete" });
+      setNotice(`Full Audit ${res.status}: Perf ${res.lighthouse?.scores?.performance ?? "—"}, SEO ${res.lighthouse?.scores?.seo ?? res.seo?.score ?? "—"}, A11y ${res.lighthouse?.scores?.accessibility ?? "—"}.`);
       loadMonitors();
     });
 
   const runAvailabilityAndSsl = () =>
-    runTask("Checking availability & SSL certificate", "Checking HTTP status & TLS certificate", async () => {
+    runTask("Checking availability & SSL", "Probing HTTP status & TLS certificate", async () => {
       if (!project.url) throw Error("Add a URL first.");
       const [monRes, sslRes] = await Promise.all([
         api(`projects/${project.id}/monitors/check`, {}),
@@ -354,14 +316,10 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
       ]);
       if (monRes?.sample) setMonitors((prev) => [monRes.sample, ...prev]);
       if (sslRes?.ssl) setSslInfo(sslRes.ssl);
-      setNotice(
-        monRes.sample?.available
-          ? `HTTP ${monRes.sample.httpStatus} (${monRes.sample.ttfbMs} ms)${sslRes?.ssl?.daysRemaining != null ? ` · SSL expires in ${sslRes.ssl.daysRemaining}d` : ""}`
-          : `Unreachable: ${monRes.error || "Check failed"}`,
-      );
+      setNotice(monRes.sample?.available ? `HTTP ${monRes.sample.httpStatus} (${monRes.sample.ttfbMs} ms)${sslRes?.ssl?.daysRemaining != null ? ` · SSL ${sslRes.ssl.daysRemaining}d left` : ""}` : `Check failed: ${monRes.error || "unreachable"}`);
     });
 
-  // Derived data (100% real observed inputs)
+  // Real derived data
   const devNetwork = useMemo(() => {
     if (deep?.network?.length) return deep.network;
     return network.map((r, i) => ({
@@ -391,172 +349,32 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
     () => buildCategorizedRecommendations({ findings, lighthouse: lhAudit }),
     [findings, lhAudit],
   );
-  const perfGuide = useMemo(
-    () => buildPerformanceMetricsGuide(deep, page, network),
-    [deep, page, network],
-  );
+  const perfGuide = useMemo(() => buildPerformanceMetricsGuide(deep, page, network), [deep, page, network]);
 
-  // 8 Primary Overview Health Cards (strictly "Not analyzed yet" when unrun)
-  const overviewCards = useMemo(() => {
+  const overviewStats = useMemo(() => {
     const latestMon = monitors[0];
-    const availStatus = latestMon
-      ? latestMon.available
-        ? `HTTP ${latestMon.httpStatus}`
-        : "Offline / Error"
-      : page?.status
-        ? `HTTP ${page.status}`
-        : deep?.status
-          ? `HTTP ${deep.status}`
-          : "Not analyzed yet";
-    const availOk = availStatus.startsWith("HTTP 2") || availStatus.startsWith("HTTP 3");
+    const avail = latestMon ? (latestMon.available ? `HTTP ${latestMon.httpStatus}` : "Offline") : page?.status ? `HTTP ${page.status}` : deep?.status ? `HTTP ${deep.status}` : "Not analyzed";
     const perfScore = lhAudit?.scores?.performance ?? null;
     const seoScore = lhAudit?.scores?.seo ?? seo?.score ?? null;
     const a11yScore = lhAudit?.scores?.accessibility ?? null;
     const bpScore = lhAudit?.scores?.bestPractices ?? null;
     const loadMs = deep?.performance?.loadEventMs ?? lhAudit?.metrics?.interactiveMs ?? page?.ms ?? null;
-    const netCount = deep?.network?.length || network.length || null;
-    const jsErrCount = deep?.console
-      ? deep.console.filter((c) => c.level === "error" || ["error", "exception", "rejection"].includes(c.kind)).length
-      : events.length
-        ? events.filter((c) => ["error", "exception", "rejection"].includes(c.kind)).length
-        : null;
-
+    const jsErr = deep?.console ? deep.console.filter((c) => c.level === "error" || ["error", "exception", "rejection"].includes(c.kind)).length : events.length ? events.filter((c) => ["error", "exception", "rejection"].includes(c.kind)).length : null;
     return [
-      {
-        title: "Website Availability",
-        value: availStatus,
-        unit: "",
-        source: latestMon ? latestMon.source : page ? "HTTP Check" : deep ? "Playwright CDP" : "—",
-        at: latestMon?.created || page?.observedAt || deep?.observedAt || null,
-        desc: "Live HTTP reachability from server worker.",
-        tone: availStatus === "Not analyzed yet" ? "neutral" : availOk ? "good" : "bad",
-        target: "monitoring",
-      },
-      {
-        title: "Performance Score",
-        value: perfScore != null ? `${perfScore}` : "Not analyzed yet",
-        unit: perfScore != null ? "/ 100" : "",
-        source: lhAudit ? `Lighthouse ${lhAudit.engineVersion}` : "—",
-        at: lhAudit?.fetchedAt || null,
-        desc: "Self-hosted lab score (FCP, LCP, TBT, CLS, SI).",
-        tone: perfScore == null ? "neutral" : perfScore >= 90 ? "good" : perfScore >= 50 ? "warn" : "bad",
-        target: "performance",
-      },
-      {
-        title: "SEO Score",
-        value: seoScore != null ? `${seoScore}` : "Not analyzed yet",
-        unit: seoScore != null ? "/ 100" : "",
-        source: lhAudit ? "Lighthouse SEO" : seo ? "cheerio SEO" : "—",
-        at: lhAudit?.fetchedAt || seo?.observedAt || null,
-        desc: "Technical crawlability & metadata checks.",
-        tone: seoScore == null ? "neutral" : seoScore >= 90 ? "good" : seoScore >= 60 ? "warn" : "bad",
-        target: "seo-a11y",
-      },
-      {
-        title: "Accessibility Score",
-        value: a11yScore != null ? `${a11yScore}` : "Not analyzed yet",
-        unit: a11yScore != null ? "/ 100" : "",
-        source: lhAudit ? "Lighthouse A11y" : "—",
-        at: lhAudit?.fetchedAt || null,
-        desc: "WCAG automated rules (plus manual checks).",
-        tone: a11yScore == null ? "neutral" : a11yScore >= 90 ? "good" : a11yScore >= 60 ? "warn" : "bad",
-        target: "seo-a11y",
-      },
-      {
-        title: "Best Practices Score",
-        value: bpScore != null ? `${bpScore}` : "Not analyzed yet",
-        unit: bpScore != null ? "/ 100" : "",
-        source: lhAudit ? "Lighthouse BP" : "—",
-        at: lhAudit?.fetchedAt || null,
-        desc: "HTTPS, console hygiene, and modern web standards.",
-        tone: bpScore == null ? "neutral" : bpScore >= 90 ? "good" : bpScore >= 60 ? "warn" : "bad",
-        target: "seo-a11y",
-      },
-      {
-        title: "Page Load Time",
-        value: loadMs != null ? `${loadMs}` : "Not analyzed yet",
-        unit: loadMs != null ? "ms" : "",
-        source: deep ? "Navigation API" : lhAudit ? "Lighthouse Lab" : page ? "HTTP Fetch" : "—",
-        at: deep?.observedAt || lhAudit?.fetchedAt || page?.observedAt || null,
-        desc: "Measured laboratory load duration.",
-        tone: loadMs == null ? "neutral" : loadMs <= 2500 ? "good" : loadMs <= 5000 ? "warn" : "bad",
-        target: "performance",
-      },
-      {
-        title: "Network Requests",
-        value: netCount != null ? `${netCount}` : "Not analyzed yet",
-        unit: netCount != null ? "req" : "",
-        source: deep ? "Playwright CDP" : network.length ? "API / HAR" : "—",
-        at: deep?.observedAt || null,
-        desc: "Captured requests in current inspection.",
-        tone: "neutral",
-        target: "network",
-      },
-      {
-        title: "JavaScript Errors",
-        value: jsErrCount != null ? `${jsErrCount}` : "Not analyzed yet",
-        unit: jsErrCount != null ? "err" : "",
-        source: deep ? "Playwright Console" : events.length ? "Console Log" : "—",
-        at: deep?.observedAt || null,
-        desc: "Runtime exceptions, rejections & console.error().",
-        tone: jsErrCount == null ? "neutral" : jsErrCount === 0 ? "good" : "bad",
-        target: "console",
-      },
+      { title: "Availability", val: avail, sub: latestMon ? latestMon.source : page ? "HTTP" : "—", target: "monitoring-sdk", tone: avail.startsWith("HTTP 2") || avail.startsWith("HTTP 3") ? "good" : avail === "Not analyzed" ? "neutral" : "bad" },
+      { title: "Performance", val: perfScore != null ? `${perfScore}` : "—", unit: perfScore != null ? "/100" : "", sub: lhAudit ? `LH ${lhAudit.engineVersion}` : "Not run", target: "performance", tone: perfScore == null ? "neutral" : perfScore >= 90 ? "good" : perfScore >= 50 ? "warn" : "bad" },
+      { title: "SEO", val: seoScore != null ? `${seoScore}` : "—", unit: seoScore != null ? "/100" : "", sub: lhAudit ? "Lighthouse" : seo ? "cheerio" : "Not run", target: "performance", tone: seoScore == null ? "neutral" : seoScore >= 90 ? "good" : seoScore >= 60 ? "warn" : "bad" },
+      { title: "Accessibility", val: a11yScore != null ? `${a11yScore}` : "—", unit: a11yScore != null ? "/100" : "", sub: lhAudit ? "Lighthouse" : "Not run", target: "performance", tone: a11yScore == null ? "neutral" : a11yScore >= 90 ? "good" : a11yScore >= 60 ? "warn" : "bad" },
+      { title: "Best Practices", val: bpScore != null ? `${bpScore}` : "—", unit: bpScore != null ? "/100" : "", sub: lhAudit ? "Lighthouse" : "Not run", target: "security", tone: bpScore == null ? "neutral" : bpScore >= 90 ? "good" : "warn" },
+      { title: "Load Time", val: loadMs != null ? `${loadMs}` : "—", unit: loadMs != null ? "ms" : "", sub: deep ? "CDP" : lhAudit ? "Lab" : "—", target: "devtools", tone: loadMs == null ? "neutral" : loadMs <= 2500 ? "good" : "warn" },
+      { title: "Network Reqs", val: devNetwork.length ? `${devNetwork.length}` : "—", sub: deep ? "Observed" : network.length ? "API/HAR" : "—", target: "devtools", tone: "neutral" },
+      { title: "JS Errors", val: jsErr != null ? `${jsErr}` : "—", sub: deep ? "CDP Console" : "—", target: "devtools", tone: jsErr == null ? "neutral" : jsErr === 0 ? "good" : "bad" },
     ];
-  }, [monitors, page, deep, lhAudit, seo, network, events]);
-
-  // AI handlers
-  async function runAiPlanner() {
-    setAiBusy("plan");
-    setError("");
-    try {
-      const missingInfo = [
-        !lhAudit && "Lighthouse audit not run yet",
-        !deep && "Playwright CDP capture not run yet",
-        !seo && "cheerio technical SEO scan not run yet",
-      ].filter(Boolean);
-      const res = await api("ai/plan", {
-        project: { name: project.name, envType: project.envType, url: project.url, repo: project.repo },
-        telemetrySummary: {
-          requests: devNetwork.length,
-          failed: devNetwork.filter((r) => r.failed || r.status >= 400).length,
-          consoleErrors: events.filter((c) => c.level === "error" || c.kind === "error").length,
-          lighthouseScores: lhAudit?.scores || null,
-        },
-        findings,
-        missingInfo,
-      });
-      setPlanResult(res);
-    } catch (e) {
-      setError(e.message);
-    } finally {
-      setAiBusy("");
-    }
-  }
-
-  async function runAiExecutor(customQ = "") {
-    setAiBusy("exec");
-    setError("");
-    try {
-      const res = await api("ai/execute", {
-        project: { name: project.name, envType: project.envType },
-        plan: planResult?.plan || "",
-        findings,
-        sourceContext: (code.routes || []).slice(0, 8).map((r) => `${r.method} ${r.path} -> ${r.file}:${r.line}`),
-        question: customQ,
-      });
-      setExecResult(res);
-    } catch (e) {
-      setError(e.message);
-    } finally {
-      setAiBusy("");
-    }
-  }
+  }, [monitors, page, deep, lhAudit, seo, devNetwork.length, network.length, events]);
 
   const openFileInEditor = useCallback(
     async (filePath, lineNum = null) => {
-      setSection("tools");
-      setToolTab("source");
+      setSection("source-mindmap");
       setSourceSubTab("editor");
       setFileError("");
       setHighlightLines(lineNum ? [Number(lineNum)] : []);
@@ -566,18 +384,11 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
         return;
       }
       const slug = repoInput.trim() || project.repo;
-      if (!slug) {
-        setFileError("Connect a GitHub repo or scan a local folder to view file source.");
-        return;
-      }
+      if (!slug) { setFileError("Connect a GitHub repo or scan a local folder first."); return; }
       setFileBusy(true);
-      try {
-        setActiveFile(await api("github/file", { repo: slug, path: filePath, ref: activeBranch }));
-      } catch (e) {
-        setFileError(e.message);
-      } finally {
-        setFileBusy(false);
-      }
+      try { setActiveFile(await api("github/file", { repo: slug, path: filePath, ref: activeBranch })); }
+      catch (e) { setFileError(e.message); }
+      finally { setFileBusy(false); }
     },
     [localContents, repoInput, project.repo, activeBranch],
   );
@@ -597,18 +408,8 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
         }
       }
       setLocalContents(contents);
-      setTreeFiles(
-        files
-          .filter((f) => !/node_modules|\.git|\.next/i.test(f.webkitRelativePath || f.name))
-          .slice(0, 260)
-          .map((f) => ({
-            path: (f.webkitRelativePath || f.name).replace(/^[^/]+\//, ""),
-            size: f.size || 0,
-            sensitive: /(\.env|\.pem|\.key)/i.test(f.name),
-          })),
-      );
-      setSection("tools");
-      setToolTab("source");
+      setTreeFiles(files.filter((f) => !/node_modules|\.git|\.next/i.test(f.webkitRelativePath || f.name)).slice(0, 260).map((f) => ({ path: (f.webkitRelativePath || f.name).replace(/^[^/]+\//, ""), size: f.size || 0, sensitive: /(\.env|\.pem|\.key)/i.test(f.name) })));
+      setSection("source-mindmap");
       setSourceSubTab("mindmap");
       setNotice(`Mapped ${files.length} local files (${scanned.routes.length} routes).`);
     });
@@ -618,22 +419,9 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
     if (project.localOnly) return;
     runTask("Saving report", "Persisting snapshot", async () => {
       const label = reportLabel.trim() || `[${reportCat}] ${project.name} · ${new Date().toLocaleString()}`;
-      const netSource = devNetwork.map((r) => ({
-        method: String(r.method || "GET"),
-        path: String(r.url || "/"),
-        status: Number(r.status) || 0,
-        ms: typeof r.durationMs === "number" ? r.durationMs : null,
-        source: String(r.initiator || "CDP").slice(0, 40),
-      }));
-      const evSource = events.map((ev) => ({
-        kind: String(ev.kind || ev.level || "log"),
-        message: String(ev.message || ""),
-      }));
-      const created = await api(`projects/${project.id}/reports`, {
-        label,
-        summary,
-        payload: { network: netSource.slice(-150), events: evSource.slice(-80) },
-      });
+      const netSource = devNetwork.map((r) => ({ method: String(r.method || "GET"), path: String(r.url || "/"), status: Number(r.status) || 0, ms: typeof r.durationMs === "number" ? r.durationMs : null, source: String(r.initiator || "CDP").slice(0, 40) }));
+      const evSource = events.map((ev) => ({ kind: String(ev.kind || ev.level || "log"), message: String(ev.message || "") }));
+      const created = await api(`projects/${project.id}/reports`, { label, summary, payload: { network: netSource.slice(-150), events: evSource.slice(-80) } });
       setSavedReports((prev) => [created, ...prev]);
       setReportLabel("");
       setNotice("Report saved.");
@@ -643,485 +431,212 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
   function exportAllJson() {
     downloadFile(
       `${project.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-wingos-report.json`,
-      JSON.stringify(
-        { project: { name: project.name, url: project.url, repo: project.repo }, exportedAt: new Date().toISOString(), page, sslInfo, lhAudit, seo, findings, recommendations: categorizedRecs, monitors },
-        null,
-        2,
-      ),
+      JSON.stringify({ project: { name: project.name, url: project.url, repo: project.repo }, exportedAt: new Date().toISOString(), page, sslInfo, lhAudit, seo, findings, recommendations: categorizedRecs, monitors }, null, 2),
       "application/json",
     );
   }
 
-  function exportFindingsCsv() {
+  function exportPdf() {
+    downloadProjectPdf({
+      name: project.name,
+      url: project.url || project.repo || "No URL",
+      label: `${reportCat} Snapshot`,
+      date: Date.now(),
+      summary,
+      seo,
+      performance: lhAudit?.metrics || deep?.performance || null,
+      network: devNetwork,
+      events,
+      findings,
+    });
+  }
+
+  function exportCsv() {
     const hdr = ["id", "severity", "category", "title", "affectedUrl", "evidence", "suggestedFix"];
-    const cell = (v) => {
-      const s = String(v ?? "");
-      return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-    };
-    const lines = [hdr.join(","), ...findings.map((f) => hdr.map((k) => cell(f[k])).join(","))];
-    downloadFile(`${project.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-findings.csv`, lines.join("\n"), "text/csv;charset=utf-8");
+    const cell = (v) => { const s = String(v ?? ""); return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+    downloadFile(`${project.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-findings.csv`, [hdr.join(","), ...findings.map((f) => hdr.map((k) => cell(f[k])).join(","))].join("\n"), "text/csv;charset=utf-8");
   }
 
   const explorerFiles = useMemo(() => {
     if (treeFiles.length) return treeFiles;
-    const set = new Set([
-      ...(code.routes || []).map((r) => r.file),
-      ...(code.notes || []).map((n) => n.file),
-      ...(code.imports || []).map((i) => i.from),
-    ]);
+    const set = new Set([...(code.routes || []).map((r) => r.file), ...(code.notes || []).map((n) => n.file), ...(code.imports || []).map((i) => i.from)]);
     return [...set].sort().map((p) => ({ path: p, size: 0, sensitive: false }));
   }, [treeFiles, code]);
 
-  const uptimePct = useMemo(() => {
-    if (!monitors.length) return null;
-    return Math.round((monitors.filter((m) => m.available).length / monitors.length) * 1000) / 10;
-  }, [monitors]);
-
+  const uptimePct = useMemo(() => (monitors.length ? Math.round((monitors.filter((m) => m.available).length / monitors.length) * 1000) / 10 : null), [monitors]);
   const hasAny = Boolean(page || deep || seo || lhAudit || network.length || events.length || code.files);
   const consoleErrBadge = events.filter((c) => c.level === "error" || ["error", "exception", "rejection"].includes(c.kind)).length;
-
-  const filteredReports = savedReports.filter((r) => {
-    const matchCat = reportFilterCat === "All" || r.label.toLowerCase().includes(reportFilterCat.toLowerCase());
-    const matchQ = !reportSearch.trim() || r.label.toLowerCase().includes(reportSearch.trim().toLowerCase());
-    return matchCat && matchQ;
-  });
+  const filteredReports = savedReports.filter((r) => (reportFilterCat === "All" || r.label.toLowerCase().includes(reportFilterCat.toLowerCase())) && (!reportSearch.trim() || r.label.toLowerCase().includes(reportSearch.trim().toLowerCase())));
+  const allRecItems = useMemo(() => (recCat === "All" ? Object.entries(categorizedRecs).flatMap(([cat, items]) => items.map((it) => ({ ...it, bucket: cat }))) : (categorizedRecs[recCat] || []).map((it) => ({ ...it, bucket: recCat }))), [categorizedRecs, recCat]);
 
   const cmdActions = [
-    ...(project.url ? [{ id: "perf", label: "Run Performance Audit (Lighthouse)", icon: Gauge, run: () => runPerformanceAudit(true) }] : []),
-    ...(project.url ? [{ id: "full", label: "Run Full Website Audit (SEO & A11y)", icon: SearchCheck, run: runFullAudit }] : []),
-    ...(project.url ? [{ id: "cap", label: "Capture Live Console & Network (CDP)", icon: Waypoints, run: () => runLiveBrowserCapture() }] : []),
-    { id: "export", label: "Export Full JSON Report", icon: Download, run: exportAllJson },
+    ...(project.url ? [{ id: "full", label: "Run Full Website Audit", icon: Gauge, run: runFullAudit }] : []),
+    ...(project.url ? [{ id: "cdp", label: "Capture Website DevTools (CDP)", icon: TerminalSquare, run: () => runLiveBrowserCapture() }] : []),
+    { id: "wing-ai", label: "Open Wing AI Repair Assistant", icon: WingAiIcon, run: () => setWingAiOpen(true) },
+    { id: "pdf", label: "Export PDF Report", icon: FileDown, run: exportPdf },
   ];
 
-  const allRecItems = useMemo(
-    () =>
-      recCat === "All"
-        ? Object.entries(categorizedRecs).flatMap(([cat, items]) => items.map((it) => ({ ...it, bucket: cat })))
-        : (categorizedRecs[recCat] || []).map((it) => ({ ...it, bucket: recCat })),
-    [categorizedRecs, recCat],
-  );
-
   return (
-    <main className={"wsShell " + (sidebarOpen ? "" : "is-collapsed")}>
-      {/* Compact VS Code / Chrome DevTools Top Bar */}
+    <main className={"wsShell flatWorkspace " + (sidebarOpen ? "" : "is-collapsed")}>
       <header className="workHeader">
         <button type="button" className="icon" onClick={() => setSidebarOpen((o) => !o)} aria-label="Toggle sidebar">
-          {sidebarOpen ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />}
+          {sidebarOpen ? <PanelLeftClose size={16} /> : <PanelLeftOpen size={16} />}
         </button>
         <Brand />
         <div className="crumb row gap" style={{ minWidth: 0 }}>
-          <ChevronRight size={14} />
-          <Box size={14} className="orange" />
-          <strong style={{ whiteSpace: "nowrap" }}>{project.name}</strong>
+          <ChevronRight size={13} className="dim" />
+          <Box size={13} className="orange" />
+          <strong style={{ whiteSpace: "nowrap", fontSize: 13 }}>{project.name}</strong>
           <span className={"envBadge " + (project.envType || "local")}>{project.envType || "local"}</span>
-          {project.url && (
-            <span className="mono dim wideOnly" style={{ fontSize: 11, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 260 }}>
-              {project.url}
-            </span>
-          )}
+          {project.url && <span className="mono dim wideOnly" style={{ fontSize: 11, maxWidth: 240, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{project.url}</span>}
         </div>
         <div className="row gap push">
           {lifecycle.status !== "IDLE" && (
-            <span
-              className={
-                "statusPill wideOnly " +
-                (lifecycle.status === "COMPLETED" ? "ok" : lifecycle.status === "FAILED" ? "bad" : "warn")
-              }
-              title={lifecycle.stage}
-            >
+            <span className={"statusPill wideOnly " + (lifecycle.status === "COMPLETED" ? "ok" : lifecycle.status === "FAILED" ? "bad" : "warn")}>
               {lifecycle.status === "RUNNING" && <Loader2 size={11} className="spin" />} {lifecycle.status}
             </span>
           )}
-          <Assistant />
+          <button type="button" className="wingAiTrigger" onClick={() => setWingAiOpen(true)} aria-label="Open Wing AI">
+            <WingAiIcon size={15} />
+            <span className="wideOnly">Wing AI</span>
+            {findings.length > 0 && <em className="wingBadge">{findings.length}</em>}
+          </button>
           <button type="button" className="cmdTrigger" onClick={() => setCmdOpen(true)} aria-label="Command palette">
-            <Command size={13} />
-            <kbd>⌘K</kbd>
+            <Command size={13} /><kbd>⌘K</kbd>
           </button>
           <button type="button" className="icon" onClick={toggleTheme} aria-label="Toggle theme">
-            {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
+            {theme === "dark" ? <Sun size={15} /> : <Moon size={15} />}
           </button>
-          <button type="button" className="btn small secondary" onClick={onExit}>
-            <ArrowLeft size={14} /> Projects
+          <button type="button" className="icon" onClick={onExit} title="All projects" aria-label="Back to projects">
+            <ArrowLeft size={15} />
           </button>
+          <a href="/profile" className="profileLink" title={user?.email || "Profile"} aria-label="Account profile">
+            {user?.image ? <img src={user.image} alt="" className="avatar" /> : <span className="avatarFallback">{(user?.name || user?.email || "U")[0].toUpperCase()}</span>}
+          </a>
         </div>
       </header>
 
       <div className="wsBody">
-        {/* Exact 11-Item Clean Navigation */}
-        <aside className="wsSidebar" aria-label="Project workspace navigation">
+        <aside className="wsSidebar" aria-label="Workspace sections">
           {PROJECT_SECTIONS.map(({ id, label, icon: Icon }) => (
-            <button
-              key={id}
-              type="button"
-              className={"wsNavItem " + (section === id ? "active" : "")}
-              onClick={() => setSection(id)}
-              title={label}
-            >
-              <Icon size={16} />
+            <button key={id} type="button" className={"wsNavItem " + (section === id ? "active" : "")} onClick={() => setSection(id)} title={label}>
+              <Icon size={15} />
               <span className="wsNavLabel">{label}</span>
-              {id === "console" && consoleErrBadge > 0 && (
-                <em className="badgeCount">{consoleErrBadge}</em>
-              )}
+              {id === "devtools" && consoleErrBadge > 0 && <em className="badgeCount">{consoleErrBadge}</em>}
             </button>
           ))}
         </aside>
 
         <section className="wsContent flow">
           {error && <div role="alert" className="alert">{error}</div>}
-          {busy && (
-            <div role="status" className="lifecycleBar">
-              <Loader2 size={14} className="spin orange" />
-              <strong>{lifecycle.status}</strong>
-              <span className="dim">{lifecycle.stage || busy}</span>
-            </div>
-          )}
+          {busy && <div role="status" className="lifecycleBar"><Loader2 size={14} className="spin orange" /><strong>{lifecycle.status}</strong><span className="dim">{lifecycle.stage || busy}</span></div>}
           {notice && !error && !busy && <div role="status" className="busyBar">{notice}</div>}
 
-          {/* 1. OVERVIEW — 8 Primary Health Cards + Health Summary + Categorized Recommendations */}
+          {/* 1. OVERVIEW */}
           {section === "overview" && (
             <div className="flow">
-              <div className="row spread wrap gap">
+              <div className="flatBar">
                 <div>
                   <h1>Overview</h1>
-                  <p className="hint" style={{ marginTop: 2 }}>
-                    {project.url || project.repo || "No URL attached"} — real measurements only; unrun metrics show &ldquo;Not analyzed yet&rdquo;.
-                  </p>
+                  <p className="dim" style={{ fontSize: 12.5 }}>{project.url || project.repo || "No URL attached"} · measured data only</p>
                 </div>
                 {project.url && (
                   <button type="button" className="btn small" disabled={Boolean(busy)} onClick={runFullAudit}>
-                    <SearchCheck size={14} /> Run Full Website Audit
+                    <Gauge size={13} /> Run Full Website Audit
                   </button>
                 )}
               </div>
 
-              <div className="healthCardGrid">
-                {overviewCards.map((c) => (
-                  <button key={c.title} type="button" className={"surface healthCard tone-" + c.tone} onClick={() => setSection(c.target)}>
-                    <div className="healthCardTop">
-                      <span>{c.title}</span>
-                      <ChevronRight size={12} />
-                    </div>
-                    <div className="healthCardVal">
-                      {c.value} {c.unit && <small style={{ fontSize: 12, color: "var(--dim)" }}>{c.unit}</small>}
-                    </div>
-                    <div className="healthCardMeta">
-                      {c.source}{c.at ? ` · ${new Date(c.at).toLocaleTimeString()}` : ""}
-                    </div>
-                    <div className="healthCardDesc">{c.desc}</div>
+              <div className="bentoStats">
+                {overviewStats.map((s) => (
+                  <button key={s.title} type="button" className={"bentoStat tone-" + s.tone} onClick={() => setSection(s.target)}>
+                    <small>{s.title}</small>
+                    <strong>{s.val}{s.unit && <span>{s.unit}</span>}</strong>
+                    <em className="mono">{s.sub}</em>
                   </button>
                 ))}
               </div>
 
               {(deep?.network?.length > 0 || network.length > 0) && (
                 <div className="twoColCharts">
-                  <ChartCard title="HTTP Status Distribution" unit="requests" source={deep ? "Playwright CDP" : "API / HAR"} updatedAt={deep?.observedAt} explanation="Real observed HTTP status classes.">
+                  <ChartCard title="HTTP Status Distribution" unit="requests" source={deep ? "Playwright CDP" : "API / HAR"} period="Current inspection" updatedAt={deep?.observedAt}>
                     <StatusDistributionChart network={devNetwork.map((r) => ({ status: r.status, method: r.method, path: r.url, ms: r.durationMs }))} />
                   </ChartCard>
-                  <ChartCard title="Resource Size Distribution" unit="KB" source="Chrome DevTools Protocol" updatedAt={deep?.observedAt} explanation="Transferred bytes grouped by resource type.">
+                  <ChartCard title="Resource Transfer Size" unit="KB" source="Chrome DevTools Protocol" period="Current inspection" updatedAt={deep?.observedAt}>
                     <ResourceSizeChart requests={deep?.network || []} />
                   </ChartCard>
                 </div>
               )}
 
-              {/* Categorized Recommendations (Deterministic Fallback + Evidence-backed!) */}
-              <section className="surface pad flow">
-                <div className="row spread wrap gap">
-                  <h3>Website Health Summary &amp; Recommendations ({allRecItems.length})</h3>
+              <section className="flatSection flow">
+                <div className="flatBar">
+                  <h2 className="sectionHeading" style={{ margin: 0 }}>Actionable Findings ({allRecItems.length})</h2>
                   <div className="row gap wrap">
-                    {["All", ...RECOMMENDATION_CATEGORIES].map((cat) => (
-                      <button key={cat} type="button" className={"pillBtn " + (recCat === cat ? "active" : "")} style={{ fontSize: 10 }} onClick={() => setRecCat(cat)}>
-                        {cat} {cat !== "All" && <span className="pillCount">{categorizedRecs[cat]?.length || 0}</span>}
-                      </button>
-                    ))}
+                    <button type="button" className="btn small secondary" onClick={() => setWingAiOpen(true)}>
+                      <WingAiIcon size={13} /> Open Wing AI
+                    </button>
                   </div>
                 </div>
+                <div className="row gap wrap">
+                  {["All", ...RECOMMENDATION_CATEGORIES].map((cat) => (
+                    <button key={cat} type="button" className={"pillBtn " + (recCat === cat ? "active" : "")} style={{ fontSize: 10.5 }} onClick={() => setRecCat(cat)}>
+                      {cat} {cat !== "All" && <span className="pillCount">{categorizedRecs[cat]?.length || 0}</span>}
+                    </button>
+                  ))}
+                </div>
                 {allRecItems.length === 0 ? (
-                  <p className="hint" style={{ margin: 0 }}>
-                    No issues recorded yet. Click <strong>Run Full Website Audit</strong> to generate evidence-backed recommendations.
-                  </p>
+                  <p className="hint" style={{ margin: 0 }}>No issues measured yet. Click <strong>Run Full Website Audit</strong> to inspect this site.</p>
                 ) : (
-                  <div className="flow" style={{ gap: 8 }}>
-                    {allRecItems.slice(0, 12).map((item) => (
-                      <article key={item.id} className="outcomeCard pad" style={{ padding: 12 }}>
-                        <div className="row spread wrap gap">
+                  <div className="flatList">
+                    {allRecItems.slice(0, 12).map((it) => (
+                      <div key={it.id} className="flatListRow" style={{ flexDirection: "column", alignItems: "flex-start", gap: 4 }}>
+                        <div className="row spread wrap gap" style={{ width: "100%" }}>
                           <div className="row gap wrap">
-                            <span className={"sevTag " + item.severity}>{item.severity}</span>
-                            <span className="pillBadge" style={{ fontSize: 10 }}>{item.bucket}</span>
-                            <strong>{item.title}</strong>
+                            <span className={"sevTag " + it.severity}>{it.severity}</span>
+                            <span className="dim mono" style={{ fontSize: 10.5 }}>{it.bucket}</span>
+                            <strong style={{ fontSize: 13 }}>{it.title}</strong>
                           </div>
-                          {item.docUrl && (
-                            <a href={item.docUrl} target="_blank" rel="noreferrer" className="textLink mono" style={{ fontSize: 10 }}>
-                              Docs <ExternalLink size={10} />
-                            </a>
-                          )}
+                          {it.docUrl && <a href={it.docUrl} target="_blank" rel="noreferrer" className="textLink mono" style={{ fontSize: 10.5 }}>Docs <ExternalLink size={10} /></a>}
                         </div>
-                        <p className="mono dim" style={{ fontSize: 11, marginTop: 6 }}>{item.resource}</p>
-                        <p style={{ fontSize: 12, marginTop: 4 }}><strong>Evidence:</strong> {item.evidence}</p>
-                        <p style={{ fontSize: 12, marginTop: 3 }}><strong>Fix:</strong> <span className="orange">{item.fix}</span></p>
-                        <p className="dim" style={{ fontSize: 11, marginTop: 3 }}>Source: {item.source} · Expected benefit: {item.expectedBenefit}</p>
-                      </article>
+                        <div className="mono dim" style={{ fontSize: 11 }}>{it.resource}</div>
+                        <div style={{ fontSize: 12 }}>{it.evidence} — <span className="orange">{it.fix}</span></div>
+                      </div>
                     ))}
                   </div>
                 )}
               </section>
-
-              <AiSuggestionsPanel
-                title="AI Strategy & Repair Prompts"
-                findings={findings}
-                aiStatus={aiStatus}
-                planResult={planResult}
-                execResult={execResult}
-                aiBusy={aiBusy}
-                onRunPlanner={runAiPlanner}
-                onRunExecutor={() => runAiExecutor()}
-                onViewSource={openFileInEditor}
-              />
             </div>
           )}
 
-          {/* 2. NETWORK (DevTools Grade) */}
-          {section === "network" && (
-            <div className="flow">
-              <div>
-                <h1>Network</h1>
-                <p className="hint" style={{ marginTop: 2 }}>
-                  Real Chrome DevTools Protocol network waterfall, redacted headers, payload/preview, cookies policy, and HAR export.
-                </p>
-              </div>
-              <NetworkPanel
-                requests={devNetwork}
-                projectName={project.name}
-                busy={Boolean(busy)}
-                canCapture={Boolean(project.url)}
-                onCapture={() => runLiveBrowserCapture()}
-                onClear={() => { setNetwork([]); setDeep((d) => (d ? { ...d, network: [] } : d)); }}
-                onImportHar={() => harRef.current?.click()}
-              />
-            </div>
+          {/* 2. WEBSITE DEVTOOLS (Elements, Console, Network, Sources, Performance, Application, Security) */}
+          {section === "devtools" && (
+            <WebsiteDevTools
+              project={project}
+              deep={deep}
+              page={page}
+              sslInfo={sslInfo}
+              network={devNetwork}
+              sourceRoutes={code.routes || []}
+              events={events}
+              busy={Boolean(busy)}
+              onCapture={runLiveBrowserCapture}
+              onClearConsole={() => setEvents([])}
+              onClearNetwork={() => { setNetwork([]); setDeep((d) => (d ? { ...d, network: [] } : d)); }}
+              onImportHar={() => harRef.current?.click()}
+              onOpenSource={openFileInEditor}
+              onAddManualConsole={(txt) => {
+                const lines = txt.split("\n").filter((s) => s.trim()).map((message) => ({
+                  ...eventRow({ message, kind: /error|exception|failed/i.test(message) ? "error" : /warn/i.test(message) ? "warn" : "log" }),
+                  level: /error|exception|failed/i.test(message) ? "error" : /warn/i.test(message) ? "warn" : "info",
+                  source: "manual",
+                  timestamp: Date.now(),
+                }));
+                setEvents((prev) => [...prev, ...lines].slice(-300));
+              }}
+            />
           )}
 
-          {/* 3. CONSOLE (DevTools Grade) */}
-          {section === "console" && (
-            <div className="flow">
-              <div>
-                <h1>Console</h1>
-                <p className="hint" style={{ marginTop: 2 }}>
-                  Live runtime errors, warnings, logs, verbose traces, unhandled rejections, and failed network messages via Playwright + CDP.
-                </p>
-              </div>
-              <ConsolePanel
-                events={events}
-                busy={Boolean(busy)}
-                canCapture={Boolean(project.url)}
-                onCapture={runLiveBrowserCapture}
-                onClear={() => setEvents([])}
-                onAddManual={(txt) => {
-                  const lines = txt
-                    .split("\n")
-                    .filter((s) => s.trim())
-                    .map((message) => ({
-                      ...eventRow({ message, kind: /error|exception|failed/i.test(message) ? "error" : /warn/i.test(message) ? "warn" : "log" }),
-                      level: /error|exception|failed/i.test(message) ? "error" : /warn/i.test(message) ? "warn" : "info",
-                      source: "manual",
-                      timestamp: Date.now(),
-                    }));
-                  setEvents((prev) => [...prev, ...lines].slice(-300));
-                }}
-              />
-            </div>
-          )}
-
-          {/* 4. PERFORMANCE (Single Primary Action: Run Performance Audit via Self-Hosted Lighthouse) */}
-          {section === "performance" && (
-            <div className="flow">
-              <div className="row spread wrap gap">
-                <div>
-                  <h1>Performance</h1>
-                  <p className="hint" style={{ marginTop: 2 }}>
-                    Powered by self-hosted <strong>Lighthouse</strong> + Navigation/Paint APIs (zero PageSpeed API key required). Lab data is strictly separated from field data.
-                  </p>
-                </div>
-                <button type="button" className="btn small" disabled={!project.url || Boolean(busy)} onClick={() => runPerformanceAudit(true)}>
-                  <Gauge size={14} /> Run Performance Audit
-                </button>
-              </div>
-
-              {lhAudit ? (
-                <>
-                  <div className="kvGrid mono">
-                    <div><span>Performance Score</span><strong>{lhAudit.scores?.performance ?? "—"} / 100</strong></div>
-                    <div><span>FCP</span><strong>{lhAudit.metrics?.fcpMs != null ? `${lhAudit.metrics.fcpMs} ms` : "—"}</strong></div>
-                    <div><span>LCP</span><strong>{lhAudit.metrics?.lcpMs != null ? `${lhAudit.metrics.lcpMs} ms` : "—"}</strong></div>
-                    <div><span>Speed Index</span><strong>{lhAudit.metrics?.speedIndexMs != null ? `${lhAudit.metrics.speedIndexMs} ms` : "—"}</strong></div>
-                    <div><span>TBT (Lab proxy)</span><strong>{lhAudit.metrics?.tbtMs != null ? `${lhAudit.metrics.tbtMs} ms` : "—"}</strong></div>
-                    <div><span>CLS</span><strong>{lhAudit.metrics?.cls ?? "—"}</strong></div>
-                    <div><span>TTFB</span><strong>{lhAudit.metrics?.ttfbMs != null ? `${lhAudit.metrics.ttfbMs} ms` : "—"}</strong></div>
-                    <div><span>INP (Field)</span><strong className="dim">Unavailable</strong></div>
-                    <div><span>Main-thread Work</span><strong>{lhAudit.metrics?.mainthreadWorkMs != null ? `${lhAudit.metrics.mainthreadWorkMs} ms` : "—"}</strong></div>
-                    <div><span>JS Bootup Time</span><strong>{lhAudit.metrics?.bootupTimeMs != null ? `${lhAudit.metrics.bootupTimeMs} ms` : "—"}</strong></div>
-                    <div><span>Total Byte Weight</span><strong>{lhAudit.metrics?.totalByteWeight != null ? `${(lhAudit.metrics.totalByteWeight / 1024).toFixed(1)} KB` : "—"}</strong></div>
-                    <div><span>Engine</span><strong>Lighthouse {lhAudit.engineVersion}</strong></div>
-                  </div>
-                  <p className="hint" style={{ margin: 0 }}>{lhAudit.metrics?.inpNote}</p>
-                  {lhAudit.runtimeError && (
-                    <div className="alert">Lighthouse runtime issue: {lhAudit.runtimeError.code} — {lhAudit.runtimeError.message}</div>
-                  )}
-                </>
-              ) : (
-                <div className="chartEmpty">
-                  Click <strong>Run Performance Audit</strong> to run self-hosted Lighthouse against {project.url || "your URL"}.
-                </div>
-              )}
-
-              <ChartCard title="Page Loading Timeline" unit="ms" source={deep ? "Browser Navigation API" : lhAudit ? "Lighthouse Lab" : "—"} updatedAt={deep?.observedAt || lhAudit?.fetchedAt} explanation="Key paint and document load milestones.">
-                <PageLoadingTimeline
-                  perf={
-                    deep?.performance ||
-                    (lhAudit
-                      ? {
-                          ttfbMs: lhAudit.metrics?.ttfbMs,
-                          fcpMs: lhAudit.metrics?.fcpMs,
-                          lcpMs: lhAudit.metrics?.lcpMs,
-                          domContentLoadedMs: null,
-                          loadEventMs: lhAudit.metrics?.interactiveMs,
-                        }
-                      : null)
-                  }
-                />
-              </ChartCard>
-
-              <ChartCard title="JavaScript Main-Thread Long Tasks" unit="ms" source="PerformanceObserver (longtask)" updatedAt={deep?.observedAt} explanation="Tasks blocking main thread for >50ms.">
-                <JsExecutionTimeline longTasks={deep?.performance?.longTasks || []} />
-              </ChartCard>
-
-              <div className="metricGuideGrid">
-                {perfGuide.map((m) => (
-                  <article key={m.id} className="surface pad flow">
-                    <div className="row spread wrap gap">
-                      <strong>{m.label}</strong>
-                      <span className="pillBadge" style={{ fontSize: 10 }}>{m.type}</span>
-                    </div>
-                    <div className="row spread">
-                      <span className="mono" style={{ fontSize: 16, fontWeight: 600 }}>{m.measured}</span>
-                      <span className={"statusPill " + (m.status === "good" ? "ok" : m.status === "unavailable" ? "neutral" : "bad")}>{m.verdict}</span>
-                    </div>
-                    <dl className="outcomeGrid">
-                      <div><dt>Meaning</dt><dd>{m.meaning}</dd></div>
-                      <div><dt>Recommendation</dt><dd className="orange">{m.improve}</dd></div>
-                    </dl>
-                  </article>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* 5. SEO & ACCESSIBILITY (Single Primary Action: Run Full Website Audit) */}
-          {section === "seo-a11y" && (
-            <div className="flow">
-              <div className="row spread wrap gap">
-                <div>
-                  <h1>SEO &amp; Accessibility</h1>
-                  <p className="hint" style={{ marginTop: 2 }}>
-                    Combines Lighthouse (reusing compatible Performance audit), <strong>cheerio</strong> technical SEO, <strong>axe-core</strong> DOM accessibility, and storage/media checks.
-                  </p>
-                </div>
-                <button type="button" className="btn small" disabled={!project.url || Boolean(busy)} onClick={runFullAudit}>
-                  <SearchCheck size={14} /> Run Full Website Audit
-                </button>
-              </div>
-
-              {(lhAudit || seo || deep) && (
-                <div className="kvGrid mono">
-                  <div><span>SEO Score</span><strong>{lhAudit?.scores?.seo ?? seo?.score ?? "—"} / 100</strong></div>
-                  <div><span>Accessibility Score</span><strong>{lhAudit?.scores?.accessibility ?? "—"} / 100</strong></div>
-                  <div><span>Best Practices</span><strong>{lhAudit?.scores?.bestPractices ?? "—"} / 100</strong></div>
-                  <div><span>Performance (reused)</span><strong>{lhAudit?.scores?.performance ?? "—"} / 100</strong></div>
-                  <div><span>robots.txt / sitemap.xml</span><strong>{seo ? `HTTP ${seo.crawlFiles.robotsTxt.status} / ${seo.crawlFiles.sitemapXml.status}` : "—"}</strong></div>
-                  <div><span>axe-core Violations</span><strong>{deep?.accessibility?.violations?.length ?? "—"}</strong></div>
-                </div>
-              )}
-
-              <div className="row gap wrap">
-                {[
-                  ["seo", "SEO"],
-                  ["accessibility", "Accessibility"],
-                  ["best-practices", "Best Practices"],
-                  ["performance", "Performance"],
-                  ["storage", "Media, Responsive & Storage"],
-                ].map(([id, label]) => (
-                  <button key={id} type="button" className={"pillBtn " + (auditCatTab === id ? "active" : "")} onClick={() => setAuditCatTab(id)}>
-                    {label}
-                  </button>
-                ))}
-              </div>
-
-              {auditCatTab !== "storage" ? (
-                <div className="surface pad flow">
-                  {lhAudit?.categories?.[auditCatTab] ? (
-                    lhAudit.categories[auditCatTab].audits.map((a) => (
-                      <div key={a.id} className="checkRow" style={{ alignItems: "flex-start" }}>
-                        {a.status === "passed" ? <CheckCircle2 size={15} className="green" /> : <AlertCircle size={15} className={a.status === "failed" ? "orange" : "dim"} />}
-                        <div style={{ flex: 1 }}>
-                          <div className="row spread wrap gap">
-                            <strong>{a.title}</strong>
-                            <span className={"statusPill " + (a.status === "passed" ? "ok" : a.status === "failed" ? "bad" : "neutral")}>{a.status}</span>
-                          </div>
-                          {a.displayValue && <div className="mono dim" style={{ fontSize: 11 }}>{a.displayValue}</div>}
-                          <p style={{ fontSize: 12, marginTop: 3 }}>{a.description}</p>
-                          {a.docUrl && <a href={a.docUrl} target="_blank" rel="noreferrer" className="textLink mono" style={{ fontSize: 10 }}>Reference <ExternalLink size={10} /></a>}
-                        </div>
-                      </div>
-                    ))
-                  ) : auditCatTab === "seo" && seo ? (
-                    seo.issues.map((i) => (
-                      <div key={i.id} className="checkRow">
-                        <AlertCircle size={15} className="orange" />
-                        <div><strong>{i.title}</strong><p className="mono dim" style={{ fontSize: 11 }}>{i.evidence}</p><p className="orange" style={{ fontSize: 12 }}>{i.fix}</p></div>
-                      </div>
-                    ))
-                  ) : (
-                    <div className="chartEmpty">Click <strong>Run Full Website Audit</strong> to inspect SEO, Accessibility, Best Practices, and Performance.</div>
-                  )}
-                </div>
-              ) : (
-                <div className="twoColCharts">
-                  <div className="surface pad flow">
-                    <h4>Images &amp; Responsive Check</h4>
-                    {deep ? (
-                      <>
-                        <p className="mono dim" style={{ fontSize: 12 }}>
-                          Desktop overflow: {deep.responsive?.desktop?.horizontalOverflow ? "Yes" : "No"} · Mobile 390px overflow: {deep.responsive?.mobile?.horizontalOverflow ? "Yes" : "No"}
-                        </p>
-                        <p className="mono dim" style={{ fontSize: 12 }}>
-                          Images: {deep.images?.total || 0} total · {deep.images?.broken?.length || 0} broken · {deep.images?.oversized?.length || 0} oversized
-                        </p>
-                        {(deep.images?.broken || []).map((img, i) => (
-                          <div key={i} className="mono" style={{ fontSize: 11, color: "#f87171" }}>Broken: {img.src || "(empty src)"}</div>
-                        ))}
-                      </>
-                    ) : (
-                      <p className="hint">Run Full Website Audit to capture DOM media and responsive viewport checks.</p>
-                    )}
-                  </div>
-                  <div className="surface pad flow">
-                    <h4>Application Storage (Values Redacted)</h4>
-                    {deep ? (
-                      <div className="mono dim" style={{ fontSize: 11 }}>
-                        <div>Cookies: {deep.resources?.cookies?.map((c) => `${c.name} (HttpOnly:${c.httpOnly}, Secure:${c.secure})`).join(", ") || "None"}</div>
-                        <div>localStorage keys: {deep.resources?.localStorage?.map((k) => k.key).join(", ") || "None"}</div>
-                        <div>sessionStorage keys: {deep.resources?.sessionStorage?.map((k) => k.key).join(", ") || "None"}</div>
-                        <div>Service Workers: {deep.resources?.serviceWorkers?.length || 0} · Manifest: {deep.resources?.manifestHref || "None"}</div>
-                      </div>
-                    ) : (
-                      <p className="hint">No storage metadata captured yet.</p>
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* 6. API TESTING (Independent Postman Workspace) */}
+          {/* 3. API TESTING */}
           {section === "api-testing" && (
             <ApiTestingWorkspace
               projectUrl={project.url}
@@ -1130,316 +645,245 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
             />
           )}
 
-          {/* 7. TRAFFIC TESTING (Independent Virtual Browser Engine) */}
+          {/* 4. PERFORMANCE & LIGHTHOUSE */}
+          {section === "performance" && (
+            <div className="flow">
+              <div className="flatBar">
+                <div>
+                  <h1>Performance &amp; Lighthouse</h1>
+                  <p className="dim" style={{ fontSize: 12.5 }}>Self-hosted Lighthouse engine · zero PageSpeed quota dependency · lab data strictly labeled</p>
+                </div>
+                <button type="button" className="btn small" disabled={!project.url || Boolean(busy)} onClick={() => runPerformanceAudit(true)}>
+                  <Gauge size={13} /> Run Performance Audit
+                </button>
+              </div>
+              {lhAudit ? (
+                <div className="statStrip mono">
+                  <div><small>Performance</small><strong>{lhAudit.scores?.performance ?? "—"}/100</strong></div>
+                  <div><small>SEO</small><strong>{lhAudit.scores?.seo ?? "—"}/100</strong></div>
+                  <div><small>Accessibility</small><strong>{lhAudit.scores?.accessibility ?? "—"}/100</strong></div>
+                  <div><small>Best Practices</small><strong>{lhAudit.scores?.bestPractices ?? "—"}/100</strong></div>
+                  <div><small>FCP / LCP</small><strong>{lhAudit.metrics?.fcpMs ?? "—"} / {lhAudit.metrics?.lcpMs ?? "—"} ms</strong></div>
+                  <div><small>TBT / CLS</small><strong>{lhAudit.metrics?.tbtMs ?? "—"} ms / {lhAudit.metrics?.cls ?? "—"}</strong></div>
+                  <div><small>INP (Field)</small><strong className="dim">N/A</strong></div>
+                </div>
+              ) : (
+                <div className="flatEmpty">Click <strong>Run Performance Audit</strong> to measure Core Web Vitals and Lighthouse categories.</div>
+              )}
+              <div className="twoColCharts">
+                <ChartCard title="Page Loading Timeline" unit="ms" source={deep ? "Navigation API" : lhAudit ? "Lighthouse Lab" : "—"} period="Single run" updatedAt={deep?.observedAt || lhAudit?.fetchedAt}>
+                  <PageLoadingTimeline perf={deep?.performance || (lhAudit ? { ttfbMs: lhAudit.metrics?.ttfbMs, fcpMs: lhAudit.metrics?.fcpMs, lcpMs: lhAudit.metrics?.lcpMs, loadEventMs: lhAudit.metrics?.interactiveMs } : null)} />
+                </ChartCard>
+                <ChartCard title="Main-Thread Long Tasks" unit="ms" source="PerformanceObserver" period="Single run" updatedAt={deep?.observedAt}>
+                  <JsExecutionTimeline longTasks={deep?.performance?.longTasks || []} />
+                </ChartCard>
+              </div>
+              <div className="flatSection flow">
+                <h2 className="sectionHeading" style={{ margin: 0 }}>Metric Explanations</h2>
+                <div className="flatList">
+                  {perfGuide.map((m) => (
+                    <div key={m.id} className="flatListRow" style={{ flexDirection: "column", alignItems: "flex-start", gap: 3 }}>
+                      <div className="row spread wrap gap" style={{ width: "100%" }}>
+                        <strong>{m.label}</strong>
+                        <span className="mono">{m.measured} · <span className={m.status === "good" ? "green" : m.status === "unavailable" ? "dim" : "orange"}>{m.verdict}</span></span>
+                      </div>
+                      <span className="dim" style={{ fontSize: 12 }}>{m.meaning} — {m.improve}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* 5. SECURITY */}
+          {section === "security" && (
+            <div className="flow">
+              <div className="flatBar">
+                <div>
+                  <h1>Security</h1>
+                  <p className="dim" style={{ fontSize: 12.5 }}>HTTP security headers, TLS certificate validity, and redacted cookie posture</p>
+                </div>
+                {project.url && (
+                  <button type="button" className="btn small" disabled={Boolean(busy)} onClick={runAvailabilityAndSsl}>
+                    <Lock size={13} /> Check SSL &amp; Headers
+                  </button>
+                )}
+              </div>
+              <div className="statStrip mono">
+                <div><small>Header Score</small><strong>{audits.security ? `${audits.security.score}%` : "Not checked"}</strong></div>
+                <div><small>SSL Certificate</small><strong>{sslInfo ? (sslInfo.applicable === false ? "N/A (HTTP)" : sslInfo.valid ? `Valid (${sslInfo.daysRemaining}d)` : "Invalid") : "Not checked"}</strong></div>
+                <div><small>Security Findings</small><strong>{findings.filter((f) => f.category === "Security").length}</strong></div>
+              </div>
+              <div className="twoColCharts">
+                <div className="flatSection">
+                  <h2 className="sectionHeading">HTTP Security Headers</h2>
+                  {audits.security ? audits.security.checks.map((c) => (
+                    <div key={c.id} className="flatListRow mono" style={{ fontSize: 11.5 }}>
+                      <span className="row gap">{c.pass ? <CheckCircle2 size={14} className="green" /> : <AlertCircle size={14} className="orange" />} {c.label}</span>
+                      <span className="dim">{c.detail}</span>
+                    </div>
+                  )) : <p className="hint">Run Full Website Audit to inspect response security headers.</p>}
+                </div>
+                <ChartCard title="Findings by Severity" unit="issues" source="WingOS Findings Engine" period="Current inspection">
+                  <SeverityChart findings={findings} />
+                </ChartCard>
+              </div>
+            </div>
+          )}
+
+          {/* 6. TRAFFIC TESTING */}
           {section === "traffic-testing" && <TrafficTestingWorkspace project={project} />}
 
-          {/* 8. MONITORING (Real Availability + SSL Cert Expiry + History) */}
-          {section === "monitoring" && (
+          {/* 7. MONITORING SDK */}
+          {section === "monitoring-sdk" && (
             <div className="flow">
-              <div className="row spread wrap gap">
+              <div className="flatBar">
                 <div>
-                  <h1>Monitoring</h1>
-                  <p className="hint" style={{ marginTop: 2 }}>
-                    Real HTTP availability, TLS/SSL certificate expiry, latency history, and incident tracking. Zero synthetic baselines.
-                  </p>
+                  <h1>Monitoring SDK</h1>
+                  <p className="dim" style={{ fontSize: 12.5 }}>Authenticated runtime telemetry, live uptime checks, SSL expiry, and history</p>
                 </div>
                 <div className="row gap wrap">
-                  <select value={monitorIntervalSec} onChange={(e) => setMonitorIntervalSec(Number(e.target.value))} style={{ maxWidth: 160 }} aria-label="Auto-check interval">
+                  <select value={monitorIntervalSec} onChange={(e) => setMonitorIntervalSec(Number(e.target.value))} style={{ width: 150, padding: "4px 8px", fontSize: 12 }} aria-label="Auto check interval">
                     <option value={0}>Interval: Manual</option>
-                    <option value={30}>Every 30s (open tab)</option>
-                    <option value={60}>Every 60s (open tab)</option>
-                    <option value={300}>Every 5m (open tab)</option>
+                    <option value={30}>Every 30s</option>
+                    <option value={60}>Every 60s</option>
+                    <option value={300}>Every 5m</option>
                   </select>
                   {!project.localOnly && project.url && (
                     <button type="button" className="btn small" disabled={Boolean(busy)} onClick={runAvailabilityAndSsl}>
-                      <RefreshCw size={14} /> Check Now
+                      <RefreshCw size={13} /> Check Now
                     </button>
                   )}
                 </div>
               </div>
+              <div className="statStrip mono">
+                <div><small>Uptime</small><strong>{uptimePct != null ? `${uptimePct}%` : "—"}</strong></div>
+                <div><small>Last Status</small><strong>{monitors[0]?.httpStatus ?? "—"}</strong></div>
+                <div><small>Last Latency</small><strong>{monitors[0]?.ttfbMs != null ? `${monitors[0].ttfbMs} ms` : "—"}</strong></div>
+                <div><small>Failures</small><strong>{monitors.filter((m) => !m.available).length}</strong></div>
+              </div>
+              <MonitorHistoryCharts samples={monitors} />
+              <ProjectConnectionView project={project} />
+            </div>
+          )}
 
-              <div className="kvGrid mono">
-                <div><span>Uptime (stored checks)</span><strong>{uptimePct != null ? `${uptimePct}%` : "No checks yet"}</strong></div>
-                <div><span>Last HTTP Status</span><strong>{monitors[0]?.httpStatus ?? "—"}</strong></div>
-                <div><span>Last Response Time</span><strong>{monitors[0]?.ttfbMs != null ? `${monitors[0].ttfbMs} ms` : "—"}</strong></div>
-                <div><span>Last Checked</span><strong>{monitors[0] ? new Date(monitors[0].created).toLocaleString() : "—"}</strong></div>
-                <div><span>Failures Recorded</span><strong>{monitors.filter((m) => !m.available).length}</strong></div>
+          {/* 8. SOURCE & MINDMAP */}
+          {section === "source-mindmap" && (
+            <div className="flow">
+              <div className="flatBar">
                 <div>
-                  <span className="row gap"><Lock size={11} /> SSL Certificate</span>
-                  <strong>
-                    {sslInfo
-                      ? sslInfo.applicable === false
-                        ? "N/A (HTTP)"
-                        : sslInfo.valid
-                          ? `Valid (${sslInfo.daysRemaining}d left)`
-                          : `Invalid / Error`
-                      : "Not checked"}
-                  </strong>
+                  <h1>Source &amp; Mindmap</h1>
+                  <p className="dim" style={{ fontSize: 12.5 }}>Full repository map and read-only CodeMirror 6 source viewer</p>
+                </div>
+                <div className="modeToggle">
+                  <button type="button" className={sourceSubTab === "mindmap" ? "active" : ""} onClick={() => setSourceSubTab("mindmap")}>Mindmap ({explorerFiles.length})</button>
+                  <button type="button" className={sourceSubTab === "editor" ? "active" : ""} onClick={() => setSourceSubTab("editor")}>CodeMirror 6</button>
                 </div>
               </div>
 
-              <MonitorHistoryCharts samples={monitors} />
+              <div className="flatBar">
+                <form className="row gap wrap" style={{ flex: 1 }} onSubmit={(e) => { e.preventDefault(); runTask("Loading repository", "Fetching GitHub tree", async () => { await loadGitHubMetadata(repoInput, activeBranch); setCode(await api("github/repo", { repo: repoInput })); }); }}>
+                  <input value={repoInput} onChange={(e) => setRepoInput(e.target.value)} placeholder="owner/repository" style={{ maxWidth: 260 }} />
+                  {branches.length > 0 && (
+                    <select value={activeBranch} onChange={(e) => { setActiveBranch(e.target.value); loadGitHubMetadata(repoInput, e.target.value); }} style={{ maxWidth: 150 }}>
+                      {branches.map((b) => <option key={b.name} value={b.name}>{b.name}</option>)}
+                    </select>
+                  )}
+                  <button type="submit" className="btn small" disabled={!repoInput.trim() || Boolean(busy)}>Load Repo</button>
+                </form>
+                <div className="row gap">
+                  {onImport && !project.localOnly && <button type="button" className="btn small secondary" onClick={onImport}>Connect GitHub</button>}
+                  <button type="button" className="btn small secondary" onClick={() => folderRef.current?.click()}><FolderCode size={13} /> Local Folder</button>
+                </div>
+              </div>
+
+              {sourceSubTab === "mindmap" ? (
+                <RepoMindmap repoName={repoInput || project.name} treeFiles={explorerFiles} code={code} localFiles={localFileObjs} onOpenFile={(p) => openFileInEditor(p)} />
+              ) : (
+                <CodeViewer files={explorerFiles} activeFile={activeFile} openTabs={openTabs} highlightLines={highlightLines} loadingFile={fileBusy} error={fileError} repo={repoInput || project.repo} branch={activeBranch} onSelectFile={(p) => openFileInEditor(p)} onCloseTab={(p) => { setOpenTabs((tabs) => tabs.filter((t) => t !== p)); if (activeFile?.path === p) setActiveFile(null); }} />
+              )}
+
+              {code.routes?.length > 0 && (
+                <div className="flatSection flow">
+                  <h2 className="sectionHeading" style={{ margin: 0 }}>Source-Discovered Routes ({code.routes.length})</h2>
+                  <DataTable
+                    data={code.routes}
+                    columns={[
+                      { accessorKey: "method", header: "Method", cell: (c) => <span className="orange mono">{c.getValue()}</span> },
+                      { accessorKey: "path", header: "Path", cell: (c) => <span className="mono">{c.getValue()}</span> },
+                      { accessorKey: "file", header: "File", cell: (c) => <button type="button" className="textLink mono" onClick={() => openFileInEditor(c.getValue(), c.row.original.line)}>{c.getValue()}:{c.row.original.line}</button> },
+                    ]}
+                    searchPlaceholder="Filter routes…"
+                  />
+                </div>
+              )}
             </div>
           )}
 
           {/* 9. REPORTS */}
           {section === "reports" && (
             <div className="flow">
-              <div className="row spread wrap gap">
+              <div className="flatBar">
                 <h1>Reports</h1>
-                <div className="row gap">
+                <div className="row gap wrap">
                   <button type="button" className="btn small secondary" disabled={!hasAny} onClick={exportAllJson}><Download size={13} /> JSON</button>
-                  <button type="button" className="btn small secondary" disabled={!findings.length} onClick={exportFindingsCsv}><Download size={13} /> CSV</button>
-                  <button type="button" className="btn small secondary" onClick={() => window.print()}><Printer size={13} /> Print / PDF</button>
+                  <button type="button" className="btn small secondary" disabled={!findings.length} onClick={exportCsv}><Download size={13} /> CSV</button>
+                  <button type="button" className="btn small secondary" disabled={!hasAny} onClick={exportPdf}><FileDown size={13} /> PDF</button>
+                  <button type="button" className="btn small secondary" onClick={() => window.print()}><Printer size={13} /> Print</button>
                 </div>
               </div>
 
-              <div className="surface pad row spread wrap gap">
-                <select value={reportCat} onChange={(e) => setReportCat(e.target.value)} style={{ maxWidth: 200 }}>
+              <div className="flatBar">
+                <select value={reportCat} onChange={(e) => setReportCat(e.target.value)} style={{ maxWidth: 190 }}>
                   {REPORT_CATEGORIES.slice(1).map((c) => <option key={c}>{c}</option>)}
                 </select>
-                <input value={reportLabel} onChange={(e) => setReportLabel(e.target.value)} placeholder="Report label…" style={{ maxWidth: 280 }} />
+                <input value={reportLabel} onChange={(e) => setReportLabel(e.target.value)} placeholder="Snapshot label…" style={{ maxWidth: 280 }} />
                 <button type="button" className="btn small" disabled={!hasAny || Boolean(busy) || project.localOnly} onClick={saveSnapshot}>
-                  <Save size={14} /> Save Report
+                  <Save size={13} /> Save Report
                 </button>
               </div>
 
-              <div className="row spread wrap gap">
+              <div className="flatBar">
                 <input value={reportSearch} onChange={(e) => setReportSearch(e.target.value)} placeholder="Search saved reports…" style={{ maxWidth: 260 }} />
-                <select value={reportFilterCat} onChange={(e) => setReportFilterCat(e.target.value)} style={{ maxWidth: 200 }}>
+                <select value={reportFilterCat} onChange={(e) => setReportFilterCat(e.target.value)} style={{ maxWidth: 190 }}>
                   {REPORT_CATEGORIES.map((c) => <option key={c}>{c}</option>)}
                 </select>
               </div>
 
-              <div className="surface pad flow printableReport">
-                <h3>Saved Reports ({filteredReports.length})</h3>
-                {filteredReports.length ? (
-                  filteredReports.map((r) => (
-                    <article key={r.id} className="finding row spread gap wrap">
+              <div className="flatSection printableReport">
+                <div className="flatList">
+                  {filteredReports.length ? filteredReports.map((r) => (
+                    <div key={r.id} className="flatListRow">
                       <div>
-                        <strong>{r.label}</strong>
-                        <p className="mono dim">ID: {r.id.slice(0, 8)} · {new Date(r.created).toLocaleString()} · {r.summary?.requests ?? 0} req · {r.summary?.failed ?? 0} failed</p>
+                        <strong style={{ fontSize: 13 }}>{r.label}</strong>
+                        <div className="mono dim" style={{ fontSize: 11 }}>{r.id.slice(0, 8)} · {new Date(r.created).toLocaleString()} · {r.summary?.requests ?? 0} req · {r.summary?.failed ?? 0} failed</div>
                       </div>
                       <div className="row gap no-print">
-                        <button
-                          type="button"
-                          className="btn small secondary"
-                          onClick={() => {
-                            if (Array.isArray(r.payload?.network)) setNetwork(r.payload.network);
-                            if (Array.isArray(r.payload?.events)) setEvents(r.payload.events);
-                            setSection("overview");
-                            setNotice("Loaded report: " + r.label);
-                          }}
-                        >
-                          View
-                        </button>
-                        <button
-                          type="button"
-                          className="icon"
-                          onClick={async () => {
-                            if (!confirm(`Delete report "${r.label}"?`)) return;
-                            await api(`projects/${project.id}/reports/${r.id}`, null, "DELETE").catch(() => {});
-                            loadReports();
-                          }}
-                        >
-                          <Trash2 size={14} />
-                        </button>
+                        <button type="button" className="btn small secondary" onClick={() => { if (Array.isArray(r.payload?.network)) setNetwork(r.payload.network); if (Array.isArray(r.payload?.events)) setEvents(r.payload.events); setSection("overview"); setNotice("Loaded report: " + r.label); }}>View</button>
+                        <button type="button" className="icon" onClick={async () => { if (!confirm(`Delete "${r.label}"?`)) return; await api(`projects/${project.id}/reports/${r.id}`, null, "DELETE").catch(() => {}); loadReports(); }}><Trash2 size={14} /></button>
                       </div>
-                    </article>
-                  ))
-                ) : (
-                  <p className="hint">No saved reports match your filter.</p>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* 10. TOOLS (Source Code, Repo Mindmap, Project Connection SDK, Browser & YouTube utilities) */}
-          {section === "tools" && (
-            <div className="flow">
-              <div className="row spread wrap gap">
-                <h1>Tools</h1>
-                <div className="modeToggle">
-                  <button type="button" className={toolTab === "source" ? "active" : ""} onClick={() => setToolTab("source")}>
-                    <FolderCode size={13} /> Source &amp; Mindmap
-                  </button>
-                  <button type="button" className={toolTab === "connection" ? "active" : ""} onClick={() => setToolTab("connection")}>
-                    <PlugZap size={13} /> Monitoring SDK
-                  </button>
-                  <button type="button" className={toolTab === "utilities" ? "active" : ""} onClick={() => setToolTab("utilities")}>
-                    <Compass size={13} /> Browser &amp; YouTube
-                  </button>
+                    </div>
+                  )) : <p className="hint" style={{ margin: 0 }}>No saved reports match your filter.</p>}
                 </div>
               </div>
-
-              {toolTab === "source" && (
-                <div className="flow">
-                  <div className="surface pad row spread wrap gap">
-                    <form
-                      className="row gap wrap"
-                      style={{ flex: 1 }}
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        runTask("Loading repository", "Fetching GitHub tree & routes", async () => {
-                          await loadGitHubMetadata(repoInput, activeBranch);
-                          setCode(await api("github/repo", { repo: repoInput }));
-                        });
-                      }}
-                    >
-                      <input value={repoInput} onChange={(e) => setRepoInput(e.target.value)} placeholder="owner/repository" style={{ maxWidth: 260 }} />
-                      {branches.length > 0 && (
-                        <select value={activeBranch} onChange={(e) => { setActiveBranch(e.target.value); loadGitHubMetadata(repoInput, e.target.value); }} style={{ maxWidth: 150 }}>
-                          {branches.map((b) => <option key={b.name} value={b.name}>{b.name}</option>)}
-                        </select>
-                      )}
-                      <button type="submit" className="btn small" disabled={!repoInput.trim() || Boolean(busy)}>Load Repo</button>
-                    </form>
-                    <div className="row gap">
-                      <button type="button" className={"pillBtn " + (sourceSubTab === "mindmap" ? "active" : "")} onClick={() => setSourceSubTab("mindmap")}>Mindmap ({explorerFiles.length})</button>
-                      <button type="button" className={"pillBtn " + (sourceSubTab === "editor" ? "active" : "")} onClick={() => setSourceSubTab("editor")}>CodeMirror 6</button>
-                      {onImport && !project.localOnly && <button type="button" className="btn small secondary" onClick={onImport}>Connect GitHub</button>}
-                      <button type="button" className="btn small secondary" onClick={() => folderRef.current?.click()}><FolderCode size={13} /> Local Folder</button>
-                    </div>
-                  </div>
-
-                  {sourceSubTab === "mindmap" ? (
-                    <RepoMindmap repoName={repoInput || project.name} treeFiles={explorerFiles} code={code} localFiles={localFileObjs} onOpenFile={(p) => openFileInEditor(p)} />
-                  ) : (
-                    <CodeViewer
-                      files={explorerFiles}
-                      activeFile={activeFile}
-                      openTabs={openTabs}
-                      highlightLines={highlightLines}
-                      loadingFile={fileBusy}
-                      error={fileError}
-                      repo={repoInput || project.repo}
-                      branch={activeBranch}
-                      onSelectFile={(p) => openFileInEditor(p)}
-                      onCloseTab={(p) => {
-                        setOpenTabs((tabs) => tabs.filter((t) => t !== p));
-                        if (activeFile?.path === p) setActiveFile(null);
-                      }}
-                    />
-                  )}
-
-                  {code.routes?.length > 0 && (
-                    <div className="surface pad flow">
-                      <h3>Detected Route Handlers ({code.routes.length})</h3>
-                      <DataTable
-                        data={code.routes}
-                        columns={[
-                          { accessorKey: "method", header: "Method", cell: (c) => <span className="orange mono">{c.getValue()}</span> },
-                          { accessorKey: "path", header: "Path", cell: (c) => <span className="mono">{c.getValue()}</span> },
-                          {
-                            accessorKey: "file",
-                            header: "File",
-                            cell: (c) => (
-                              <button type="button" className="textLink mono" onClick={() => openFileInEditor(c.getValue(), c.row.original.line)}>
-                                {c.getValue()}:{c.row.original.line}
-                              </button>
-                            ),
-                          },
-                        ]}
-                        searchPlaceholder="Filter routes…"
-                      />
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {toolTab === "connection" && <ProjectConnectionView project={project} />}
-
-              {toolTab === "utilities" && (
-                <div className="branchCards">
-                  <a href="/browser" className="surface branchCard">
-                    <Compass size={26} className="orange" />
-                    <h3>Fullscreen Browser</h3>
-                    <p>Google Programmable Search + live Chromium streaming in a separate utility branch.</p>
-                    <span className="textLink">Open Browser <ExternalLink size={14} /></span>
-                  </a>
-                  <a href="/youtube" className="surface branchCard">
-                    <MonitorPlay size={26} className="orange" />
-                    <h3>YouTube Hub</h3>
-                    <p>Search embeddable tutorials, watch in theater mode, and manage your watch queue.</p>
-                    <span className="textLink">Open YouTube Hub <ExternalLink size={14} /></span>
-                  </a>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* 11. SETTINGS (Includes Private Admin API Health Center ONLY for verified admins) */}
-          {section === "settings" && (
-            <div className="flow">
-              <h1>Settings</h1>
-              <div className="twoColCharts">
-                <section className="surface pad flow">
-                  <h3>Project Details</h3>
-                  <div className="mono dim" style={{ fontSize: 12 }}>
-                    <div>Name: {project.name}</div>
-                    <div>URL: {project.url || "None"}</div>
-                    <div>Repo: {project.repo || "None"}</div>
-                    <div>Environment: {project.envType || "local"}</div>
-                  </div>
-                </section>
-                <section className="surface pad flow">
-                  <h3>Appearance &amp; Security</h3>
-                  <button type="button" className="btn small secondary" style={{ width: "fit-content" }} onClick={toggleTheme}>
-                    {theme === "dark" ? <Sun size={14} /> : <Moon size={14} />}
-                    Switch to {theme === "dark" ? "Light" : "Dark"} Theme
-                  </button>
-                  <p className="hint" style={{ margin: 0 }}>
-                    API keys and provider tokens remain strictly server-side.
-                    {audits.security ? ` Last HTTP security header check: ${audits.security.score}%.` : ""}
-                  </p>
-                </section>
-              </div>
-
-              {audits.security && (
-                <section className="surface pad flow">
-                  <h3 className="row gap"><ShieldCheck size={16} className="orange" /> HTTP Security Headers</h3>
-                  {audits.security.checks.map((c) => (
-                    <div key={c.id} className="checkRow">
-                      {c.pass ? <CheckCircle2 size={15} className="green" /> : <AlertCircle size={15} className="orange" />}
-                      <div><strong>{c.label}</strong><div className="mono dim" style={{ fontSize: 11 }}>{c.detail}</div></div>
-                    </div>
-                  ))}
-                  <SeverityChart findings={findings} />
-                </section>
-              )}
-
-              {user?.isAdmin && <AdminApiHealthCenter />}
             </div>
           )}
         </section>
       </div>
 
-      <input
-        hidden
-        type="file"
-        accept=".har,.json"
-        ref={harRef}
-        onChange={async (e) => {
-          const f = e.target.files?.[0];
-          e.target.value = "";
-          if (!f) return;
-          runTask("Importing HAR", "Parsing HAR entries", async () => {
-            const parsed = readReport(await f.text());
-            setNetwork((n) => [...n, ...parsed.network.map((x) => ({ ...x, source: parsed.source }))].slice(-500));
-            setEvents((ev) => [...ev, ...parsed.events].slice(-300));
-            setSection("network");
-          });
-        }}
-      />
+      <input hidden type="file" accept=".har,.json" ref={harRef} onChange={async (e) => {
+        const f = e.target.files?.[0]; e.target.value = ""; if (!f) return;
+        runTask("Importing HAR", "Parsing HAR entries", async () => {
+          const parsed = readReport(await f.text());
+          setNetwork((n) => [...n, ...parsed.network.map((x) => ({ ...x, source: parsed.source }))].slice(-500));
+          setEvents((ev) => [...ev, ...parsed.events].slice(-300));
+          setSection("devtools");
+        });
+      }} />
       <input hidden type="file" multiple webkitdirectory="" ref={folderRef} onChange={handleFolderScan} />
 
-      <CommandPalette
-        open={cmdOpen}
-        onOpenChange={setCmdOpen}
-        modules={PROJECT_SECTIONS.map((s) => ({ id: s.id, title: s.label, icon: s.icon }))}
-        actions={cmdActions}
-        onSelectModule={setSection}
-      />
+      <WingAiDrawer open={wingAiOpen} onClose={() => setWingAiOpen(false)} project={project} findings={findings} />
+      <CommandPalette open={cmdOpen} onOpenChange={setCmdOpen} modules={PROJECT_SECTIONS.map((s) => ({ id: s.id, title: s.label, icon: s.icon }))} actions={cmdActions} onSelectModule={setSection} />
     </main>
   );
 }

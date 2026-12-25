@@ -4,8 +4,6 @@
  * a compatible Performance audit without double-running Chromium.
  */
 import { existsSync } from "node:fs";
-import lighthouse from "lighthouse";
-import { launch as launchChrome } from "chrome-launcher";
 import { local } from "./db.mjs";
 import { validateOutboundUrl } from "./net-guard.mjs";
 import { runDeepSeoAnalysis } from "./seo-engine.mjs";
@@ -204,6 +202,11 @@ export async function runLighthouseAudit(rawUrl, { owner = "anon", force = false
   const started = Date.now();
   try {
     onStage?.("Launching Chromium for Lighthouse");
+    // Lazy-load heavy Lighthouse modules so backend cold-boot stays under 300ms.
+    const [{ default: lighthouse }, { launch: launchChrome }] = await Promise.all([
+      import("lighthouse"),
+      import("chrome-launcher"),
+    ]);
     const chromePath = findChromePath();
     chrome = await launchChrome({
       chromePath,
