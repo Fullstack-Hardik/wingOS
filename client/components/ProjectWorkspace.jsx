@@ -3,17 +3,16 @@ import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import dynamic from "next/dynamic";
 import {
   Activity,
-  MonitorCheck,
   Waypoints,
   SquareTerminal,
   Gauge,
-  Search,
+  SearchCheck,
   Send,
-  FolderCode,
-  ShieldCheck,
+  Users,
   LineChart,
   FileJson,
-  PlugZap,
+  Wrench,
+  Settings,
   ArrowLeft,
   PanelLeftClose,
   PanelLeftOpen,
@@ -21,38 +20,42 @@ import {
   Moon,
   Command,
   Loader2,
-  Upload,
   Save,
   Download,
-  Copy,
-  Check,
+  Printer,
   Trash2,
   RefreshCw,
-  Play,
+  FolderCode,
+  ShieldCheck,
   AlertCircle,
   CheckCircle2,
   ChevronRight,
   Box,
+  Compass,
+  MonitorPlay,
+  ExternalLink,
+  Lock,
+  PlugZap,
 } from "lucide-react";
 import { Brand } from "./Brand";
 import Assistant from "./Assistant";
 import { useTheme } from "./ThemeProvider";
 import CommandPalette from "./CommandPalette";
 import DataTable from "./DataTable";
-import DomTreeInspector from "./DomTreeInspector";
-import AiSuggestionsPanel, { FindingItem } from "./AiSuggestionsPanel";
+import AiSuggestionsPanel from "./AiSuggestionsPanel";
 import ProjectConnectionView from "./ProjectConnectionView";
+import ConsolePanel from "../features/console/ConsolePanel";
+import NetworkPanel from "../features/network/NetworkPanel";
+import ApiTestingWorkspace from "../features/api-testing/ApiTestingWorkspace";
+import TrafficTestingWorkspace from "../features/traffic-testing/TrafficTestingWorkspace";
+import AdminApiHealthCenter from "../features/admin/AdminApiHealthCenter";
 import { api } from "../lib/api.mjs";
-import { insights, eventRow, requestRow, readReport, apiTarget } from "../lib/inspect.mjs";
+import { insights, eventRow, requestRow, readReport } from "../lib/inspect.mjs";
 import { computeAudits } from "../lib/outcomes.mjs";
-import {
-  buildCentralFindings,
-  buildPerformanceMetricsGuide,
-  buildOverviewAnswers,
-} from "../lib/findings.mjs";
+import { buildCentralFindings, buildPerformanceMetricsGuide } from "../lib/findings.mjs";
+import { buildCategorizedRecommendations, RECOMMENDATION_CATEGORIES } from "../lib/recommendations.mjs";
 import { fromFolder } from "../lib/source.mjs";
 
-// Lazy-load heavy visualizations & editors on demand.
 const CodeViewer = dynamic(() => import("./CodeViewer"), {
   ssr: false,
   loading: () => <div className="chartEmpty">Loading CodeMirror 6 editor…</div>,
@@ -62,71 +65,100 @@ const RepoMindmap = dynamic(() => import("./RepoMindmap"), {
   loading: () => <div className="chartEmpty">Loading repository mindmap…</div>,
 });
 const ChartCard = dynamic(() => import("./charts/ChartsSuite").then((m) => m.ChartCard), { ssr: false });
-const CdpNetworkWaterfall = dynamic(() => import("./charts/ChartsSuite").then((m) => m.CdpNetworkWaterfall), {
-  ssr: false,
-  loading: () => <div className="chartEmpty">Loading network waterfall…</div>,
-});
 const ResourceSizeChart = dynamic(() => import("./charts/ChartsSuite").then((m) => m.ResourceSizeChart), { ssr: false });
 const JsExecutionTimeline = dynamic(() => import("./charts/ChartsSuite").then((m) => m.JsExecutionTimeline), { ssr: false });
 const PageLoadingTimeline = dynamic(() => import("./charts/ChartsSuite").then((m) => m.PageLoadingTimeline), { ssr: false });
 const MonitorHistoryCharts = dynamic(() => import("./charts/ChartsSuite").then((m) => m.MonitorHistoryCharts), { ssr: false });
-const LoadTestChart = dynamic(() => import("./charts/ChartsSuite").then((m) => m.LoadTestChart), { ssr: false });
 const StatusDistributionChart = dynamic(() => import("./charts/AnalyticsCharts").then((m) => m.StatusDistributionChart), { ssr: false });
 const SeverityChart = dynamic(() => import("./charts/AnalyticsCharts").then((m) => m.SeverityChart), { ssr: false });
 
 export const PROJECT_SECTIONS = [
   { id: "overview", label: "Overview", icon: Activity },
-  { id: "inspector", label: "Website Inspector", icon: MonitorCheck },
   { id: "network", label: "Network", icon: Waypoints },
   { id: "console", label: "Console", icon: SquareTerminal },
   { id: "performance", label: "Performance", icon: Gauge },
-  { id: "seo", label: "SEO", icon: Search },
+  { id: "seo-a11y", label: "SEO & Accessibility", icon: SearchCheck },
   { id: "api-testing", label: "API Testing", icon: Send },
-  { id: "source-code", label: "Source Code", icon: FolderCode },
-  { id: "security", label: "Security", icon: ShieldCheck },
+  { id: "traffic-testing", label: "Traffic Testing", icon: Users },
   { id: "monitoring", label: "Monitoring", icon: LineChart },
   { id: "reports", label: "Reports", icon: FileJson },
-  { id: "connection", label: "Project Connection", icon: PlugZap },
+  { id: "tools", label: "Tools", icon: Wrench },
+  { id: "settings", label: "Settings", icon: Settings },
+];
+
+const REPORT_CATEGORIES = [
+  "All",
+  "Website Analysis",
+  "Performance Audit",
+  "SEO Audit",
+  "Accessibility Audit",
+  "Network Analysis",
+  "Console Analysis",
+  "Traffic Test",
+  "Monitoring Report",
+  "Repository Analysis",
 ];
 
 const emptyCode = { files: 0, available: 0, routes: [], notes: [], packages: [], imports: [] };
 
 function loadState(projectId) {
   try {
-    const raw = sessionStorage.getItem(`wingos_v2_${projectId}`);
+    const raw = sessionStorage.getItem(`wingos_v3_${projectId}`);
     return raw ? JSON.parse(raw) : null;
   } catch {
     return null;
   }
 }
 
-export default function ProjectWorkspace({ onImport, project, onExit, providers = {} }) {
+function downloadFile(name, content, type) {
+  const blob = new Blob([content], { type });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+export default function ProjectWorkspace({ onImport, project, user = null, onExit, providers = {} }) {
   const { theme, toggleTheme } = useTheme();
   const harRef = useRef(null);
   const folderRef = useRef(null);
 
   const initial = useMemo(() => (project.localOnly ? null : loadState(project.id)), [project.id, project.localOnly]);
   const defaultTab =
-    project.tab === "Source Code" ? "source-code" : project.url ? "overview" : project.repo || project.initialCode ? "source-code" : "overview";
+    project.tab === "Source Code" ? "tools" : project.url ? "overview" : project.repo || project.initialCode ? "tools" : "overview";
 
   const [section, setSection] = useState(defaultTab);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [cmdOpen, setCmdOpen] = useState(false);
 
-  // Core Telemetry State (strictly real observed data!)
+  // Real observed telemetry state (zero fake/random defaults!)
   const [page, setPage] = useState(initial?.page || null);
-  const [deep, setDeep] = useState(initial?.deep || null);
+  const [deep, setDeep] = useState(null);
   const [seo, setSeo] = useState(initial?.seo || null);
+  const [lhAudit, setLhAudit] = useState(initial?.lhAudit || null);
+  const [sslInfo, setSslInfo] = useState(initial?.sslInfo || null);
   const [network, setNetwork] = useState(initial?.network || []);
   const [events, setEvents] = useState(initial?.events || []);
   const [code, setCode] = useState(project.initialCode || initial?.code || emptyCode);
-  const [bridgePerf, setBridgePerf] = useState([]);
   const [monitors, setMonitors] = useState([]);
-  const [loadTestResult, setLoadTestResult] = useState(null);
-  const [selectedNetReq, setSelectedNetReq] = useState(null);
+  const [monitorIntervalSec, setMonitorIntervalSec] = useState(0);
 
-  // Source Code & Mindmap State
-  const [sourceSubTab, setSourceSubTab] = useState("mindmap"); // "mindmap" | "editor"
+  // Execution lifecycle feedback
+  const [lifecycle, setLifecycle] = useState({ status: "IDLE", stage: "" });
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  // SEO & A11y sub-tab
+  const [auditCatTab, setAuditCatTab] = useState("seo"); // seo | accessibility | best-practices | performance | storage
+
+  // Recommendations tab
+  const [recCat, setRecCat] = useState("All");
+
+  // Tools sub-tab (preserves Source Code, Repo Mindmap, Project Connection, Browser & YouTube!)
+  const [toolTab, setToolTab] = useState(project.tab === "Source Code" || project.repo ? "source" : "utilities");
+  const [sourceSubTab, setSourceSubTab] = useState("mindmap");
   const [branches, setBranches] = useState([]);
   const [activeBranch, setActiveBranch] = useState("HEAD");
   const [treeFiles, setTreeFiles] = useState([]);
@@ -145,38 +177,14 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
   const [execResult, setExecResult] = useState(initial?.execResult || null);
   const [aiBusy, setAiBusy] = useState("");
 
-  // API Testing State
-  const [reqMethod, setReqMethod] = useState("GET");
-  const [reqUrl, setReqUrl] = useState(project.url || "");
-  const [reqHeaders, setReqHeaders] = useState('{\n  "Accept": "application/json"\n}');
-  const [reqBody, setReqBody] = useState("{}");
-  const [reqMode, setReqMode] = useState("server");
-  const [reply, setReply] = useState(null);
-  const [pmPath, setPmPath] = useState("/");
-  const [pmMethod, setPmMethod] = useState("GET");
-  const [pmResult, setPmResult] = useState(null);
-
-  // Console dev bridge state (preserved intact!)
-  const [bridgeTag, setBridgeTag] = useState("");
-  const [bridgeCopied, setBridgeCopied] = useState(false);
-  const [bridgeRunning, setBridgeRunning] = useState(false);
-  const [bridgeConnected, setBridgeConnected] = useState(false);
-  const frameRef = useRef(null);
-
-  // Load Test form state
-  const [ltRequests, setLtRequests] = useState(8);
-  const [ltConcurrency, setLtConcurrency] = useState(2);
-  const [ltAuthorized, setLtAuthorized] = useState(false);
-
-  // Reports & Status
+  // Reports state
   const [savedReports, setSavedReports] = useState([]);
   const [reportLabel, setReportLabel] = useState("");
-  const [busy, setBusy] = useState("");
-  const [notice, setNotice] = useState("");
-  const [error, setError] = useState("");
+  const [reportCat, setReportCat] = useState("Website Analysis");
+  const [reportFilterCat, setReportFilterCat] = useState("All");
+  const [reportSearch, setReportSearch] = useState("");
 
   useEffect(() => {
-    setBridgeTag(`<script src="${location.origin}/wingos-bridge.js"></script>`);
     api("agents").then(setAiStatus).catch(() => setAiStatus({ planner: "Unavailable", executor: "Unavailable" }));
   }, []);
 
@@ -184,11 +192,12 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
     if (project.localOnly) return;
     try {
       sessionStorage.setItem(
-        `wingos_v2_${project.id}`,
+        `wingos_v3_${project.id}`,
         JSON.stringify({
           page,
-          deep: null, // Keep deep inspect lightweight in sessionStorage; keep full object in memory.
           seo,
+          sslInfo,
+          lhAudit: lhAudit ? { ...lhAudit, categories: lhAudit.categories } : null,
           network: network.slice(-150),
           events: events.slice(-80),
           code,
@@ -197,44 +206,7 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
         }),
       );
     } catch {}
-  }, [project.id, project.localOnly, page, seo, network, events, code, planResult, execResult]);
-
-  // Listen for optional local dev bridge events
-  useEffect(() => {
-    if (!bridgeRunning || !project.url) return;
-    const targetOrigin = new URL(project.url).origin;
-    function receive(e) {
-      if (!frameRef.current || e.source !== frameRef.current.contentWindow || e.origin !== targetOrigin || e.data?.wing !== "wingos-v1") return;
-      if (e.data.kind === "ready") setBridgeConnected(true);
-      else if (e.data.kind === "performance") {
-        setBridgePerf(
-          ["dns", "connect", "firstByte", "domReady", "load", "paint", "resources"]
-            .filter((k) => Number.isFinite(e.data[k]) && e.data[k] >= 0)
-            .map((k) => [k, Math.round(e.data[k])]),
-        );
-      } else if (e.data.kind === "request" && typeof e.data.url === "string") {
-        setNetwork((rows) => [...rows, { ...requestRow(e.data), source: "Dev bridge" }].slice(-500));
-      } else if (["warn", "error", "rejection"].includes(e.data.kind) && typeof e.data.message === "string") {
-        setEvents((rows) => [...rows, eventRow(e.data)].slice(-200));
-      }
-    }
-    window.addEventListener("message", receive);
-    return () => window.removeEventListener("message", receive);
-  }, [bridgeRunning, project.url]);
-
-  const runTask = useCallback(async (label, fn) => {
-    if (busy) return;
-    setError("");
-    setNotice("");
-    setBusy(label);
-    try {
-      await fn();
-    } catch (e) {
-      setError(e.message || "Operation failed.");
-    } finally {
-      setBusy("");
-    }
-  }, [busy]);
+  }, [project.id, project.localOnly, page, seo, sslInfo, lhAudit, network, events, code, planResult, execResult]);
 
   const loadReports = useCallback(async () => {
     if (project.localOnly) return;
@@ -252,32 +224,21 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
     } catch {}
   }, [project.id, project.localOnly]);
 
-  const loadGitHubMetadata = useCallback(
-    async (slug, ref = "HEAD") => {
-      if (!slug) return;
-      try {
-        const [br, tr] = await Promise.all([
-          api(`github/branches?repo=${encodeURIComponent(slug)}`).catch(() => ({ branches: [] })),
-          api("github/tree", { repo: slug, ref }).catch(() => ({ files: [] })),
-        ]);
-        if (br.branches?.length) setBranches(br.branches);
-        if (tr.files?.length) setTreeFiles(tr.files);
-      } catch {}
-    },
-    [],
-  );
+  const loadGitHubMetadata = useCallback(async (slug, ref = "HEAD") => {
+    if (!slug) return;
+    try {
+      const [br, tr] = await Promise.all([
+        api(`github/branches?repo=${encodeURIComponent(slug)}`).catch(() => ({ branches: [] })),
+        api("github/tree", { repo: slug, ref }).catch(() => ({ files: [] })),
+      ]);
+      if (br.branches?.length) setBranches(br.branches);
+      if (tr.files?.length) setTreeFiles(tr.files);
+    } catch {}
+  }, []);
 
   useEffect(() => {
     loadReports();
     loadMonitors();
-    if (!project.localOnly && project.url && !page && !network.length) {
-      api("analyze/url", { url: project.url })
-        .then((d) => {
-          setPage(d);
-          setNetwork([{ ...requestRow({ url: d.url, method: "GET", status: d.status, ms: d.ms }), source: "Auto Inspect" }]);
-        })
-        .catch(() => {});
-    }
     if (!project.localOnly && project.repo) {
       loadGitHubMetadata(project.repo, activeBranch);
       if (!project.initialCode && !code.files) {
@@ -287,88 +248,285 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project.id]);
 
-  // Computed real intelligence
+  // Optional auto-interval monitoring poll while tab stays open
+  useEffect(() => {
+    if (!monitorIntervalSec || !project.url || project.localOnly) return;
+    const id = setInterval(() => {
+      api(`projects/${project.id}/monitors/check`, {})
+        .then((res) => {
+          if (res.sample) setMonitors((prev) => [res.sample, ...prev]);
+        })
+        .catch(() => {});
+    }, monitorIntervalSec * 1000);
+    return () => clearInterval(id);
+  }, [monitorIntervalSec, project.id, project.url, project.localOnly]);
+
+  const runTask = useCallback(
+    async (label, stage, fn) => {
+      if (busy) return;
+      setError("");
+      setNotice("");
+      setBusy(label);
+      setLifecycle({ status: "RUNNING", stage: stage || label });
+      try {
+        await fn();
+        setLifecycle((prev) => (prev.status === "FAILED" ? prev : { status: "COMPLETED", stage: "Completed" }));
+      } catch (e) {
+        setError(e.message || "Operation failed.");
+        setLifecycle({ status: "FAILED", stage: e.message || "Failed" });
+      } finally {
+        setBusy("");
+      }
+    },
+    [busy],
+  );
+
+  // Unified real capture for Console & Network (Playwright + CDP)
+  const runLiveBrowserCapture = ({ preserve = false } = {}) =>
+    runTask("Capturing live browser telemetry", "Connecting to browser worker", async () => {
+      if (!project.url) throw Error("Add a URL to this project first.");
+      setLifecycle({ status: "RUNNING", stage: "Opening target website & capturing CDP activity" });
+      const result = await api("inspect/deep", {
+        url: project.url,
+        projectId: project.localOnly ? undefined : project.id,
+      });
+      setDeep(result);
+      if (preserve) {
+        setEvents((prev) => [...prev, ...(result.console || [])].slice(-300));
+      } else {
+        setEvents(result.console || []);
+      }
+      setNotice(`Captured ${result.network.length} network request(s) and ${result.console.length} console event(s) in ${(result.durationMs / 1000).toFixed(1)}s.`);
+      loadMonitors();
+    });
+
+  // Single primary action for Performance: Run Performance Audit (self-hosted Lighthouse!)
+  const runPerformanceAudit = (force = true) =>
+    runTask("Running Lighthouse Performance Audit", "Running Lighthouse", async () => {
+      if (!project.url) throw Error("Add a URL to run Performance Audit.");
+      const res = await api("audit/performance", {
+        url: project.url,
+        projectId: project.localOnly ? undefined : project.id,
+        force,
+        formFactor: "desktop",
+      });
+      setLhAudit(res.audit);
+      setNotice(
+        `Performance Audit completed${res.audit.reusedCache ? " (reused cached run)" : ""} — Performance ${res.audit.scores?.performance ?? "—"}, LCP ${res.audit.metrics?.lcpMs ?? "—"} ms.`,
+      );
+      loadMonitors();
+    });
+
+  // Single primary action for SEO & Accessibility: Run Full Website Audit
+  const runFullAudit = () =>
+    runTask("Running Full Website Audit", "Running SEO, Lighthouse, Accessibility & SSL checks", async () => {
+      if (!project.url) throw Error("Add a URL to run Full Website Audit.");
+      const res = await api("audit/full", {
+        url: project.url,
+        projectId: project.localOnly ? undefined : project.id,
+        force: false,
+        includeDeep: true,
+      });
+      if (res.page) setPage(res.page);
+      if (res.ssl) setSslInfo(res.ssl);
+      if (res.seo) setSeo(res.seo);
+      if (res.lighthouse) setLhAudit(res.lighthouse);
+      if (res.deep) {
+        setDeep(res.deep);
+        setEvents(res.deep.console || []);
+      }
+      setLifecycle({
+        status: res.status || "COMPLETED",
+        stage: res.errors?.length ? `Finished with ${res.errors.length} sub-audit error(s)` : "All audits complete",
+      });
+      setNotice(
+        `Full Website Audit ${res.status}: SEO ${res.lighthouse?.scores?.seo ?? res.seo?.score ?? "—"}, Accessibility ${res.lighthouse?.scores?.accessibility ?? "—"}, Best Practices ${res.lighthouse?.scores?.bestPractices ?? "—"}.`,
+      );
+      loadMonitors();
+    });
+
+  const runAvailabilityAndSsl = () =>
+    runTask("Checking availability & SSL certificate", "Checking HTTP status & TLS certificate", async () => {
+      if (!project.url) throw Error("Add a URL first.");
+      const [monRes, sslRes] = await Promise.all([
+        api(`projects/${project.id}/monitors/check`, {}),
+        api("monitors/ssl", { url: project.url }).catch(() => null),
+      ]);
+      if (monRes?.sample) setMonitors((prev) => [monRes.sample, ...prev]);
+      if (sslRes?.ssl) setSslInfo(sslRes.ssl);
+      setNotice(
+        monRes.sample?.available
+          ? `HTTP ${monRes.sample.httpStatus} (${monRes.sample.ttfbMs} ms)${sslRes?.ssl?.daysRemaining != null ? ` · SSL expires in ${sslRes.ssl.daysRemaining}d` : ""}`
+          : `Unreachable: ${monRes.error || "Check failed"}`,
+      );
+    });
+
+  // Derived data (100% real observed inputs)
+  const devNetwork = useMemo(() => {
+    if (deep?.network?.length) return deep.network;
+    return network.map((r, i) => ({
+      id: `manual-${i}`,
+      name: String(r.path || "/").split("/").filter(Boolean).pop() || "/",
+      url: r.path,
+      method: r.method,
+      status: r.status,
+      resourceType: "Fetch/XHR",
+      initiator: r.source || "API Testing",
+      transferSize: r.bytes || 0,
+      resourceSize: r.bytes || 0,
+      durationMs: r.ms,
+      startOffsetMs: i * 30,
+      failed: !r.status || r.status >= 400,
+      timings: r.timings || { ttfbMs: r.ms || 0 },
+    }));
+  }, [deep, network]);
+
   const { summary } = useMemo(() => insights(network, events, code), [network, events, code]);
   const audits = useMemo(() => computeAudits(page, network, events), [page, network, events]);
   const findings = useMemo(
     () => buildCentralFindings({ project, page, deep, seo, network, events, code }),
     [project, page, deep, seo, network, events, code],
   );
+  const categorizedRecs = useMemo(
+    () => buildCategorizedRecommendations({ findings, lighthouse: lhAudit }),
+    [findings, lhAudit],
+  );
   const perfGuide = useMemo(
     () => buildPerformanceMetricsGuide(deep, page, network),
     [deep, page, network],
   );
-  const overviewAnswers = useMemo(
-    () => buildOverviewAnswers({ page, deep, seo, network, events, findings }),
-    [page, deep, seo, network, events, findings],
-  );
-  const hasAny = Boolean(page || deep || seo || network.length || events.length || code.files);
 
-  // Actions
-  const runDeepInspect = () =>
-    runTask("Running Playwright + CDP deep inspection", async () => {
-      if (!project.url) throw Error("Add a URL to run Website Inspector.");
-      const result = await api("inspect/deep", { url: project.url, projectId: project.localOnly ? undefined : project.id });
-      setDeep(result);
-      setNotice(`Deep inspection finished in ${(result.durationMs / 1000).toFixed(1)}s (${result.network.length} requests, ${result.dom.totalNodes} DOM nodes).`);
-      loadMonitors();
-    });
+  // 8 Primary Overview Health Cards (strictly "Not analyzed yet" when unrun)
+  const overviewCards = useMemo(() => {
+    const latestMon = monitors[0];
+    const availStatus = latestMon
+      ? latestMon.available
+        ? `HTTP ${latestMon.httpStatus}`
+        : "Offline / Error"
+      : page?.status
+        ? `HTTP ${page.status}`
+        : deep?.status
+          ? `HTTP ${deep.status}`
+          : "Not analyzed yet";
+    const availOk = availStatus.startsWith("HTTP 2") || availStatus.startsWith("HTTP 3");
+    const perfScore = lhAudit?.scores?.performance ?? null;
+    const seoScore = lhAudit?.scores?.seo ?? seo?.score ?? null;
+    const a11yScore = lhAudit?.scores?.accessibility ?? null;
+    const bpScore = lhAudit?.scores?.bestPractices ?? null;
+    const loadMs = deep?.performance?.loadEventMs ?? lhAudit?.metrics?.interactiveMs ?? page?.ms ?? null;
+    const netCount = deep?.network?.length || network.length || null;
+    const jsErrCount = deep?.console
+      ? deep.console.filter((c) => c.level === "error" || ["error", "exception", "rejection"].includes(c.kind)).length
+      : events.length
+        ? events.filter((c) => ["error", "exception", "rejection"].includes(c.kind)).length
+        : null;
 
-  const runSeoInspect = () =>
-    runTask("Running technical SEO analysis", async () => {
-      if (!project.url) throw Error("Add a URL to run SEO analysis.");
-      const result = await api("inspect/seo", { url: project.url, projectId: project.localOnly ? undefined : project.id });
-      setSeo(result);
-      setNotice(`SEO scan complete — technical score ${result.score}%.`);
-      loadMonitors();
-    });
+    return [
+      {
+        title: "Website Availability",
+        value: availStatus,
+        unit: "",
+        source: latestMon ? latestMon.source : page ? "HTTP Check" : deep ? "Playwright CDP" : "—",
+        at: latestMon?.created || page?.observedAt || deep?.observedAt || null,
+        desc: "Live HTTP reachability from server worker.",
+        tone: availStatus === "Not analyzed yet" ? "neutral" : availOk ? "good" : "bad",
+        target: "monitoring",
+      },
+      {
+        title: "Performance Score",
+        value: perfScore != null ? `${perfScore}` : "Not analyzed yet",
+        unit: perfScore != null ? "/ 100" : "",
+        source: lhAudit ? `Lighthouse ${lhAudit.engineVersion}` : "—",
+        at: lhAudit?.fetchedAt || null,
+        desc: "Self-hosted lab score (FCP, LCP, TBT, CLS, SI).",
+        tone: perfScore == null ? "neutral" : perfScore >= 90 ? "good" : perfScore >= 50 ? "warn" : "bad",
+        target: "performance",
+      },
+      {
+        title: "SEO Score",
+        value: seoScore != null ? `${seoScore}` : "Not analyzed yet",
+        unit: seoScore != null ? "/ 100" : "",
+        source: lhAudit ? "Lighthouse SEO" : seo ? "cheerio SEO" : "—",
+        at: lhAudit?.fetchedAt || seo?.observedAt || null,
+        desc: "Technical crawlability & metadata checks.",
+        tone: seoScore == null ? "neutral" : seoScore >= 90 ? "good" : seoScore >= 60 ? "warn" : "bad",
+        target: "seo-a11y",
+      },
+      {
+        title: "Accessibility Score",
+        value: a11yScore != null ? `${a11yScore}` : "Not analyzed yet",
+        unit: a11yScore != null ? "/ 100" : "",
+        source: lhAudit ? "Lighthouse A11y" : "—",
+        at: lhAudit?.fetchedAt || null,
+        desc: "WCAG automated rules (plus manual checks).",
+        tone: a11yScore == null ? "neutral" : a11yScore >= 90 ? "good" : a11yScore >= 60 ? "warn" : "bad",
+        target: "seo-a11y",
+      },
+      {
+        title: "Best Practices Score",
+        value: bpScore != null ? `${bpScore}` : "Not analyzed yet",
+        unit: bpScore != null ? "/ 100" : "",
+        source: lhAudit ? "Lighthouse BP" : "—",
+        at: lhAudit?.fetchedAt || null,
+        desc: "HTTPS, console hygiene, and modern web standards.",
+        tone: bpScore == null ? "neutral" : bpScore >= 90 ? "good" : bpScore >= 60 ? "warn" : "bad",
+        target: "seo-a11y",
+      },
+      {
+        title: "Page Load Time",
+        value: loadMs != null ? `${loadMs}` : "Not analyzed yet",
+        unit: loadMs != null ? "ms" : "",
+        source: deep ? "Navigation API" : lhAudit ? "Lighthouse Lab" : page ? "HTTP Fetch" : "—",
+        at: deep?.observedAt || lhAudit?.fetchedAt || page?.observedAt || null,
+        desc: "Measured laboratory load duration.",
+        tone: loadMs == null ? "neutral" : loadMs <= 2500 ? "good" : loadMs <= 5000 ? "warn" : "bad",
+        target: "performance",
+      },
+      {
+        title: "Network Requests",
+        value: netCount != null ? `${netCount}` : "Not analyzed yet",
+        unit: netCount != null ? "req" : "",
+        source: deep ? "Playwright CDP" : network.length ? "API / HAR" : "—",
+        at: deep?.observedAt || null,
+        desc: "Captured requests in current inspection.",
+        tone: "neutral",
+        target: "network",
+      },
+      {
+        title: "JavaScript Errors",
+        value: jsErrCount != null ? `${jsErrCount}` : "Not analyzed yet",
+        unit: jsErrCount != null ? "err" : "",
+        source: deep ? "Playwright Console" : events.length ? "Console Log" : "—",
+        at: deep?.observedAt || null,
+        desc: "Runtime exceptions, rejections & console.error().",
+        tone: jsErrCount == null ? "neutral" : jsErrCount === 0 ? "good" : "bad",
+        target: "console",
+      },
+    ];
+  }, [monitors, page, deep, lhAudit, seo, network, events]);
 
-  const runQuickAnalyze = () =>
-    runTask("Inspecting HTTP & headers", async () => {
-      if (!project.url) return;
-      const d = await api("analyze/url", { url: project.url });
-      setPage(d);
-      setNetwork((n) => [...n, { ...requestRow({ url: d.url, method: "GET", status: d.status, ms: d.ms }), source: "Analyze" }].slice(-500));
-    });
-
-  const runAvailabilityCheck = () =>
-    runTask("Checking availability", async () => {
-      const res = await api(`projects/${project.id}/monitors/check`, {});
-      setMonitors((prev) => [res.sample, ...prev]);
-      setNotice(res.sample.available ? `Site responded HTTP ${res.sample.httpStatus} (${res.sample.ttfbMs} ms).` : `Check failed: ${res.error || "unreachable"}`);
-    });
-
-  const runLoadTest = (e) => {
-    e.preventDefault();
-    runTask("Running authorized load test", async () => {
-      const res = await api("inspect/load-test", {
-        url: project.url,
-        requests: ltRequests,
-        concurrency: ltConcurrency,
-        authorized: ltAuthorized,
-      });
-      setLoadTestResult(res);
-      setNotice(`Load test complete: ${res.successRate}% success, avg ${res.avgMs} ms, p95 ${res.p95Ms} ms.`);
-    });
-  };
-
+  // AI handlers
   async function runAiPlanner() {
     setAiBusy("plan");
     setError("");
     try {
       const missingInfo = [
-        !deep && "Playwright deep DOM/CDP/Performance capture not run yet",
-        !seo && "Deep technical SEO scan (robots.txt/sitemap.xml) not run yet",
-        !code.files && "Source code repository not imported yet",
+        !lhAudit && "Lighthouse audit not run yet",
+        !deep && "Playwright CDP capture not run yet",
+        !seo && "cheerio technical SEO scan not run yet",
       ].filter(Boolean);
       const res = await api("ai/plan", {
         project: { name: project.name, envType: project.envType, url: project.url, repo: project.repo },
-        telemetrySummary: { requests: network.length, failed: summary.failed, consoleErrors: summary.errors, status: page?.status || deep?.status || 0 },
+        telemetrySummary: {
+          requests: devNetwork.length,
+          failed: devNetwork.filter((r) => r.failed || r.status >= 400).length,
+          consoleErrors: events.filter((c) => c.level === "error" || c.kind === "error").length,
+          lighthouseScores: lhAudit?.scores || null,
+        },
         findings,
         missingInfo,
       });
       setPlanResult(res);
-      api("agents").then(setAiStatus).catch(() => {});
     } catch (e) {
       setError(e.message);
     } finally {
@@ -388,7 +546,6 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
         question: customQ,
       });
       setExecResult(res);
-      api("agents").then(setAiStatus).catch(() => {});
     } catch (e) {
       setError(e.message);
     } finally {
@@ -398,12 +555,12 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
 
   const openFileInEditor = useCallback(
     async (filePath, lineNum = null) => {
-      setSection("source-code");
+      setSection("tools");
+      setToolTab("source");
       setSourceSubTab("editor");
       setFileError("");
       setHighlightLines(lineNum ? [Number(lineNum)] : []);
       setOpenTabs((tabs) => (tabs.includes(filePath) ? tabs : [...tabs.slice(-8), filePath]));
-
       if (localContents[filePath] != null) {
         setActiveFile({ path: filePath, content: localContents[filePath] });
         return;
@@ -415,8 +572,7 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
       }
       setFileBusy(true);
       try {
-        const res = await api("github/file", { repo: slug, path: filePath, ref: activeBranch });
-        setActiveFile(res);
+        setActiveFile(await api("github/file", { repo: slug, path: filePath, ref: activeBranch }));
       } catch (e) {
         setFileError(e.message);
       } finally {
@@ -430,15 +586,14 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
     const files = Array.from(e.target.files || []);
     e.target.value = "";
     if (!files.length) return;
-    runTask("Scanning local folder", async () => {
+    runTask("Scanning local folder", "Reading local source files", async () => {
       const scanned = await fromFolder(files);
       setCode(scanned);
       setLocalFileObjs(files.slice(0, 260));
       const contents = {};
       for (const f of files.slice(0, 60)) {
         if (f.size < 120000 && !/(\.env|\.pem|\.key|node_modules)/i.test(f.webkitRelativePath || f.name)) {
-          const clean = (f.webkitRelativePath || f.name).replace(/^[^/]+\//, "");
-          contents[clean] = await f.text().catch(() => "");
+          contents[(f.webkitRelativePath || f.name).replace(/^[^/]+\//, "")] = await f.text().catch(() => "");
         }
       }
       setLocalContents(contents);
@@ -452,51 +607,28 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
             sensitive: /(\.env|\.pem|\.key)/i.test(f.name),
           })),
       );
-      setSection("source-code");
+      setSection("tools");
+      setToolTab("source");
       setSourceSubTab("mindmap");
       setNotice(`Mapped ${files.length} local files (${scanned.routes.length} routes).`);
     });
   }
 
-  function sendApiReq(e) {
-    e.preventDefault();
-    runTask("Sending API request", async () => {
-      const cleanUrl = apiTarget(reqUrl, project.url);
-      let headersObj = {};
-      if (reqHeaders.trim()) {
-        headersObj = JSON.parse(reqHeaders);
-      }
-      setReply(null);
-      if (reqMode === "server") {
-        const bodyVal = !["GET", "HEAD"].includes(reqMethod) && reqBody.trim() ? reqBody : undefined;
-        const data = await api("proxy-request", { url: cleanUrl, method: reqMethod, headers: headersObj, body: bodyVal });
-        setReply(data);
-        setNetwork((n) => [...n, { ...requestRow({ url: data.url, method: data.method, status: data.status, ms: data.ms }), source: "API Testing" }].slice(-500));
-      } else {
-        const t0 = performance.now();
-        const res = await fetch(cleanUrl, {
-          method: reqMethod,
-          headers: headersObj,
-          body: !["GET", "HEAD"].includes(reqMethod) && reqBody.trim() ? reqBody : undefined,
-          credentials: "omit",
-          mode: "cors",
-          signal: AbortSignal.timeout(15000),
-        });
-        const ms = Math.round(performance.now() - t0);
-        const ct = res.headers.get("content-type") || "";
-        const body = /json|text|xml/i.test(ct) ? (await res.text()).slice(0, 32768) : "Binary body omitted.";
-        setReply({ url: cleanUrl, method: reqMethod, status: res.status, ms, contentType: ct, body });
-        setNetwork((n) => [...n, { ...requestRow({ url: cleanUrl, method: reqMethod, status: res.status, ms }), source: "Browser Direct" }].slice(-500));
-      }
-    });
-  }
-
   function saveSnapshot() {
     if (project.localOnly) return;
-    runTask("Saving snapshot", async () => {
-      const label = reportLabel.trim() || `${project.name} · ${new Date().toLocaleString()}`;
-      const netSource = deep?.network?.length ? deep.network.map((r) => ({ method: r.method, path: r.url, status: Number(r.status) || 0, ms: r.durationMs ?? null, source: "CDP" })) : network.map((r) => ({ method: String(r.method || "GET"), path: String(r.path || "/"), status: Number(r.status) || 0, ms: typeof r.ms === "number" ? r.ms : null, source: String(r.source || "Request").slice(0, 40) }));
-      const evSource = deep?.console?.length ? deep.console.map((c) => ({ kind: String(c.kind || "log"), message: String(c.message || "") })) : events.map((ev) => ({ kind: String(ev.kind || "log"), message: String(ev.message || "") }));
+    runTask("Saving report", "Persisting snapshot", async () => {
+      const label = reportLabel.trim() || `[${reportCat}] ${project.name} · ${new Date().toLocaleString()}`;
+      const netSource = devNetwork.map((r) => ({
+        method: String(r.method || "GET"),
+        path: String(r.url || "/"),
+        status: Number(r.status) || 0,
+        ms: typeof r.durationMs === "number" ? r.durationMs : null,
+        source: String(r.initiator || "CDP").slice(0, 40),
+      }));
+      const evSource = events.map((ev) => ({
+        kind: String(ev.kind || ev.level || "log"),
+        message: String(ev.message || ""),
+      }));
       const created = await api(`projects/${project.id}/reports`, {
         label,
         summary,
@@ -504,26 +636,32 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
       });
       setSavedReports((prev) => [created, ...prev]);
       setReportLabel("");
-      setNotice("Snapshot saved.");
+      setNotice("Report saved.");
     });
   }
 
-  function exportJson() {
-    const blob = new Blob(
-      [JSON.stringify({ project: { name: project.name, url: project.url, repo: project.repo }, exportedAt: new Date().toISOString(), page, deep, seo, findings, code, monitors }, null, 2)],
-      { type: "application/json" },
+  function exportAllJson() {
+    downloadFile(
+      `${project.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-wingos-report.json`,
+      JSON.stringify(
+        { project: { name: project.name, url: project.url, repo: project.repo }, exportedAt: new Date().toISOString(), page, sslInfo, lhAudit, seo, findings, recommendations: categorizedRecs, monitors },
+        null,
+        2,
+      ),
+      "application/json",
     );
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = `${project.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-wingos-report.json`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
 
-  const allConsoleEvents = useMemo(
-    () => (deep?.console?.length ? deep.console : events),
-    [deep, events],
-  );
+  function exportFindingsCsv() {
+    const hdr = ["id", "severity", "category", "title", "affectedUrl", "evidence", "suggestedFix"];
+    const cell = (v) => {
+      const s = String(v ?? "");
+      return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const lines = [hdr.join(","), ...findings.map((f) => hdr.map((k) => cell(f[k])).join(","))];
+    downloadFile(`${project.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-findings.csv`, lines.join("\n"), "text/csv;charset=utf-8");
+  }
+
   const explorerFiles = useMemo(() => {
     if (treeFiles.length) return treeFiles;
     const set = new Set([
@@ -534,55 +672,67 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
     return [...set].sort().map((p) => ({ path: p, size: 0, sensitive: false }));
   }, [treeFiles, code]);
 
+  const uptimePct = useMemo(() => {
+    if (!monitors.length) return null;
+    return Math.round((monitors.filter((m) => m.available).length / monitors.length) * 1000) / 10;
+  }, [monitors]);
+
+  const hasAny = Boolean(page || deep || seo || lhAudit || network.length || events.length || code.files);
+  const consoleErrBadge = events.filter((c) => c.level === "error" || ["error", "exception", "rejection"].includes(c.kind)).length;
+
+  const filteredReports = savedReports.filter((r) => {
+    const matchCat = reportFilterCat === "All" || r.label.toLowerCase().includes(reportFilterCat.toLowerCase());
+    const matchQ = !reportSearch.trim() || r.label.toLowerCase().includes(reportSearch.trim().toLowerCase());
+    return matchCat && matchQ;
+  });
+
   const cmdActions = [
-    ...(project.url ? [{ id: "deep", label: "Run Deep Website Inspector (Playwright + CDP)", icon: MonitorCheck, run: runDeepInspect }] : []),
-    ...(project.url ? [{ id: "seo", label: "Run Technical SEO Scan", icon: Search, run: runSeoInspect }] : []),
-    { id: "ai-plan", label: "Auto-Run AI Planner", icon: Play, run: runAiPlanner },
-    { id: "har", label: "Import HAR / JSON", icon: Upload, run: () => harRef.current?.click() },
-    { id: "export", label: "Export JSON Report", icon: Download, run: exportJson },
+    ...(project.url ? [{ id: "perf", label: "Run Performance Audit (Lighthouse)", icon: Gauge, run: () => runPerformanceAudit(true) }] : []),
+    ...(project.url ? [{ id: "full", label: "Run Full Website Audit (SEO & A11y)", icon: SearchCheck, run: runFullAudit }] : []),
+    ...(project.url ? [{ id: "cap", label: "Capture Live Console & Network (CDP)", icon: Waypoints, run: () => runLiveBrowserCapture() }] : []),
+    { id: "export", label: "Export Full JSON Report", icon: Download, run: exportAllJson },
   ];
 
-  const sectionFindings = useMemo(() => {
-    const catMap = {
-      inspector: ["Website Inspector", "Accessibility", "Responsive UI"],
-      network: ["API / Network", "CORS / Network"],
-      console: ["Console"],
-      performance: ["Performance"],
-      seo: ["SEO"],
-      security: ["Security"],
-      "source-code": ["Source Code"],
-    };
-    const allowed = catMap[section];
-    return allowed ? findings.filter((f) => allowed.includes(f.category)) : findings;
-  }, [section, findings]);
+  const allRecItems = useMemo(
+    () =>
+      recCat === "All"
+        ? Object.entries(categorizedRecs).flatMap(([cat, items]) => items.map((it) => ({ ...it, bucket: cat })))
+        : (categorizedRecs[recCat] || []).map((it) => ({ ...it, bucket: recCat })),
+    [categorizedRecs, recCat],
+  );
 
   return (
     <main className={"wsShell " + (sidebarOpen ? "" : "is-collapsed")}>
+      {/* Compact VS Code / Chrome DevTools Top Bar */}
       <header className="workHeader">
-        <button
-          type="button"
-          className="icon"
-          onClick={() => setSidebarOpen((o) => !o)}
-          aria-label="Toggle sidebar"
-          title="Toggle sidebar"
-        >
+        <button type="button" className="icon" onClick={() => setSidebarOpen((o) => !o)} aria-label="Toggle sidebar">
           {sidebarOpen ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />}
         </button>
         <Brand />
-        <div className="crumb row gap">
+        <div className="crumb row gap" style={{ minWidth: 0 }}>
           <ChevronRight size={14} />
           <Box size={14} className="orange" />
-          <strong>{project.name}</strong>
+          <strong style={{ whiteSpace: "nowrap" }}>{project.name}</strong>
           <span className={"envBadge " + (project.envType || "local")}>{project.envType || "local"}</span>
+          {project.url && (
+            <span className="mono dim wideOnly" style={{ fontSize: 11, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 260 }}>
+              {project.url}
+            </span>
+          )}
         </div>
         <div className="row gap push">
-          <Assistant />
-          {project.url && (
-            <button type="button" className="btn small" disabled={Boolean(busy)} onClick={runDeepInspect}>
-              {busy.includes("Playwright") ? <Loader2 size={13} className="spin" /> : <MonitorCheck size={14} />}
-              <span className="wideOnly">Inspect Website</span>
-            </button>
+          {lifecycle.status !== "IDLE" && (
+            <span
+              className={
+                "statusPill wideOnly " +
+                (lifecycle.status === "COMPLETED" ? "ok" : lifecycle.status === "FAILED" ? "bad" : "warn")
+              }
+              title={lifecycle.stage}
+            >
+              {lifecycle.status === "RUNNING" && <Loader2 size={11} className="spin" />} {lifecycle.status}
+            </span>
           )}
+          <Assistant />
           <button type="button" className="cmdTrigger" onClick={() => setCmdOpen(true)} aria-label="Command palette">
             <Command size={13} />
             <kbd>⌘K</kbd>
@@ -597,7 +747,8 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
       </header>
 
       <div className="wsBody">
-        <aside className="wsSidebar" aria-label="Project sections">
+        {/* Exact 11-Item Clean Navigation */}
+        <aside className="wsSidebar" aria-label="Project workspace navigation">
           {PROJECT_SECTIONS.map(({ id, label, icon: Icon }) => (
             <button
               key={id}
@@ -608,10 +759,8 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
             >
               <Icon size={16} />
               <span className="wsNavLabel">{label}</span>
-              {id === "console" && allConsoleEvents.filter((c) => ["error", "exception", "rejection"].includes(c.kind)).length > 0 && (
-                <em className="badgeCount">
-                  {allConsoleEvents.filter((c) => ["error", "exception", "rejection"].includes(c.kind)).length}
-                </em>
+              {id === "console" && consoleErrBadge > 0 && (
+                <em className="badgeCount">{consoleErrBadge}</em>
               )}
             </button>
           ))}
@@ -619,96 +768,105 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
 
         <section className="wsContent flow">
           {error && <div role="alert" className="alert">{error}</div>}
-          {notice && !error && <div role="status" className="busyBar">{notice}</div>}
           {busy && (
-            <div role="status" className="busyBar">
-              <Loader2 size={14} className="spin orange" /> {busy}…
+            <div role="status" className="lifecycleBar">
+              <Loader2 size={14} className="spin orange" />
+              <strong>{lifecycle.status}</strong>
+              <span className="dim">{lifecycle.stage || busy}</span>
             </div>
           )}
+          {notice && !error && !busy && <div role="status" className="busyBar">{notice}</div>}
 
-          {/* 1. OVERVIEW */}
+          {/* 1. OVERVIEW — 8 Primary Health Cards + Health Summary + Categorized Recommendations */}
           {section === "overview" && (
             <div className="flow">
               <div className="row spread wrap gap">
                 <div>
-                  <h1>Outcome Summary</h1>
+                  <h1>Overview</h1>
                   <p className="hint" style={{ marginTop: 2 }}>
-                    {project.url || project.repo || "Standalone workspace"} — actionable answers first, detailed evidence below.
+                    {project.url || project.repo || "No URL attached"} — real measurements only; unrun metrics show &ldquo;Not analyzed yet&rdquo;.
                   </p>
                 </div>
-                <div className="row gap wrap">
-                  {project.url && (
-                    <>
-                      <button type="button" className="btn small secondary" disabled={Boolean(busy)} onClick={runQuickAnalyze}>
-                        <RefreshCw size={13} /> Quick HTTP
-                      </button>
-                      <button type="button" className="btn small secondary" disabled={Boolean(busy)} onClick={runSeoInspect}>
-                        <Search size={13} /> SEO Scan
-                      </button>
-                      <button type="button" className="btn small" disabled={Boolean(busy)} onClick={runDeepInspect}>
-                        <MonitorCheck size={14} /> Full Inspect (CDP)
-                      </button>
-                    </>
-                  )}
-                </div>
+                {project.url && (
+                  <button type="button" className="btn small" disabled={Boolean(busy)} onClick={runFullAudit}>
+                    <SearchCheck size={14} /> Run Full Website Audit
+                  </button>
+                )}
               </div>
 
-              <div className="answerGrid">
-                {overviewAnswers.map((item) => (
-                  <div key={item.q} className={"surface answerTile tone-" + item.tone}>
-                    <span>{item.q}</span>
-                    <strong>{item.a}</strong>
-                  </div>
+              <div className="healthCardGrid">
+                {overviewCards.map((c) => (
+                  <button key={c.title} type="button" className={"surface healthCard tone-" + c.tone} onClick={() => setSection(c.target)}>
+                    <div className="healthCardTop">
+                      <span>{c.title}</span>
+                      <ChevronRight size={12} />
+                    </div>
+                    <div className="healthCardVal">
+                      {c.value} {c.unit && <small style={{ fontSize: 12, color: "var(--dim)" }}>{c.unit}</small>}
+                    </div>
+                    <div className="healthCardMeta">
+                      {c.source}{c.at ? ` · ${new Date(c.at).toLocaleTimeString()}` : ""}
+                    </div>
+                    <div className="healthCardDesc">{c.desc}</div>
+                  </button>
                 ))}
               </div>
 
-              {findings.length > 0 && (
-                <section className="flow">
-                  <div className="row spread">
-                    <h2>Priority Issues to Fix First ({findings.length})</h2>
-                    <span className="mono dim" style={{ fontSize: 11 }}>Sorted by actual impact</span>
-                  </div>
-                  {findings.slice(0, 5).map((f) => (
-                    <FindingItem key={f.id} f={f} onViewSource={openFileInEditor} />
-                  ))}
-                </section>
-              )}
-
               {(deep?.network?.length > 0 || network.length > 0) && (
                 <div className="twoColCharts">
-                  <ChartCard
-                    title="HTTP Status Distribution"
-                    unit="requests"
-                    source={deep ? "Playwright CDP" : "API / HAR"}
-                    updatedAt={deep?.observedAt || page?.observedAt}
-                    explanation="Breakdown of observed HTTP status classes across all captured requests."
-                    finding={`${(deep?.network || network).filter((r) => r.failed || !r.status || r.status >= 400).length} failed/blocked requests.`}
-                    action="Inspect any 4xx, 5xx, or 0-status request inside Network or API Testing."
-                  >
-                    <StatusDistributionChart
-                      network={
-                        deep?.network?.length
-                          ? deep.network.map((r) => ({ status: r.status, method: r.method, path: r.url, ms: r.durationMs }))
-                          : network
-                      }
-                    />
+                  <ChartCard title="HTTP Status Distribution" unit="requests" source={deep ? "Playwright CDP" : "API / HAR"} updatedAt={deep?.observedAt} explanation="Real observed HTTP status classes.">
+                    <StatusDistributionChart network={devNetwork.map((r) => ({ status: r.status, method: r.method, path: r.url, ms: r.durationMs }))} />
                   </ChartCard>
-
-                  <ChartCard
-                    title="Resource Size Distribution"
-                    unit="KB transferred"
-                    source="Chrome DevTools Protocol"
-                    updatedAt={deep?.observedAt}
-                    explanation="Total bytes downloaded per resource type during page load."
-                    finding={deep ? `${(deep.performance.totalTransferBytes / 1024).toFixed(1)} KB total transfer.` : "Run Full Inspect (CDP) for exact transfer sizes."}
-                    action="Compress oversized Images and lazy-load heavy JavaScript bundles."
-                  >
+                  <ChartCard title="Resource Size Distribution" unit="KB" source="Chrome DevTools Protocol" updatedAt={deep?.observedAt} explanation="Transferred bytes grouped by resource type.">
                     <ResourceSizeChart requests={deep?.network || []} />
                   </ChartCard>
                 </div>
               )}
 
+              {/* Categorized Recommendations (Deterministic Fallback + Evidence-backed!) */}
+              <section className="surface pad flow">
+                <div className="row spread wrap gap">
+                  <h3>Website Health Summary &amp; Recommendations ({allRecItems.length})</h3>
+                  <div className="row gap wrap">
+                    {["All", ...RECOMMENDATION_CATEGORIES].map((cat) => (
+                      <button key={cat} type="button" className={"pillBtn " + (recCat === cat ? "active" : "")} style={{ fontSize: 10 }} onClick={() => setRecCat(cat)}>
+                        {cat} {cat !== "All" && <span className="pillCount">{categorizedRecs[cat]?.length || 0}</span>}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                {allRecItems.length === 0 ? (
+                  <p className="hint" style={{ margin: 0 }}>
+                    No issues recorded yet. Click <strong>Run Full Website Audit</strong> to generate evidence-backed recommendations.
+                  </p>
+                ) : (
+                  <div className="flow" style={{ gap: 8 }}>
+                    {allRecItems.slice(0, 12).map((item) => (
+                      <article key={item.id} className="outcomeCard pad" style={{ padding: 12 }}>
+                        <div className="row spread wrap gap">
+                          <div className="row gap wrap">
+                            <span className={"sevTag " + item.severity}>{item.severity}</span>
+                            <span className="pillBadge" style={{ fontSize: 10 }}>{item.bucket}</span>
+                            <strong>{item.title}</strong>
+                          </div>
+                          {item.docUrl && (
+                            <a href={item.docUrl} target="_blank" rel="noreferrer" className="textLink mono" style={{ fontSize: 10 }}>
+                              Docs <ExternalLink size={10} />
+                            </a>
+                          )}
+                        </div>
+                        <p className="mono dim" style={{ fontSize: 11, marginTop: 6 }}>{item.resource}</p>
+                        <p style={{ fontSize: 12, marginTop: 4 }}><strong>Evidence:</strong> {item.evidence}</p>
+                        <p style={{ fontSize: 12, marginTop: 3 }}><strong>Fix:</strong> <span className="orange">{item.fix}</span></p>
+                        <p className="dim" style={{ fontSize: 11, marginTop: 3 }}>Source: {item.source} · Expected benefit: {item.expectedBenefit}</p>
+                      </article>
+                    ))}
+                  </div>
+                )}
+              </section>
+
               <AiSuggestionsPanel
+                title="AI Strategy & Repair Prompts"
                 findings={findings}
                 aiStatus={aiStatus}
                 planResult={planResult}
@@ -721,662 +879,348 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
             </div>
           )}
 
-          {/* 2. WEBSITE INSPECTOR */}
-          {section === "inspector" && (
-            <div className="flow">
-              <div className="row spread wrap gap">
-                <div>
-                  <h1>Website Inspector</h1>
-                  <p className="hint" style={{ marginTop: 2 }}>
-                    Server-side Playwright + Chrome DevTools Protocol + axe-core accessibility &amp; responsive inspection.
-                  </p>
-                </div>
-                <button type="button" className="btn small" disabled={!project.url || Boolean(busy)} onClick={runDeepInspect}>
-                  <MonitorCheck size={14} /> Run Deep Inspection
-                </button>
-              </div>
-              <DomTreeInspector deep={deep} />
-              <AiSuggestionsPanel
-                title="Inspector Suggestions & Repair Prompts"
-                findings={sectionFindings}
-                aiStatus={aiStatus}
-                planResult={planResult}
-                execResult={execResult}
-                aiBusy={aiBusy}
-                onRunPlanner={runAiPlanner}
-                onRunExecutor={() => runAiExecutor()}
-                onViewSource={openFileInEditor}
-              />
-            </div>
-          )}
-
-          {/* 3. NETWORK */}
+          {/* 2. NETWORK (DevTools Grade) */}
           {section === "network" && (
             <div className="flow">
-              <div className="row spread wrap gap">
-                <h1>Network Inspector</h1>
-                <div className="row gap">
-                  <button type="button" className="btn small secondary" onClick={() => harRef.current?.click()}>
-                    <Upload size={14} /> Import HAR
-                  </button>
-                  <button type="button" className="btn small" disabled={!project.url || Boolean(busy)} onClick={runDeepInspect}>
-                    <RefreshCw size={14} /> Capture Live (CDP)
-                  </button>
-                </div>
+              <div>
+                <h1>Network</h1>
+                <p className="hint" style={{ marginTop: 2 }}>
+                  Real Chrome DevTools Protocol network waterfall, redacted headers, payload/preview, cookies policy, and HAR export.
+                </p>
               </div>
-
-              <ChartCard
-                title="Network Request Waterfall"
-                unit="ms"
-                source={deep ? "Chrome DevTools Protocol" : "API / HAR"}
-                updatedAt={deep?.observedAt}
-                explanation="Shows DNS, TCP Connect, SSL, TTFB, and Download timing phases for every captured browser request."
-                finding={`${(deep?.network || []).filter((r) => r.corsError).length} CORS errors · ${(deep?.network || []).filter((r) => r.failed || r.status >= 400).length} failed.`}
-                action="Click any request row to inspect redacted request/response headers."
-              >
-                <CdpNetworkWaterfall
-                  requests={
-                    deep?.network?.length
-                      ? deep.network
-                      : network.map((r, i) => ({
-                          id: String(i),
-                          url: r.path,
-                          method: r.method,
-                          status: r.status,
-                          resourceType: "Fetch/XHR",
-                          startOffsetMs: i * 40,
-                          durationMs: r.ms,
-                          failed: !r.status || r.status >= 400,
-                          timings: { ttfbMs: r.ms || 0 },
-                        }))
-                  }
-                  onSelectRequest={setSelectedNetReq}
-                />
-              </ChartCard>
-
-              {selectedNetReq && (
-                <div className="surface pad flow">
-                  <div className="row spread">
-                    <h4 className="mono">{selectedNetReq.method} {selectedNetReq.url}</h4>
-                    <button type="button" className="textLink" onClick={() => setSelectedNetReq(null)}>Close</button>
-                  </div>
-                  <div className="twoColCharts">
-                    <div>
-                      <span className="label">Request Headers (Redacted)</span>
-                      <pre className="response" style={{ marginTop: 6 }}>{JSON.stringify(selectedNetReq.requestHeaders || {}, null, 2)}</pre>
-                    </div>
-                    <div>
-                      <span className="label">Response Headers (Redacted)</span>
-                      <pre className="response" style={{ marginTop: 6 }}>{JSON.stringify(selectedNetReq.responseHeaders || {}, null, 2)}</pre>
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              <AiSuggestionsPanel
-                title="Network & API Suggestions"
-                findings={sectionFindings}
-                aiStatus={aiStatus}
-                planResult={planResult}
-                execResult={execResult}
-                aiBusy={aiBusy}
-                onRunPlanner={runAiPlanner}
-                onRunExecutor={() => runAiExecutor()}
-                onViewSource={openFileInEditor}
+              <NetworkPanel
+                requests={devNetwork}
+                projectName={project.name}
+                busy={Boolean(busy)}
+                canCapture={Boolean(project.url)}
+                onCapture={() => runLiveBrowserCapture()}
+                onClear={() => { setNetwork([]); setDeep((d) => (d ? { ...d, network: [] } : d)); }}
+                onImportHar={() => harRef.current?.click()}
               />
             </div>
           )}
 
-          {/* 4. CONSOLE */}
+          {/* 3. CONSOLE (DevTools Grade) */}
           {section === "console" && (
             <div className="flow">
-              <div className="row spread wrap gap">
-                <h1>Console Inspector</h1>
-                <button type="button" className="icon" onClick={() => setEvents([])} title="Clear manual console events">
-                  <Trash2 size={15} />
-                </button>
+              <div>
+                <h1>Console</h1>
+                <p className="hint" style={{ marginTop: 2 }}>
+                  Live runtime errors, warnings, logs, verbose traces, unhandled rejections, and failed network messages via Playwright + CDP.
+                </p>
               </div>
-
-              <div className="surface pad flow">
-                <h3>Observed Console Events ({allConsoleEvents.length})</h3>
-                {allConsoleEvents.length ? (
-                  allConsoleEvents.map((ev, i) => (
-                    <div key={i} className="event mono" style={{ flexDirection: "column", gap: 4 }}>
-                      <div className="row gap wrap">
-                        <span className={ev.kind === "error" || ev.kind === "exception" || ev.kind === "rejection" ? "sevTag high" : "sevTag low"}>
-                          {ev.kind}
-                        </span>
-                        {ev.url && <span className="dim" style={{ fontSize: 11 }}>{ev.url}{ev.line ? `:${ev.line}:${ev.column || 1}` : ""}</span>}
-                      </div>
-                      <div>{ev.message}</div>
-                      {ev.stack && <pre className="response" style={{ marginTop: 6, fontSize: 11 }}>{ev.stack}</pre>}
-                    </div>
-                  ))
-                ) : (
-                  <p className="hint">No real console errors or logs captured yet. Run Website Inspector or connect your app below.</p>
-                )}
-              </div>
-
-              <details className="surface pad">
-                <summary>Optional Local Dev Bridge (wingos-bridge.js)</summary>
-                <p className="hint">Add before app scripts in local dev only; remove before production.</p>
-                <div className="snippet">
-                  <code>{bridgeTag}</code>
-                  <button
-                    type="button"
-                    className="icon"
-                    onClick={async () => {
-                      await navigator.clipboard.writeText(bridgeTag).catch(() => {});
-                      setBridgeCopied(true);
-                      setTimeout(() => setBridgeCopied(false), 1500);
-                    }}
-                  >
-                    {bridgeCopied ? <Check size={14} /> : <Copy size={14} />}
-                  </button>
-                </div>
-                {project.url && ["localhost", "127.0.0.1"].includes(new URL(project.url).hostname) && (
-                  <div style={{ marginTop: 10 }}>
-                    <button type="button" className="btn small secondary" onClick={() => { setBridgeRunning(!bridgeRunning); setBridgeConnected(false); }}>
-                      {bridgeRunning ? "Stop Local Preview" : "Open Local Dev Bridge"}
-                    </button>
-                    {bridgeRunning && (
-                      <div style={{ marginTop: 10 }}>
-                        <p className="mono dim">{bridgeConnected ? "Bridge connected" : "Waiting for bridge script…"}</p>
-                        {bridgePerf.length > 0 && (
-                          <div className="kvGrid mono" style={{ margin: "8px 0" }}>
-                            {bridgePerf.map(([k, v]) => (
-                              <div key={k}><span>{k}</span><strong>{v}{k !== "resources" ? " ms" : ""}</strong></div>
-                            ))}
-                          </div>
-                        )}
-                        <iframe title="Local dev bridge" sandbox="allow-scripts allow-same-origin" referrerPolicy="no-referrer" width="100%" height="260" ref={frameRef} src={project.url} />
-                      </div>
-                    )}
-                  </div>
-                )}
-              </details>
-
-              <form
-                className="surface pad flow"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  const txt = String(new FormData(e.currentTarget).get("logs") || "");
-                  const lines = txt.split("\n").filter((s) => s.trim()).map((message) => eventRow({ message, kind: /error|exception|failed/i.test(message) ? "error" : "log" }));
-                  setEvents((prev) => [...prev, ...lines].slice(-200));
-                  e.currentTarget.reset();
+              <ConsolePanel
+                events={events}
+                busy={Boolean(busy)}
+                canCapture={Boolean(project.url)}
+                onCapture={runLiveBrowserCapture}
+                onClear={() => setEvents([])}
+                onAddManual={(txt) => {
+                  const lines = txt
+                    .split("\n")
+                    .filter((s) => s.trim())
+                    .map((message) => ({
+                      ...eventRow({ message, kind: /error|exception|failed/i.test(message) ? "error" : /warn/i.test(message) ? "warn" : "log" }),
+                      level: /error|exception|failed/i.test(message) ? "error" : /warn/i.test(message) ? "warn" : "info",
+                      source: "manual",
+                      timestamp: Date.now(),
+                    }));
+                  setEvents((prev) => [...prev, ...lines].slice(-300));
                 }}
-              >
-                <textarea name="logs" rows={3} placeholder="Paste stack traces or runtime console output…" required />
-                <button type="submit" className="btn small" style={{ width: "fit-content" }}>Add Console Output</button>
-              </form>
-
-              <AiSuggestionsPanel
-                title="Console Error Suggestions"
-                findings={sectionFindings}
-                aiStatus={aiStatus}
-                planResult={planResult}
-                execResult={execResult}
-                aiBusy={aiBusy}
-                onRunPlanner={runAiPlanner}
-                onRunExecutor={() => runAiExecutor()}
-                onViewSource={openFileInEditor}
               />
             </div>
           )}
 
-          {/* 5. PERFORMANCE */}
+          {/* 4. PERFORMANCE (Single Primary Action: Run Performance Audit via Self-Hosted Lighthouse) */}
           {section === "performance" && (
             <div className="flow">
               <div className="row spread wrap gap">
                 <div>
-                  <h1>Performance Analysis</h1>
+                  <h1>Performance</h1>
                   <p className="hint" style={{ marginTop: 2 }}>
-                    Clearly distinguishes <strong>Laboratory Measurements</strong> (Playwright/CDP) from <strong>Real-User Field Data</strong>.
+                    Powered by self-hosted <strong>Lighthouse</strong> + Navigation/Paint APIs (zero PageSpeed API key required). Lab data is strictly separated from field data.
                   </p>
                 </div>
-                <button type="button" className="btn small" disabled={!project.url || Boolean(busy)} onClick={runDeepInspect}>
-                  <Gauge size={14} /> Run Lab Measurement
+                <button type="button" className="btn small" disabled={!project.url || Boolean(busy)} onClick={() => runPerformanceAudit(true)}>
+                  <Gauge size={14} /> Run Performance Audit
                 </button>
               </div>
 
-              <ChartCard
-                title="Page Loading Timeline"
-                unit="ms"
-                source="Browser Navigation & Paint APIs (Laboratory)"
-                updatedAt={deep?.observedAt}
-                explanation="Plots TTFB, FCP, LCP, DOMContentLoaded, and Load milestones from real headless Chrome."
-                finding={deep?.performance?.lcpMs ? `LCP reached at ${deep.performance.lcpMs} ms.` : "Run Lab Measurement to populate timings."}
-                action="Prioritize lowering TTFB first, then optimize hero LCP element and blocking scripts."
-              >
-                <PageLoadingTimeline perf={deep?.performance} />
+              {lhAudit ? (
+                <>
+                  <div className="kvGrid mono">
+                    <div><span>Performance Score</span><strong>{lhAudit.scores?.performance ?? "—"} / 100</strong></div>
+                    <div><span>FCP</span><strong>{lhAudit.metrics?.fcpMs != null ? `${lhAudit.metrics.fcpMs} ms` : "—"}</strong></div>
+                    <div><span>LCP</span><strong>{lhAudit.metrics?.lcpMs != null ? `${lhAudit.metrics.lcpMs} ms` : "—"}</strong></div>
+                    <div><span>Speed Index</span><strong>{lhAudit.metrics?.speedIndexMs != null ? `${lhAudit.metrics.speedIndexMs} ms` : "—"}</strong></div>
+                    <div><span>TBT (Lab proxy)</span><strong>{lhAudit.metrics?.tbtMs != null ? `${lhAudit.metrics.tbtMs} ms` : "—"}</strong></div>
+                    <div><span>CLS</span><strong>{lhAudit.metrics?.cls ?? "—"}</strong></div>
+                    <div><span>TTFB</span><strong>{lhAudit.metrics?.ttfbMs != null ? `${lhAudit.metrics.ttfbMs} ms` : "—"}</strong></div>
+                    <div><span>INP (Field)</span><strong className="dim">Unavailable</strong></div>
+                    <div><span>Main-thread Work</span><strong>{lhAudit.metrics?.mainthreadWorkMs != null ? `${lhAudit.metrics.mainthreadWorkMs} ms` : "—"}</strong></div>
+                    <div><span>JS Bootup Time</span><strong>{lhAudit.metrics?.bootupTimeMs != null ? `${lhAudit.metrics.bootupTimeMs} ms` : "—"}</strong></div>
+                    <div><span>Total Byte Weight</span><strong>{lhAudit.metrics?.totalByteWeight != null ? `${(lhAudit.metrics.totalByteWeight / 1024).toFixed(1)} KB` : "—"}</strong></div>
+                    <div><span>Engine</span><strong>Lighthouse {lhAudit.engineVersion}</strong></div>
+                  </div>
+                  <p className="hint" style={{ margin: 0 }}>{lhAudit.metrics?.inpNote}</p>
+                  {lhAudit.runtimeError && (
+                    <div className="alert">Lighthouse runtime issue: {lhAudit.runtimeError.code} — {lhAudit.runtimeError.message}</div>
+                  )}
+                </>
+              ) : (
+                <div className="chartEmpty">
+                  Click <strong>Run Performance Audit</strong> to run self-hosted Lighthouse against {project.url || "your URL"}.
+                </div>
+              )}
+
+              <ChartCard title="Page Loading Timeline" unit="ms" source={deep ? "Browser Navigation API" : lhAudit ? "Lighthouse Lab" : "—"} updatedAt={deep?.observedAt || lhAudit?.fetchedAt} explanation="Key paint and document load milestones.">
+                <PageLoadingTimeline
+                  perf={
+                    deep?.performance ||
+                    (lhAudit
+                      ? {
+                          ttfbMs: lhAudit.metrics?.ttfbMs,
+                          fcpMs: lhAudit.metrics?.fcpMs,
+                          lcpMs: lhAudit.metrics?.lcpMs,
+                          domContentLoadedMs: null,
+                          loadEventMs: lhAudit.metrics?.interactiveMs,
+                        }
+                      : null)
+                  }
+                />
               </ChartCard>
 
-              <ChartCard
-                title="JavaScript Main-Thread Execution (Long Tasks)"
-                unit="ms"
-                source="PerformanceObserver (longtask)"
-                updatedAt={deep?.observedAt}
-                explanation="Blocks longer than 50 ms that freeze scrolling, clicking, and input handling."
-                finding={deep ? `${deep.performance.longTasks.length} long task(s), TBT = ${deep.performance.tbtMs} ms.` : "No long-task trace yet."}
-                action="Code-split heavy dependencies and lazy-load charts or dialogs."
-              >
+              <ChartCard title="JavaScript Main-Thread Long Tasks" unit="ms" source="PerformanceObserver (longtask)" updatedAt={deep?.observedAt} explanation="Tasks blocking main thread for >50ms.">
                 <JsExecutionTimeline longTasks={deep?.performance?.longTasks || []} />
               </ChartCard>
 
-              {deep?.performance && (
-                <div className="twoColCharts">
-                  <div className="surface pad flow">
-                    <h3>Unused JS &amp; CSS Estimates (CDP Coverage)</h3>
-                    <div className="kvGrid mono">
-                      <div><span>Unused JS</span><strong>{deep.performance.unusedJs?.unusedPct != null ? `${deep.performance.unusedJs.unusedPct}% (${Math.round(deep.performance.unusedJs.unusedBytes / 1024)} KB)` : "—"}</strong></div>
-                      <div><span>Unused CSS Rules</span><strong>{deep.performance.unusedCss?.unusedPct != null ? `${deep.performance.unusedCss.unusedPct}% (${deep.performance.unusedCss.unusedRules}/${deep.performance.unusedCss.totalRules})` : "—"}</strong></div>
+              <div className="metricGuideGrid">
+                {perfGuide.map((m) => (
+                  <article key={m.id} className="surface pad flow">
+                    <div className="row spread wrap gap">
+                      <strong>{m.label}</strong>
+                      <span className="pillBadge" style={{ fontSize: 10 }}>{m.type}</span>
                     </div>
-                  </div>
-                  <div className="surface pad flow">
-                    <h3>Third-Party Script Impact</h3>
-                    <p className="mono dim" style={{ fontSize: 12 }}>
-                      {deep.performance.thirdParty.count} external resource(s) · {(deep.performance.thirdParty.transferBytes / 1024).toFixed(1)} KB
-                    </p>
-                    {deep.performance.thirdParty.topHosts.map((h) => (
-                      <div key={h.host} className="row spread mono" style={{ fontSize: 11 }}>
-                        <span>{h.host}</span>
-                        <span>{(h.bytes / 1024).toFixed(1)} KB</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              <section className="flow">
-                <h2>7-Point Metric Breakdown</h2>
-                <div className="metricGuideGrid">
-                  {perfGuide.map((m) => (
-                    <article key={m.id} className="surface pad flow">
-                      <div className="row spread wrap gap">
-                        <strong>{m.label}</strong>
-                        <span className="pillBadge" style={{ fontSize: 10 }}>{m.type}</span>
-                      </div>
-                      <div className="row spread">
-                        <span className="mono" style={{ fontSize: 18, fontWeight: 600 }}>{m.measured}</span>
-                        <span className={"statusPill " + (m.status === "good" ? "ok" : m.status === "unavailable" ? "warn" : "bad")}>
-                          {m.verdict}
-                        </span>
-                      </div>
-                      <dl className="outcomeGrid">
-                        <div><dt>1. Meaning</dt><dd>{m.meaning}</dd></div>
-                        <div><dt>2. Cause</dt><dd>{m.cause}</dd></div>
-                        <div><dt>3. Resource / Code</dt><dd className="mono">{m.resource}</dd></div>
-                        <div><dt>4. How to improve</dt><dd className="orange">{m.improve}</dd></div>
-                        <div><dt>5. Expected gain</dt><dd>{m.expected}</dd></div>
-                      </dl>
-                    </article>
-                  ))}
-                </div>
-              </section>
-
-              <AiSuggestionsPanel
-                title="Performance Suggestions & Repair Prompts"
-                findings={sectionFindings}
-                aiStatus={aiStatus}
-                planResult={planResult}
-                execResult={execResult}
-                aiBusy={aiBusy}
-                onRunPlanner={runAiPlanner}
-                onRunExecutor={() => runAiExecutor()}
-                onViewSource={openFileInEditor}
-              />
+                    <div className="row spread">
+                      <span className="mono" style={{ fontSize: 16, fontWeight: 600 }}>{m.measured}</span>
+                      <span className={"statusPill " + (m.status === "good" ? "ok" : m.status === "unavailable" ? "neutral" : "bad")}>{m.verdict}</span>
+                    </div>
+                    <dl className="outcomeGrid">
+                      <div><dt>Meaning</dt><dd>{m.meaning}</dd></div>
+                      <div><dt>Recommendation</dt><dd className="orange">{m.improve}</dd></div>
+                    </dl>
+                  </article>
+                ))}
+              </div>
             </div>
           )}
 
-          {/* 6. SEO */}
-          {section === "seo" && (
+          {/* 5. SEO & ACCESSIBILITY (Single Primary Action: Run Full Website Audit) */}
+          {section === "seo-a11y" && (
             <div className="flow">
               <div className="row spread wrap gap">
                 <div>
-                  <h1>Technical SEO Inspector</h1>
+                  <h1>SEO &amp; Accessibility</h1>
                   <p className="hint" style={{ marginTop: 2 }}>
-                    Powered by cheerio — checks metadata, headings, Open Graph, JSON-LD, robots.txt, sitemap.xml, and broken links.
+                    Combines Lighthouse (reusing compatible Performance audit), <strong>cheerio</strong> technical SEO, <strong>axe-core</strong> DOM accessibility, and storage/media checks.
                   </p>
                 </div>
-                <button type="button" className="btn small" disabled={!project.url || Boolean(busy)} onClick={runSeoInspect}>
-                  <Search size={14} /> Run Deep SEO Scan
+                <button type="button" className="btn small" disabled={!project.url || Boolean(busy)} onClick={runFullAudit}>
+                  <SearchCheck size={14} /> Run Full Website Audit
                 </button>
               </div>
 
-              {seo ? (
-                <>
-                  <div className="kvGrid mono">
-                    <div><span>Technical Score</span><strong>{seo.score}%</strong></div>
-                    <div><span>Technical Indexability</span><strong>{seo.indexability.technicalStatus}</strong></div>
-                    <div><span>robots.txt</span><strong>HTTP {seo.crawlFiles.robotsTxt.status} {seo.crawlFiles.robotsTxt.blocksAll ? "(Blocks All!)" : ""}</strong></div>
-                    <div><span>sitemap.xml</span><strong>HTTP {seo.crawlFiles.sitemapXml.status} ({seo.crawlFiles.sitemapXml.urlCount} URLs)</strong></div>
-                    <div><span>Links</span><strong>{seo.links.internalCount} internal · {seo.links.externalCount} external</strong></div>
-                    <div><span>Broken Sampled</span><strong>{seo.links.sampledBroken.length}</strong></div>
-                  </div>
-                  <div className="surface pad">
-                    <span className="label">Google Search Console Status</span>
-                    <p className="hint" style={{ marginTop: 4 }}>{seo.indexability.googleSearchConsole}</p>
-                  </div>
-                  <div className="twoColCharts">
-                    <div className="surface pad flow">
-                      <h3>Heading Outline ({seo.headings.count})</h3>
-                      {seo.headings.outline.slice(0, 15).map((h, i) => (
-                        <div key={i} className="mono" style={{ fontSize: 12, paddingLeft: (h.level - 1) * 12 }}>
-                          <span className="orange">H{h.level}</span> {h.text}
+              {(lhAudit || seo || deep) && (
+                <div className="kvGrid mono">
+                  <div><span>SEO Score</span><strong>{lhAudit?.scores?.seo ?? seo?.score ?? "—"} / 100</strong></div>
+                  <div><span>Accessibility Score</span><strong>{lhAudit?.scores?.accessibility ?? "—"} / 100</strong></div>
+                  <div><span>Best Practices</span><strong>{lhAudit?.scores?.bestPractices ?? "—"} / 100</strong></div>
+                  <div><span>Performance (reused)</span><strong>{lhAudit?.scores?.performance ?? "—"} / 100</strong></div>
+                  <div><span>robots.txt / sitemap.xml</span><strong>{seo ? `HTTP ${seo.crawlFiles.robotsTxt.status} / ${seo.crawlFiles.sitemapXml.status}` : "—"}</strong></div>
+                  <div><span>axe-core Violations</span><strong>{deep?.accessibility?.violations?.length ?? "—"}</strong></div>
+                </div>
+              )}
+
+              <div className="row gap wrap">
+                {[
+                  ["seo", "SEO"],
+                  ["accessibility", "Accessibility"],
+                  ["best-practices", "Best Practices"],
+                  ["performance", "Performance"],
+                  ["storage", "Media, Responsive & Storage"],
+                ].map(([id, label]) => (
+                  <button key={id} type="button" className={"pillBtn " + (auditCatTab === id ? "active" : "")} onClick={() => setAuditCatTab(id)}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              {auditCatTab !== "storage" ? (
+                <div className="surface pad flow">
+                  {lhAudit?.categories?.[auditCatTab] ? (
+                    lhAudit.categories[auditCatTab].audits.map((a) => (
+                      <div key={a.id} className="checkRow" style={{ alignItems: "flex-start" }}>
+                        {a.status === "passed" ? <CheckCircle2 size={15} className="green" /> : <AlertCircle size={15} className={a.status === "failed" ? "orange" : "dim"} />}
+                        <div style={{ flex: 1 }}>
+                          <div className="row spread wrap gap">
+                            <strong>{a.title}</strong>
+                            <span className={"statusPill " + (a.status === "passed" ? "ok" : a.status === "failed" ? "bad" : "neutral")}>{a.status}</span>
+                          </div>
+                          {a.displayValue && <div className="mono dim" style={{ fontSize: 11 }}>{a.displayValue}</div>}
+                          <p style={{ fontSize: 12, marginTop: 3 }}>{a.description}</p>
+                          {a.docUrl && <a href={a.docUrl} target="_blank" rel="noreferrer" className="textLink mono" style={{ fontSize: 10 }}>Reference <ExternalLink size={10} /></a>}
                         </div>
-                      ))}
-                    </div>
-                    <div className="surface pad flow">
-                      <h3>Structured Data &amp; Social Tags</h3>
-                      <div className="mono dim" style={{ fontSize: 11 }}>
-                        OG Title: {seo.social.og.title || "Missing"} · OG Image: {seo.social.og.image ? "Present" : "Missing"}
                       </div>
-                      <div className="mono dim" style={{ fontSize: 11 }}>
-                        Twitter Card: {seo.social.twitter.card || "Missing"}
-                      </div>
-                      <div className="mono dim" style={{ fontSize: 11 }}>
-                        JSON-LD: {seo.structuredData.length ? seo.structuredData.map((s) => s.type).join(", ") : "None detected"}
-                      </div>
-                    </div>
-                  </div>
-                </>
-              ) : (
-                <div className="chartEmpty">Click <strong>Run Deep SEO Scan</strong> to inspect metadata, robots.txt, sitemap.xml, headings, structured data, and broken links.</div>
-              )}
-
-              <AiSuggestionsPanel
-                title="SEO Suggestions & Repair Prompts"
-                findings={sectionFindings}
-                aiStatus={aiStatus}
-                planResult={planResult}
-                execResult={execResult}
-                aiBusy={aiBusy}
-                onRunPlanner={runAiPlanner}
-                onRunExecutor={() => runAiExecutor()}
-                onViewSource={openFileInEditor}
-              />
-            </div>
-          )}
-
-          {/* 7. API TESTING */}
-          {section === "api-testing" && (
-            <div className="flow">
-              <h1>API Testing</h1>
-              <form onSubmit={sendApiReq} className="surface pad flow">
-                <div className="row spread wrap gap">
-                  <h3>HTTP Request Runner</h3>
-                  <div className="modeToggle">
-                    <button type="button" className={reqMode === "server" ? "active" : ""} onClick={() => setReqMode("server")}>Server Proxy (no CORS)</button>
-                    <button type="button" className={reqMode === "browser" ? "active" : ""} onClick={() => setReqMode("browser")}>Browser Direct</button>
-                  </div>
-                </div>
-                <div className="row gap requestBar">
-                  <select value={reqMethod} onChange={(e) => setReqMethod(e.target.value)}>
-                    {["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"].map((m) => <option key={m}>{m}</option>)}
-                  </select>
-                  <input value={reqUrl} onChange={(e) => setReqUrl(e.target.value)} placeholder="https://api.example.com/health" required />
-                  <button type="submit" className="btn small" disabled={Boolean(busy)}><Play size={13} /> Send</button>
-                </div>
-                <div className="twoColForm">
-                  <label>Headers (JSON)<textarea rows={4} className="mono" value={reqHeaders} onChange={(e) => setReqHeaders(e.target.value)} /></label>
-                  {!["GET", "HEAD"].includes(reqMethod) && (
-                    <label>Body<textarea rows={4} className="mono" value={reqBody} onChange={(e) => setReqBody(e.target.value)} /></label>
-                  )}
-                </div>
-                {reply && (
-                  <div className="flow">
-                    <span className="mono orange">HTTP {reply.status} · {reply.ms} ms · {reply.contentType}</span>
-                    <pre className="response">{reply.body || "(empty)"}</pre>
-                  </div>
-                )}
-              </form>
-
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  runTask("Calling Collection Proxy", async () => setPmResult(await api("postman/rapid", { path: pmPath, method: pmMethod })));
-                }}
-                className="surface pad flow"
-              >
-                <div className="row spread">
-                  <h3>API Collection Proxy</h3>
-                  <span className={"statusPill " + (providers.postman ? "ok" : "warn")}>{providers.postman ? "Configured" : "Unavailable"}</span>
-                </div>
-                <div className="row gap requestBar">
-                  <select value={pmMethod} onChange={(e) => setPmMethod(e.target.value)}>
-                    {["GET", "POST", "PUT", "DELETE"].map((m) => <option key={m}>{m}</option>)}
-                  </select>
-                  <input value={pmPath} onChange={(e) => setPmPath(e.target.value)} placeholder="/collections" />
-                  <button type="submit" className="btn small secondary" disabled={!providers.postman || Boolean(busy)}>Send</button>
-                </div>
-                {pmResult && <pre className="response">{typeof pmResult.data === "string" ? pmResult.data : JSON.stringify(pmResult.data, null, 2)}</pre>}
-              </form>
-            </div>
-          )}
-
-          {/* 8. SOURCE CODE (CodeMirror 6 + Full Repo Mindmap!) */}
-          {section === "source-code" && (
-            <div className="flow">
-              <div className="row spread wrap gap">
-                <div>
-                  <h1>Source Code &amp; Repo Mindmap</h1>
-                  <p className="hint" style={{ marginTop: 2 }}>
-                    Explore the complete repository file mindmap (Overview + every file, purpose &amp; connections) or read source code in CodeMirror 6.
-                  </p>
-                </div>
-                <div className="modeToggle">
-                  <button type="button" className={sourceSubTab === "mindmap" ? "active" : ""} onClick={() => setSourceSubTab("mindmap")}>
-                    Full Repo Mindmap ({explorerFiles.length})
-                  </button>
-                  <button type="button" className={sourceSubTab === "editor" ? "active" : ""} onClick={() => setSourceSubTab("editor")}>
-                    CodeMirror 6 Editor
-                  </button>
-                </div>
-              </div>
-
-              <div className="surface pad row spread wrap gap">
-                <form
-                  className="row gap wrap"
-                  style={{ flex: 1 }}
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    runTask("Loading repository tree & routes", async () => {
-                      await loadGitHubMetadata(repoInput, activeBranch);
-                      setCode(await api("github/repo", { repo: repoInput }));
-                    });
-                  }}
-                >
-                  <input value={repoInput} onChange={(e) => setRepoInput(e.target.value)} placeholder="owner/repository" style={{ maxWidth: 260 }} />
-                  {branches.length > 0 && (
-                    <select
-                      value={activeBranch}
-                      onChange={(e) => {
-                        setActiveBranch(e.target.value);
-                        loadGitHubMetadata(repoInput, e.target.value);
-                      }}
-                      style={{ maxWidth: 160 }}
-                      aria-label="Branch selector"
-                    >
-                      {branches.map((b) => <option key={b.name} value={b.name}>{b.name}</option>)}
-                    </select>
-                  )}
-                  <button type="submit" className="btn small" disabled={!repoInput.trim() || Boolean(busy)}>Load Repo</button>
-                </form>
-                <div className="row gap">
-                  {onImport && !project.localOnly && (
-                    <button type="button" className="btn small secondary" onClick={onImport}>Connect GitHub</button>
-                  )}
-                  <button type="button" className="btn small secondary" onClick={() => folderRef.current?.click()}>
-                    <FolderCode size={14} /> Scan Local Folder
-                  </button>
-                </div>
-              </div>
-
-              {sourceSubTab === "mindmap" ? (
-                <RepoMindmap
-                  repoName={repoInput || project.name}
-                  treeFiles={explorerFiles}
-                  code={code}
-                  localFiles={localFileObjs}
-                  onOpenFile={(filePath) => openFileInEditor(filePath)}
-                />
-              ) : (
-                <CodeViewer
-                  files={explorerFiles}
-                  activeFile={activeFile}
-                  openTabs={openTabs}
-                  highlightLines={highlightLines}
-                  loadingFile={fileBusy}
-                  error={fileError}
-                  repo={repoInput || project.repo}
-                  branch={activeBranch}
-                  onSelectFile={(p) => openFileInEditor(p)}
-                  onCloseTab={(p) => {
-                    setOpenTabs((tabs) => tabs.filter((t) => t !== p));
-                    if (activeFile?.path === p) setActiveFile(null);
-                  }}
-                />
-              )}
-
-              {code.routes?.length > 0 && (
-                <div className="surface pad flow">
-                  <h3>Detected Route Handlers ({code.routes.length})</h3>
-                  <DataTable
-                    data={code.routes}
-                    columns={[
-                      { accessorKey: "method", header: "Method", cell: (c) => <span className="orange mono">{c.getValue()}</span> },
-                      { accessorKey: "path", header: "Path", cell: (c) => <span className="mono">{c.getValue()}</span> },
-                      {
-                        accessorKey: "file",
-                        header: "File",
-                        cell: (c) => (
-                          <button type="button" className="textLink mono" onClick={() => openFileInEditor(c.getValue(), c.row.original.line)}>
-                            {c.getValue()}:{c.row.original.line}
-                          </button>
-                        ),
-                      },
-                    ]}
-                    searchPlaceholder="Filter routes…"
-                  />
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* 9. SECURITY */}
-          {section === "security" && (
-            <div className="flow">
-              <h1>Security Audit</h1>
-              <div className="twoColCharts">
-                <div className="surface pad flow">
-                  <div className="row spread">
-                    <h3>HTTP Security Headers</h3>
-                    {audits.security && <span className="pillBadge">{audits.security.score}%</span>}
-                  </div>
-                  {audits.security ? (
-                    audits.security.checks.map((c) => (
-                      <div key={c.id} className="checkRow">
-                        {c.pass ? <CheckCircle2 size={15} className="green" /> : <AlertCircle size={15} className="orange" />}
-                        <div><strong>{c.label}</strong><div className="mono dim" style={{ fontSize: 11 }}>{c.detail}</div></div>
+                    ))
+                  ) : auditCatTab === "seo" && seo ? (
+                    seo.issues.map((i) => (
+                      <div key={i.id} className="checkRow">
+                        <AlertCircle size={15} className="orange" />
+                        <div><strong>{i.title}</strong><p className="mono dim" style={{ fontSize: 11 }}>{i.evidence}</p><p className="orange" style={{ fontSize: 12 }}>{i.fix}</p></div>
                       </div>
                     ))
                   ) : (
-                    <p className="hint">Run Quick HTTP or Inspect Website to verify response headers.</p>
+                    <div className="chartEmpty">Click <strong>Run Full Website Audit</strong> to inspect SEO, Accessibility, Best Practices, and Performance.</div>
                   )}
                 </div>
-                <ChartCard
-                  title="Findings by Severity"
-                  unit="issues"
-                  source="WingOS Central Findings Engine"
-                  explanation="Counts all active verified findings grouped by impact level."
-                >
-                  <SeverityChart findings={findings} />
-                </ChartCard>
-              </div>
-              <AiSuggestionsPanel
-                title="Security Suggestions & Repair Prompts"
-                findings={sectionFindings}
-                aiStatus={aiStatus}
-                planResult={planResult}
-                execResult={execResult}
-                aiBusy={aiBusy}
-                onRunPlanner={runAiPlanner}
-                onRunExecutor={() => runAiExecutor()}
-                onViewSource={openFileInEditor}
-              />
+              ) : (
+                <div className="twoColCharts">
+                  <div className="surface pad flow">
+                    <h4>Images &amp; Responsive Check</h4>
+                    {deep ? (
+                      <>
+                        <p className="mono dim" style={{ fontSize: 12 }}>
+                          Desktop overflow: {deep.responsive?.desktop?.horizontalOverflow ? "Yes" : "No"} · Mobile 390px overflow: {deep.responsive?.mobile?.horizontalOverflow ? "Yes" : "No"}
+                        </p>
+                        <p className="mono dim" style={{ fontSize: 12 }}>
+                          Images: {deep.images?.total || 0} total · {deep.images?.broken?.length || 0} broken · {deep.images?.oversized?.length || 0} oversized
+                        </p>
+                        {(deep.images?.broken || []).map((img, i) => (
+                          <div key={i} className="mono" style={{ fontSize: 11, color: "#f87171" }}>Broken: {img.src || "(empty src)"}</div>
+                        ))}
+                      </>
+                    ) : (
+                      <p className="hint">Run Full Website Audit to capture DOM media and responsive viewport checks.</p>
+                    )}
+                  </div>
+                  <div className="surface pad flow">
+                    <h4>Application Storage (Values Redacted)</h4>
+                    {deep ? (
+                      <div className="mono dim" style={{ fontSize: 11 }}>
+                        <div>Cookies: {deep.resources?.cookies?.map((c) => `${c.name} (HttpOnly:${c.httpOnly}, Secure:${c.secure})`).join(", ") || "None"}</div>
+                        <div>localStorage keys: {deep.resources?.localStorage?.map((k) => k.key).join(", ") || "None"}</div>
+                        <div>sessionStorage keys: {deep.resources?.sessionStorage?.map((k) => k.key).join(", ") || "None"}</div>
+                        <div>Service Workers: {deep.resources?.serviceWorkers?.length || 0} · Manifest: {deep.resources?.manifestHref || "None"}</div>
+                      </div>
+                    ) : (
+                      <p className="hint">No storage metadata captured yet.</p>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
-          {/* 10. MONITORING */}
+          {/* 6. API TESTING (Independent Postman Workspace) */}
+          {section === "api-testing" && (
+            <ApiTestingWorkspace
+              projectUrl={project.url}
+              providers={providers}
+              onRecordNetwork={(r) => setNetwork((n) => [...n, requestRow(r)].slice(-500))}
+            />
+          )}
+
+          {/* 7. TRAFFIC TESTING (Independent Virtual Browser Engine) */}
+          {section === "traffic-testing" && <TrafficTestingWorkspace project={project} />}
+
+          {/* 8. MONITORING (Real Availability + SSL Cert Expiry + History) */}
           {section === "monitoring" && (
             <div className="flow">
               <div className="row spread wrap gap">
                 <div>
-                  <h1>Monitoring &amp; Historical Metrics</h1>
+                  <h1>Monitoring</h1>
                   <p className="hint" style={{ marginTop: 2 }}>
-                    Only real stored measurements appear in historical charts — zero synthetic baselines.
+                    Real HTTP availability, TLS/SSL certificate expiry, latency history, and incident tracking. Zero synthetic baselines.
                   </p>
                 </div>
-                {!project.localOnly && project.url && (
-                  <button type="button" className="btn small" disabled={Boolean(busy)} onClick={runAvailabilityCheck}>
-                    <RefreshCw size={14} /> Run Availability Check
-                  </button>
-                )}
+                <div className="row gap wrap">
+                  <select value={monitorIntervalSec} onChange={(e) => setMonitorIntervalSec(Number(e.target.value))} style={{ maxWidth: 160 }} aria-label="Auto-check interval">
+                    <option value={0}>Interval: Manual</option>
+                    <option value={30}>Every 30s (open tab)</option>
+                    <option value={60}>Every 60s (open tab)</option>
+                    <option value={300}>Every 5m (open tab)</option>
+                  </select>
+                  {!project.localOnly && project.url && (
+                    <button type="button" className="btn small" disabled={Boolean(busy)} onClick={runAvailabilityAndSsl}>
+                      <RefreshCw size={14} /> Check Now
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="kvGrid mono">
+                <div><span>Uptime (stored checks)</span><strong>{uptimePct != null ? `${uptimePct}%` : "No checks yet"}</strong></div>
+                <div><span>Last HTTP Status</span><strong>{monitors[0]?.httpStatus ?? "—"}</strong></div>
+                <div><span>Last Response Time</span><strong>{monitors[0]?.ttfbMs != null ? `${monitors[0].ttfbMs} ms` : "—"}</strong></div>
+                <div><span>Last Checked</span><strong>{monitors[0] ? new Date(monitors[0].created).toLocaleString() : "—"}</strong></div>
+                <div><span>Failures Recorded</span><strong>{monitors.filter((m) => !m.available).length}</strong></div>
+                <div>
+                  <span className="row gap"><Lock size={11} /> SSL Certificate</span>
+                  <strong>
+                    {sslInfo
+                      ? sslInfo.applicable === false
+                        ? "N/A (HTTP)"
+                        : sslInfo.valid
+                          ? `Valid (${sslInfo.daysRemaining}d left)`
+                          : `Invalid / Error`
+                      : "Not checked"}
+                  </strong>
+                </div>
               </div>
 
               <MonitorHistoryCharts samples={monitors} />
-
-              {project.url && (
-                <form onSubmit={runLoadTest} className="surface pad flow">
-                  <h3>Authorized Bounded Load Test</h3>
-                  <p className="hint">Sends up to 20 safe GET requests (max concurrency 5) to verify endpoint stability under light load.</p>
-                  <div className="row gap wrap">
-                    <label style={{ margin: 0, width: 120 }}>Requests<input type="number" min={2} max={20} value={ltRequests} onChange={(e) => setLtRequests(Number(e.target.value))} /></label>
-                    <label style={{ margin: 0, width: 120 }}>Concurrency<input type="number" min={1} max={5} value={ltConcurrency} onChange={(e) => setLtConcurrency(Number(e.target.value))} /></label>
-                    <label className="check" style={{ margin: 0 }}><input type="checkbox" checked={ltAuthorized} onChange={(e) => setLtAuthorized(e.target.checked)} required /> I own / have permission to test this URL</label>
-                    <button type="submit" className="btn small" disabled={Boolean(busy) || !ltAuthorized}>Run Load Test</button>
-                  </div>
-                  {loadTestResult && (
-                    <div className="flow">
-                      <div className="kvGrid mono">
-                        <div><span>Success Rate</span><strong>{loadTestResult.successRate}%</strong></div>
-                        <div><span>Avg</span><strong>{loadTestResult.avgMs} ms</strong></div>
-                        <div><span>p95</span><strong>{loadTestResult.p95Ms} ms</strong></div>
-                        <div><span>Total Duration</span><strong>{loadTestResult.totalDurationMs} ms</strong></div>
-                      </div>
-                      <LoadTestChart result={loadTestResult} />
-                    </div>
-                  )}
-                </form>
-              )}
             </div>
           )}
 
-          {/* 11. REPORTS */}
+          {/* 9. REPORTS */}
           {section === "reports" && (
             <div className="flow">
-              <h1>Reports &amp; Snapshots</h1>
-              <div className="surface pad row spread wrap gap">
-                <input value={reportLabel} onChange={(e) => setReportLabel(e.target.value)} placeholder="Snapshot label…" style={{ maxWidth: 320 }} />
+              <div className="row spread wrap gap">
+                <h1>Reports</h1>
                 <div className="row gap">
-                  <button type="button" className="btn small" disabled={!hasAny || Boolean(busy) || project.localOnly} onClick={saveSnapshot}>
-                    <Save size={14} /> Save Snapshot
-                  </button>
-                  <button type="button" className="btn small secondary" disabled={!hasAny} onClick={exportJson}>
-                    <Download size={14} /> Export JSON
-                  </button>
+                  <button type="button" className="btn small secondary" disabled={!hasAny} onClick={exportAllJson}><Download size={13} /> JSON</button>
+                  <button type="button" className="btn small secondary" disabled={!findings.length} onClick={exportFindingsCsv}><Download size={13} /> CSV</button>
+                  <button type="button" className="btn small secondary" onClick={() => window.print()}><Printer size={13} /> Print / PDF</button>
                 </div>
               </div>
-              <div className="surface pad flow">
-                <h3>Saved History ({savedReports.length})</h3>
-                {savedReports.length ? (
-                  savedReports.map((r) => (
+
+              <div className="surface pad row spread wrap gap">
+                <select value={reportCat} onChange={(e) => setReportCat(e.target.value)} style={{ maxWidth: 200 }}>
+                  {REPORT_CATEGORIES.slice(1).map((c) => <option key={c}>{c}</option>)}
+                </select>
+                <input value={reportLabel} onChange={(e) => setReportLabel(e.target.value)} placeholder="Report label…" style={{ maxWidth: 280 }} />
+                <button type="button" className="btn small" disabled={!hasAny || Boolean(busy) || project.localOnly} onClick={saveSnapshot}>
+                  <Save size={14} /> Save Report
+                </button>
+              </div>
+
+              <div className="row spread wrap gap">
+                <input value={reportSearch} onChange={(e) => setReportSearch(e.target.value)} placeholder="Search saved reports…" style={{ maxWidth: 260 }} />
+                <select value={reportFilterCat} onChange={(e) => setReportFilterCat(e.target.value)} style={{ maxWidth: 200 }}>
+                  {REPORT_CATEGORIES.map((c) => <option key={c}>{c}</option>)}
+                </select>
+              </div>
+
+              <div className="surface pad flow printableReport">
+                <h3>Saved Reports ({filteredReports.length})</h3>
+                {filteredReports.length ? (
+                  filteredReports.map((r) => (
                     <article key={r.id} className="finding row spread gap wrap">
                       <div>
                         <strong>{r.label}</strong>
-                        <p className="mono dim">{new Date(r.created).toLocaleString()} · {r.summary?.requests ?? 0} req · {r.summary?.failed ?? 0} failed</p>
+                        <p className="mono dim">ID: {r.id.slice(0, 8)} · {new Date(r.created).toLocaleString()} · {r.summary?.requests ?? 0} req · {r.summary?.failed ?? 0} failed</p>
                       </div>
-                      <div className="row gap">
+                      <div className="row gap no-print">
                         <button
                           type="button"
                           className="btn small secondary"
@@ -1384,15 +1228,16 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
                             if (Array.isArray(r.payload?.network)) setNetwork(r.payload.network);
                             if (Array.isArray(r.payload?.events)) setEvents(r.payload.events);
                             setSection("overview");
-                            setNotice("Loaded snapshot: " + r.label);
+                            setNotice("Loaded report: " + r.label);
                           }}
                         >
-                          Load
+                          View
                         </button>
                         <button
                           type="button"
                           className="icon"
                           onClick={async () => {
+                            if (!confirm(`Delete report "${r.label}"?`)) return;
                             await api(`projects/${project.id}/reports/${r.id}`, null, "DELETE").catch(() => {});
                             loadReports();
                           }}
@@ -1403,28 +1248,189 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
                     </article>
                   ))
                 ) : (
-                  <p className="hint">No saved reports yet for this project.</p>
+                  <p className="hint">No saved reports match your filter.</p>
                 )}
               </div>
             </div>
           )}
 
-          {/* 12. PROJECT CONNECTION */}
-          {section === "connection" && <ProjectConnectionView project={project} />}
+          {/* 10. TOOLS (Source Code, Repo Mindmap, Project Connection SDK, Browser & YouTube utilities) */}
+          {section === "tools" && (
+            <div className="flow">
+              <div className="row spread wrap gap">
+                <h1>Tools</h1>
+                <div className="modeToggle">
+                  <button type="button" className={toolTab === "source" ? "active" : ""} onClick={() => setToolTab("source")}>
+                    <FolderCode size={13} /> Source &amp; Mindmap
+                  </button>
+                  <button type="button" className={toolTab === "connection" ? "active" : ""} onClick={() => setToolTab("connection")}>
+                    <PlugZap size={13} /> Monitoring SDK
+                  </button>
+                  <button type="button" className={toolTab === "utilities" ? "active" : ""} onClick={() => setToolTab("utilities")}>
+                    <Compass size={13} /> Browser &amp; YouTube
+                  </button>
+                </div>
+              </div>
+
+              {toolTab === "source" && (
+                <div className="flow">
+                  <div className="surface pad row spread wrap gap">
+                    <form
+                      className="row gap wrap"
+                      style={{ flex: 1 }}
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        runTask("Loading repository", "Fetching GitHub tree & routes", async () => {
+                          await loadGitHubMetadata(repoInput, activeBranch);
+                          setCode(await api("github/repo", { repo: repoInput }));
+                        });
+                      }}
+                    >
+                      <input value={repoInput} onChange={(e) => setRepoInput(e.target.value)} placeholder="owner/repository" style={{ maxWidth: 260 }} />
+                      {branches.length > 0 && (
+                        <select value={activeBranch} onChange={(e) => { setActiveBranch(e.target.value); loadGitHubMetadata(repoInput, e.target.value); }} style={{ maxWidth: 150 }}>
+                          {branches.map((b) => <option key={b.name} value={b.name}>{b.name}</option>)}
+                        </select>
+                      )}
+                      <button type="submit" className="btn small" disabled={!repoInput.trim() || Boolean(busy)}>Load Repo</button>
+                    </form>
+                    <div className="row gap">
+                      <button type="button" className={"pillBtn " + (sourceSubTab === "mindmap" ? "active" : "")} onClick={() => setSourceSubTab("mindmap")}>Mindmap ({explorerFiles.length})</button>
+                      <button type="button" className={"pillBtn " + (sourceSubTab === "editor" ? "active" : "")} onClick={() => setSourceSubTab("editor")}>CodeMirror 6</button>
+                      {onImport && !project.localOnly && <button type="button" className="btn small secondary" onClick={onImport}>Connect GitHub</button>}
+                      <button type="button" className="btn small secondary" onClick={() => folderRef.current?.click()}><FolderCode size={13} /> Local Folder</button>
+                    </div>
+                  </div>
+
+                  {sourceSubTab === "mindmap" ? (
+                    <RepoMindmap repoName={repoInput || project.name} treeFiles={explorerFiles} code={code} localFiles={localFileObjs} onOpenFile={(p) => openFileInEditor(p)} />
+                  ) : (
+                    <CodeViewer
+                      files={explorerFiles}
+                      activeFile={activeFile}
+                      openTabs={openTabs}
+                      highlightLines={highlightLines}
+                      loadingFile={fileBusy}
+                      error={fileError}
+                      repo={repoInput || project.repo}
+                      branch={activeBranch}
+                      onSelectFile={(p) => openFileInEditor(p)}
+                      onCloseTab={(p) => {
+                        setOpenTabs((tabs) => tabs.filter((t) => t !== p));
+                        if (activeFile?.path === p) setActiveFile(null);
+                      }}
+                    />
+                  )}
+
+                  {code.routes?.length > 0 && (
+                    <div className="surface pad flow">
+                      <h3>Detected Route Handlers ({code.routes.length})</h3>
+                      <DataTable
+                        data={code.routes}
+                        columns={[
+                          { accessorKey: "method", header: "Method", cell: (c) => <span className="orange mono">{c.getValue()}</span> },
+                          { accessorKey: "path", header: "Path", cell: (c) => <span className="mono">{c.getValue()}</span> },
+                          {
+                            accessorKey: "file",
+                            header: "File",
+                            cell: (c) => (
+                              <button type="button" className="textLink mono" onClick={() => openFileInEditor(c.getValue(), c.row.original.line)}>
+                                {c.getValue()}:{c.row.original.line}
+                              </button>
+                            ),
+                          },
+                        ]}
+                        searchPlaceholder="Filter routes…"
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {toolTab === "connection" && <ProjectConnectionView project={project} />}
+
+              {toolTab === "utilities" && (
+                <div className="branchCards">
+                  <a href="/browser" className="surface branchCard">
+                    <Compass size={26} className="orange" />
+                    <h3>Fullscreen Browser</h3>
+                    <p>Google Programmable Search + live Chromium streaming in a separate utility branch.</p>
+                    <span className="textLink">Open Browser <ExternalLink size={14} /></span>
+                  </a>
+                  <a href="/youtube" className="surface branchCard">
+                    <MonitorPlay size={26} className="orange" />
+                    <h3>YouTube Hub</h3>
+                    <p>Search embeddable tutorials, watch in theater mode, and manage your watch queue.</p>
+                    <span className="textLink">Open YouTube Hub <ExternalLink size={14} /></span>
+                  </a>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 11. SETTINGS (Includes Private Admin API Health Center ONLY for verified admins) */}
+          {section === "settings" && (
+            <div className="flow">
+              <h1>Settings</h1>
+              <div className="twoColCharts">
+                <section className="surface pad flow">
+                  <h3>Project Details</h3>
+                  <div className="mono dim" style={{ fontSize: 12 }}>
+                    <div>Name: {project.name}</div>
+                    <div>URL: {project.url || "None"}</div>
+                    <div>Repo: {project.repo || "None"}</div>
+                    <div>Environment: {project.envType || "local"}</div>
+                  </div>
+                </section>
+                <section className="surface pad flow">
+                  <h3>Appearance &amp; Security</h3>
+                  <button type="button" className="btn small secondary" style={{ width: "fit-content" }} onClick={toggleTheme}>
+                    {theme === "dark" ? <Sun size={14} /> : <Moon size={14} />}
+                    Switch to {theme === "dark" ? "Light" : "Dark"} Theme
+                  </button>
+                  <p className="hint" style={{ margin: 0 }}>
+                    API keys and provider tokens remain strictly server-side.
+                    {audits.security ? ` Last HTTP security header check: ${audits.security.score}%.` : ""}
+                  </p>
+                </section>
+              </div>
+
+              {audits.security && (
+                <section className="surface pad flow">
+                  <h3 className="row gap"><ShieldCheck size={16} className="orange" /> HTTP Security Headers</h3>
+                  {audits.security.checks.map((c) => (
+                    <div key={c.id} className="checkRow">
+                      {c.pass ? <CheckCircle2 size={15} className="green" /> : <AlertCircle size={15} className="orange" />}
+                      <div><strong>{c.label}</strong><div className="mono dim" style={{ fontSize: 11 }}>{c.detail}</div></div>
+                    </div>
+                  ))}
+                  <SeverityChart findings={findings} />
+                </section>
+              )}
+
+              {user?.isAdmin && <AdminApiHealthCenter />}
+            </div>
+          )}
         </section>
       </div>
 
-      <input hidden type="file" accept=".har,.json" ref={harRef} onChange={async (e) => {
-        const f = e.target.files?.[0];
-        e.target.value = "";
-        if (!f) return;
-        runTask("Importing HAR", async () => {
-          const parsed = readReport(await f.text());
-          setNetwork((n) => [...n, ...parsed.network.map((x) => ({ ...x, source: parsed.source }))].slice(-500));
-          setEvents((ev) => [...ev, ...parsed.events].slice(-200));
-          setSection("network");
-        });
-      }} />
+      <input
+        hidden
+        type="file"
+        accept=".har,.json"
+        ref={harRef}
+        onChange={async (e) => {
+          const f = e.target.files?.[0];
+          e.target.value = "";
+          if (!f) return;
+          runTask("Importing HAR", "Parsing HAR entries", async () => {
+            const parsed = readReport(await f.text());
+            setNetwork((n) => [...n, ...parsed.network.map((x) => ({ ...x, source: parsed.source }))].slice(-500));
+            setEvents((ev) => [...ev, ...parsed.events].slice(-300));
+            setSection("network");
+          });
+        }}
+      />
       <input hidden type="file" multiple webkitdirectory="" ref={folderRef} onChange={handleFolderScan} />
 
       <CommandPalette

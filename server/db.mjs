@@ -238,6 +238,10 @@ async function openMongo(secret) {
   const connectionsCol = mdb.collection("wing_connections");
   const telemetryCol = mdb.collection("wing_telemetry");
   const monitorsCol = mdb.collection("wing_monitors");
+  const verifiedCol = mdb.collection("wing_verified_targets");
+  const trafficTestsCol = mdb.collection("wing_traffic_tests");
+  const trafficSamplesCol = mdb.collection("wing_traffic_samples");
+  const auditLogsCol = mdb.collection("wing_audit_logs");
 
   await Promise.all([
     mdb.collection("user").createIndex({ email: 1 }, { unique: true }),
@@ -253,6 +257,11 @@ async function openMongo(secret) {
     connectionsCol.createIndex({ tokenHash: 1 }, { unique: true }),
     telemetryCol.createIndex({ owner: 1, projectId: 1, created: -1 }),
     monitorsCol.createIndex({ owner: 1, projectId: 1, created: -1 }),
+    verifiedCol.createIndex({ owner: 1, projectId: 1, origin: 1 }, { unique: true }),
+    trafficTestsCol.createIndex({ owner: 1, projectId: 1, created: -1 }),
+    trafficTestsCol.createIndex({ id: 1 }, { unique: true }),
+    trafficSamplesCol.createIndex({ owner: 1, testId: 1, created: -1 }),
+    auditLogsCol.createIndex({ owner: 1, created: -1 }),
     reportsCol.createIndex({ id: 1 }, { unique: true }),
     limitsCol.createIndex({ id: 1 }, { unique: true }),
   ]).catch(async error => {
@@ -484,6 +493,87 @@ async function openMongo(secret) {
         return clean;
       },
     },
+    traffic: {
+      async listVerifiedTargets(owner, projectId = null) {
+        const q = projectId ? { owner, projectId } : { owner };
+        return verifiedCol.find(q, { projection: { _id: 0 } }).sort({ updated: -1 }).limit(50).toArray();
+      },
+      async getVerification(owner, projectId, targetOrigin) {
+        return verifiedCol.findOne({ owner, projectId, origin: targetOrigin.toLowerCase() }, { projection: { _id: 0 } });
+      },
+      async upsertVerification(owner, data) {
+        const now = Date.now();
+        const doc = {
+          id: data.id,
+          owner,
+          projectId: data.projectId,
+          origin: data.origin.toLowerCase(),
+          url: data.url,
+          method: data.method,
+          token: data.token,
+          verified: Boolean(data.verified),
+          evidence: data.evidence || "",
+          verifiedAt: data.verifiedAt || null,
+          updated: now,
+        };
+        await verifiedCol.updateOne(
+          { owner, projectId: data.projectId, origin: doc.origin },
+          { $set: doc, $setOnInsert: { created: now } },
+          { upsert: true },
+        );
+        return doc;
+      },
+      async createTest(owner, data) {
+        const now = Date.now();
+        const doc = {
+          id: data.id,
+          owner,
+          projectId: data.projectId,
+          name: data.name,
+          targetUrl: data.targetUrl,
+          mode: data.mode,
+          status: data.status || "DRAFT",
+          idempotencyKey: data.idempotencyKey || "",
+          config: data.config || {},
+          engine: "",
+          summary: null,
+          report: null,
+          error: null,
+          startedAt: null,
+          endedAt: null,
+          created: now,
+          updated: now,
+        };
+        await trafficTestsCol.insertOne(doc);
+        const { _id, ...clean } = doc;
+        return clean;
+      },
+      async listTests(owner, projectId = null) {
+        const q = projectId ? { owner, projectId } : { owner };
+        return trafficTestsCol.find(q, { projection: { _id: 0, report: 0 } }).sort({ created: -1 }).limit(60).toArray();
+      },
+      async getTest(owner, id) {
+        return trafficTestsCol.findOne({ owner, id }, { projection: { _id: 0 } });
+      },
+      async updateTest(owner, id, patch) {
+        await trafficTestsCol.updateOne({ owner, id }, { $set: { ...patch, updated: Date.now() } });
+      },
+      async removeTest(owner, id) {
+        const r = await trafficTestsCol.deleteOne({ owner, id });
+        if (r.deletedCount > 0) await trafficSamplesCol.deleteMany({ owner, testId: id });
+        return r.deletedCount > 0;
+      },
+      async addSample(owner, testId, sample) {
+        await trafficSamplesCol.insertOne({ owner, testId, sample, created: Date.now() });
+      },
+      async listSamples(owner, testId, limit = 100) {
+        const rows = await trafficSamplesCol.find({ owner, testId }, { projection: { _id: 0 } }).sort({ created: 1 }).limit(limit).toArray();
+        return rows.map((r) => r.sample);
+      },
+      async audit(owner, projectId, action, details = {}) {
+        await auditLogsCol.insertOne({ owner, projectId, action, details, created: Date.now() });
+      },
+    },
     close: () => client.close(),
   };
 }
@@ -539,6 +629,12 @@ async function openSql(migrate, secret) {
       "CREATE INDEX IF NOT EXISTS wing_telemetry_idx ON wing_telemetry(owner,project_id,created DESC)",
       'CREATE TABLE IF NOT EXISTS wing_monitors (id TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE, project_id TEXT NOT NULL REFERENCES wing_projects(id) ON DELETE CASCADE, available INTEGER NOT NULL, http_status INTEGER, ttfb_ms INTEGER, lcp_ms INTEGER, cls REAL, seo_score INTEGER, error_count INTEGER DEFAULT 0, source TEXT DEFAULT \'check\', created BIGINT NOT NULL)',
       "CREATE INDEX IF NOT EXISTS wing_monitors_idx ON wing_monitors(owner,project_id,created DESC)",
+      'CREATE TABLE IF NOT EXISTS wing_verified_targets (id TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE, project_id TEXT NOT NULL REFERENCES wing_projects(id) ON DELETE CASCADE, origin TEXT NOT NULL, url TEXT NOT NULL, method TEXT NOT NULL, token TEXT NOT NULL, verified INTEGER DEFAULT 0, evidence TEXT DEFAULT \'\', verified_at BIGINT, created BIGINT NOT NULL, updated BIGINT NOT NULL, UNIQUE (owner, project_id, origin))',
+      'CREATE TABLE IF NOT EXISTS wing_traffic_tests (id TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE, project_id TEXT NOT NULL REFERENCES wing_projects(id) ON DELETE CASCADE, name TEXT NOT NULL, target_url TEXT NOT NULL, mode TEXT NOT NULL, status TEXT NOT NULL, idempotency_key TEXT DEFAULT \'\', config_json TEXT NOT NULL, engine TEXT DEFAULT \'\', summary_json TEXT, report_json TEXT, error TEXT, started_at BIGINT, ended_at BIGINT, created BIGINT NOT NULL, updated BIGINT NOT NULL)',
+      "CREATE INDEX IF NOT EXISTS wing_traffic_tests_idx ON wing_traffic_tests(owner,project_id,created DESC)",
+      'CREATE TABLE IF NOT EXISTS wing_traffic_samples (id TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE, test_id TEXT NOT NULL REFERENCES wing_traffic_tests(id) ON DELETE CASCADE, sample_json TEXT NOT NULL, created BIGINT NOT NULL)',
+      "CREATE INDEX IF NOT EXISTS wing_traffic_samples_idx ON wing_traffic_samples(owner,test_id,created ASC)",
+      'CREATE TABLE IF NOT EXISTS wing_audit_logs (id TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE, project_id TEXT, action TEXT NOT NULL, details_json TEXT DEFAULT \'{}\', created BIGINT NOT NULL)',
     ]) {
       await execSql(sql);
     }
@@ -871,6 +967,72 @@ async function openSql(migrate, secret) {
           ],
         );
         return { id, ...sample, created };
+      },
+    },
+    traffic: {
+      async listVerifiedTargets(owner, projectId = null) {
+        const rows = projectId
+          ? await query("SELECT id,project_id,origin,url,method,token,verified,evidence,verified_at,created,updated FROM wing_verified_targets WHERE owner=$1 AND project_id=$2 ORDER BY updated DESC LIMIT 50", [owner, projectId])
+          : await query("SELECT id,project_id,origin,url,method,token,verified,evidence,verified_at,created,updated FROM wing_verified_targets WHERE owner=$1 ORDER BY updated DESC LIMIT 50", [owner]);
+        return rows.map((r) => ({ id: r.id, projectId: r.project_id, origin: r.origin, url: r.url, method: r.method, token: r.token, verified: Boolean(r.verified), evidence: r.evidence, verifiedAt: r.verified_at ? Number(r.verified_at) : null, updated: Number(r.updated) }));
+      },
+      async getVerification(owner, projectId, targetOrigin) {
+        const [r] = await query("SELECT id,project_id,origin,url,method,token,verified,evidence,verified_at,updated FROM wing_verified_targets WHERE owner=$1 AND project_id=$2 AND origin=$3", [owner, projectId, targetOrigin.toLowerCase()]);
+        return r ? { id: r.id, projectId: r.project_id, origin: r.origin, url: r.url, method: r.method, token: r.token, verified: Boolean(r.verified), evidence: r.evidence, verifiedAt: r.verified_at ? Number(r.verified_at) : null, updated: Number(r.updated) } : null;
+      },
+      async upsertVerification(owner, data) {
+        const now = Date.now();
+        const originKey = data.origin.toLowerCase();
+        await query(
+          "INSERT INTO wing_verified_targets(id,owner,project_id,origin,url,method,token,verified,evidence,verified_at,created,updated) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11) ON CONFLICT(owner,project_id,origin) DO UPDATE SET url=$5,method=$6,token=$7,verified=$8,evidence=$9,verified_at=$10,updated=$11",
+          [data.id, owner, data.projectId, originKey, data.url, data.method, data.token, data.verified ? 1 : 0, data.evidence || "", data.verifiedAt || null, now],
+        );
+        return { id: data.id, projectId: data.projectId, origin: originKey, url: data.url, method: data.method, token: data.token, verified: Boolean(data.verified), evidence: data.evidence || "", verifiedAt: data.verifiedAt || null, updated: now };
+      },
+      async createTest(owner, data) {
+        const now = Date.now();
+        await query(
+          "INSERT INTO wing_traffic_tests(id,owner,project_id,name,target_url,mode,status,idempotency_key,config_json,engine,created,updated) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'',$10,$10)",
+          [data.id, owner, data.projectId, data.name, data.targetUrl, data.mode, data.status || "DRAFT", data.idempotencyKey || "", JSON.stringify(data.config || {}), now],
+        );
+        return { id: data.id, projectId: data.projectId, name: data.name, targetUrl: data.targetUrl, mode: data.mode, status: data.status || "DRAFT", idempotencyKey: data.idempotencyKey || "", config: data.config || {}, engine: "", summary: null, report: null, error: null, startedAt: null, endedAt: null, created: now, updated: now };
+      },
+      async listTests(owner, projectId = null) {
+        const rows = projectId
+          ? await query("SELECT id,project_id,name,target_url,mode,status,idempotency_key,config_json,engine,summary_json,error,started_at,ended_at,created,updated FROM wing_traffic_tests WHERE owner=$1 AND project_id=$2 ORDER BY created DESC LIMIT 60", [owner, projectId])
+          : await query("SELECT id,project_id,name,target_url,mode,status,idempotency_key,config_json,engine,summary_json,error,started_at,ended_at,created,updated FROM wing_traffic_tests WHERE owner=$1 ORDER BY created DESC LIMIT 60", [owner]);
+        return rows.map((r) => ({ id: r.id, projectId: r.project_id, name: r.name, targetUrl: r.target_url, mode: r.mode, status: r.status, idempotencyKey: r.idempotency_key, config: JSON.parse(r.config_json || "{}"), engine: r.engine, summary: r.summary_json ? JSON.parse(r.summary_json) : null, error: r.error || null, startedAt: r.started_at ? Number(r.started_at) : null, endedAt: r.ended_at ? Number(r.ended_at) : null, created: Number(r.created), updated: Number(r.updated) }));
+      },
+      async getTest(owner, id) {
+        const [r] = await query("SELECT id,project_id,name,target_url,mode,status,idempotency_key,config_json,engine,summary_json,report_json,error,started_at,ended_at,created,updated FROM wing_traffic_tests WHERE owner=$1 AND id=$2", [owner, id]);
+        if (!r) return null;
+        return { id: r.id, projectId: r.project_id, name: r.name, targetUrl: r.target_url, mode: r.mode, status: r.status, idempotencyKey: r.idempotency_key, config: JSON.parse(r.config_json || "{}"), engine: r.engine, summary: r.summary_json ? JSON.parse(r.summary_json) : null, report: r.report_json ? JSON.parse(r.report_json) : null, error: r.error || null, startedAt: r.started_at ? Number(r.started_at) : null, endedAt: r.ended_at ? Number(r.ended_at) : null, created: Number(r.created), updated: Number(r.updated) };
+      },
+      async updateTest(owner, id, patch) {
+        const sets = ["updated=$1"];
+        const args = [Date.now()];
+        const map = { status: "status", engine: "engine", error: "error", startedAt: "started_at", endedAt: "ended_at" };
+        for (const [k, col] of Object.entries(map)) {
+          if (patch[k] !== undefined) { args.push(patch[k]); sets.push(`${col}=$${args.length}`); }
+        }
+        if (patch.summary !== undefined) { args.push(JSON.stringify(patch.summary)); sets.push(`summary_json=$${args.length}`); }
+        if (patch.report !== undefined) { args.push(JSON.stringify(patch.report)); sets.push(`report_json=$${args.length}`); }
+        args.push(owner, id);
+        await query(`UPDATE wing_traffic_tests SET ${sets.join(",")} WHERE owner=$${args.length - 1} AND id=$${args.length}`, args);
+      },
+      async removeTest(owner, id) {
+        const rows = await query("DELETE FROM wing_traffic_tests WHERE owner=$1 AND id=$2 RETURNING id", [owner, id]);
+        return rows.length > 0;
+      },
+      async addSample(owner, testId, sample) {
+        await query("INSERT INTO wing_traffic_samples(id,owner,test_id,sample_json,created) VALUES ($1,$2,$3,$4,$5)", [randomUUID(), owner, testId, JSON.stringify(sample), Date.now()]);
+      },
+      async listSamples(owner, testId, limit = 100) {
+        const rows = await query("SELECT sample_json FROM wing_traffic_samples WHERE owner=$1 AND test_id=$2 ORDER BY created ASC LIMIT $3", [owner, testId, Math.max(1, Math.min(200, Number(limit) || 100))]);
+        return rows.map((r) => JSON.parse(r.sample_json || "{}"));
+      },
+      async audit(owner, projectId, action, details = {}) {
+        await query("INSERT INTO wing_audit_logs(id,owner,project_id,action,details_json,created) VALUES ($1,$2,$3,$4,$5,$6)", [randomUUID(), owner, projectId || null, String(action).slice(0, 64), JSON.stringify(details).slice(0, 2000), Date.now()]);
       },
     },
     close: () => (isPostgres ? db.end() : db.close()),

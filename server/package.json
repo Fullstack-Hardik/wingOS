@@ -16,7 +16,10 @@
   "dependencies": {
     "axe-core": "^4.14.1",
     "better-auth": "1.7.31",
+    "bullmq": "^6.9.1",
     "cheerio": "^1.2.0",
+    "ioredis": "^6.2.0",
+    "lighthouse": "^13.9.1",
     "mongodb": "^7.10.1",
     "parse5": "8.1.1",
     "pg": "8.23.1",

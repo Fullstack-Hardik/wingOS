@@ -1,0 +1,35 @@
+services:
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:6379:6379"
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+
+  wingos-worker:
+    build:
+      context: .
+      dockerfile: server/Dockerfile.worker
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      PORT: "4000"
+      HOST: "0.0.0.0"
+      REDIS_URL: "redis://redis:6379"
+      TRAFFIC_MAX_CONCURRENCY: "4"
+      TRAFFIC_MAX_SESSIONS: "20"
+      TRAFFIC_MAX_DURATION_SEC: "120"
+      TRAFFIC_MAX_PROTOCOL_VUS: "10"
+      # Provide BETTER_AUTH_SECRET, BETTER_AUTH_URL, CLIENT_ORIGIN, and MONGODB_URI / DATABASE_URL via env file
+    ports:
+      - "127.0.0.1:4000:4000"
+    shm_size: "1gb"
+    mem_limit: "2g"
+    cpus: 2.0

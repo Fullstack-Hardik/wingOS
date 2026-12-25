@@ -32,6 +32,12 @@ import {
 } from "./integrations.mjs";
 import { runDeepWebsiteInspection, getInspectionQueueStatus } from "./inspector-engine.mjs";
 import { runDeepSeoAnalysis } from "./seo-engine.mjs";
+import { runLighthouseAudit, runFullWebsiteAudit } from "./audit-engine.mjs";
+import { inspectSslCertificate } from "./modules/monitoring/ssl-check.mjs";
+import { isAdminUser, getApiHealthInventory, runProviderHealthCheck } from "./modules/health/api-health.mjs";
+import { createJob, updateJobStage, finishJob, getJob, subscribeJob } from "./modules/jobs/lifecycle.mjs";
+import { handleTrafficRoute } from "./modules/traffic-testing/routes/traffic.routes.mjs";
+import { testRedisReachable } from "./modules/traffic-testing/queues/job-manager.mjs";
 import { buildMonitoringSdkSource, buildIntegrationPrompt, WINGOS_SDK_VERSION } from "./sdk-snippet.mjs";
 import {
   getBrowserEngineStatus,
@@ -158,6 +164,7 @@ function sanitizeUser(u) {
     name: u.name || "",
     email: u.email || "",
     image: u.image || "",
+    isAdmin: isAdminUser(u),
   };
 }
 
@@ -387,6 +394,64 @@ const server = createServer(async (req, res) => {
     }
     if (!session) return fail("Sign in to continue.", 401);
     const owner = session.user.id;
+
+    // Private Admin API Health Center (strict server-side ADMIN_EMAILS allowlist)
+    if (path === "admin/api-health" && method === "GET") {
+      if (!isAdminUser(session.user)) return fail("Administrator access required.", 403);
+      return sendJson(res, {
+        providers: getApiHealthInventory(),
+        dbMode,
+        checkedAt: Date.now(),
+      });
+    }
+    const adminCheckMatch = path.match(/^admin\/api-health\/([a-z0-9-]+)\/check$/);
+    if (adminCheckMatch && method === "POST") {
+      if (!isAdminUser(session.user)) return fail("Administrator access required.", 403);
+      if (!(await allow("admin-check", owner, 30))) return many();
+      try {
+        const result = await runProviderHealthCheck(adminCheckMatch[1], {
+          getBrowserStatus: getBrowserEngineStatus,
+          dbMode,
+          testRedis: testRedisReachable,
+        });
+        return sendJson(res, { result, providers: getApiHealthInventory() });
+      } catch (e) {
+        return fail(e.message || "Provider health check failed.", 400);
+      }
+    }
+
+    // Real-time Execution Lifecycle SSE Endpoints
+    const jobEventsMatch = path.match(/^jobs\/([a-f0-9-]{36})\/events$/);
+    if (jobEventsMatch && method === "GET") {
+      const ok = subscribeJob(owner, jobEventsMatch[1], res);
+      if (!ok) return fail("Job not found.", 404);
+      return;
+    }
+    const jobGetMatch = path.match(/^jobs\/([a-f0-9-]{36})$/);
+    if (jobGetMatch && method === "GET") {
+      const job = getJob(owner, jobGetMatch[1]);
+      return job ? sendJson(res, { job }) : fail("Job not found.", 404);
+    }
+
+    // Virtual Browser Traffic Testing & Performance Engine (/api/traffic/*)
+    if (path.startsWith("traffic/")) {
+      const handled = await handleTrafficRoute({
+        path,
+        method,
+        req,
+        res,
+        reqUrl,
+        body,
+        db,
+        owner,
+        sendJson,
+        fail,
+        allow,
+        many,
+      });
+      if (handled !== false) return;
+      return fail("Unknown traffic endpoint.", 404);
+    }
 
     if (method === "GET" && path === "history") return sendJson(res,{reports:await db.history(owner)});
     if (method === "GET" && path === "agents") {
@@ -633,6 +698,99 @@ const server = createServer(async (req, res) => {
         return sendJson(res, await fetchGitHubFileContent(body?.repo, body?.path, body?.ref || "HEAD", await githubToken()));
       } catch (e) {
         return fail(e.message || "Could not read file content.", 400);
+      }
+    }
+
+    // Self-hosted Lighthouse Performance Audit (single primary action — no PageSpeed API!)
+    if (path === "audit/performance" && method === "POST") {
+      if (!(await allow("lh-audit", owner, 8))) return many();
+      let safeHref;
+      try {
+        safeHref = target(body?.url);
+      } catch (e) {
+        return fail(e.message || "Enter a valid URL.", 400);
+      }
+      const force = Boolean(body?.force);
+      const formFactor = body?.formFactor === "mobile" ? "mobile" : "desktop";
+      const job = createJob(owner, "performance-audit", { url: safeHref, formFactor });
+      try {
+        const result = await runLighthouseAudit(safeHref, {
+          owner,
+          force,
+          formFactor,
+          onlyCategories: ["performance", "accessibility", "best-practices", "seo"],
+          onStage: (st) => updateJobStage(job.id, st, "RUNNING"),
+        });
+        if (body?.projectId && /^[a-f0-9-]{36}$/.test(String(body.projectId))) {
+          const owned = await db.projects.get(owner, body.projectId);
+          if (owned) {
+            await db.monitors.record(owner, owned.id, {
+              available: !result.runtimeError,
+              httpStatus: result.runtimeError ? 0 : 200,
+              ttfbMs: result.metrics?.ttfbMs ?? null,
+              lcpMs: result.metrics?.lcpMs ?? null,
+              cls: result.metrics?.cls ?? null,
+              seoScore: result.scores?.seo ?? null,
+              errorCount: result.categories?.performance?.failedCount ?? 0,
+              source: "lighthouse",
+            }).catch(() => {});
+          }
+        }
+        finishJob(job.id, result.runtimeError ? "PARTIALLY COMPLETED" : "COMPLETED", result.runtimeError?.message || null);
+        return sendJson(res, { jobId: job.id, audit: result });
+      } catch (e) {
+        finishJob(job.id, "FAILED", e.message);
+        return fail(e.message || "Lighthouse Performance Audit failed.", 502);
+      }
+    }
+
+    // Combined Full Website Audit (SEO & Accessibility button — reuses compatible Lighthouse!)
+    if (path === "audit/full" && method === "POST") {
+      if (!(await allow("full-audit", owner, 6))) return many();
+      let safeHref;
+      try {
+        safeHref = target(body?.url);
+      } catch (e) {
+        return fail(e.message || "Enter a valid URL.", 400);
+      }
+      const job = createJob(owner, "full-website-audit", { url: safeHref });
+      try {
+        const result = await runFullWebsiteAudit(safeHref, {
+          owner,
+          force: Boolean(body?.force),
+          includeDeep: body?.includeDeep !== false,
+          onStage: (st) => updateJobStage(job.id, st, "RUNNING"),
+        });
+        if (body?.projectId && /^[a-f0-9-]{36}$/.test(String(body.projectId))) {
+          const owned = await db.projects.get(owner, body.projectId);
+          if (owned) {
+            await db.monitors.record(owner, owned.id, {
+              available: (result.page?.status || result.deep?.status || 0) >= 200 && (result.page?.status || result.deep?.status || 0) < 500,
+              httpStatus: result.page?.status || result.deep?.status || 0,
+              ttfbMs: result.deep?.performance?.ttfbMs ?? result.page?.ttfbMs ?? null,
+              lcpMs: result.lighthouse?.metrics?.lcpMs ?? result.deep?.performance?.lcpMs ?? null,
+              cls: result.lighthouse?.metrics?.cls ?? result.deep?.performance?.cls ?? null,
+              seoScore: result.lighthouse?.scores?.seo ?? result.seo?.score ?? null,
+              errorCount: (result.deep?.console || []).filter((c) => c.level === "error" || c.kind === "error" || c.kind === "exception").length,
+              source: "full-audit",
+            }).catch(() => {});
+          }
+        }
+        finishJob(job.id, result.status, result.errors?.length ? `${result.errors.length} sub-audit error(s)` : null);
+        return sendJson(res, { jobId: job.id, ...result });
+      } catch (e) {
+        finishJob(job.id, "FAILED", e.message);
+        return fail(e.message || "Full website audit failed.", 502);
+      }
+    }
+
+    // Real SSL/TLS certificate check (node:tls)
+    if (path === "monitors/ssl" && method === "POST") {
+      if (!(await allow("ssl-check", owner, 30))) return many();
+      try {
+        return sendJson(res, { ssl: await inspectSslCertificate(target(body?.url)) });
+      } catch (e) {
+        return fail(e.message || "SSL inspection failed.", 400);
       }
     }
 

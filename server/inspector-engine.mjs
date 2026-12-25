@@ -115,11 +115,13 @@ export function getInspectionQueueStatus() {
  * responsive viewport check, and accessibility violations.
  */
 export async function runDeepWebsiteInspection(rawUrl, options = {}) {
+  const { onStage = null } = options || {};
   const safeUrl = await validateOutboundUrl(rawUrl, { allowLoopback: local });
   if (activeInspections >= MAX_CONCURRENT_INSPECTIONS) {
     throw Error("Browser worker is busy. Wait for the current inspection to finish and retry.");
   }
   activeInspections++;
+  onStage?.("Connecting to browser worker");
 
   let browser = null;
   let context = null;
@@ -128,6 +130,24 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
   const networkList = [];
   const consoleEvents = [];
   const redirects = [];
+  const responseBodyPromises = [];
+  const REDACTED_BODY_RE = /"(password|secret|token|accessToken|refreshToken|apiKey|authorization|cookie)"\s*:\s*"[^"]*"/gi;
+
+  function parseQueryParams(urlStr) {
+    try {
+      const u = new URL(urlStr);
+      const out = [];
+      for (const [k, v] of u.searchParams.entries()) {
+        out.push({
+          key: k.slice(0, 60),
+          value: /^(token|key|secret|password|auth|code|session)$/i.test(k) ? "[redacted]" : scrub(v).slice(0, 120),
+        });
+      }
+      return out.slice(0, 30);
+    } catch {
+      return [];
+    }
+  }
 
   try {
     const launched = await launchInspectorBrowser();
@@ -231,6 +251,15 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
       const startOffsetMs = recordStartOffset(ev.timestamp);
       const entry = {
         id: ev.requestId,
+        name: (() => {
+          try {
+            const u = new URL(ev.request.url);
+            const seg = u.pathname.split("/").filter(Boolean).pop() || "/";
+            return seg.slice(0, 64);
+          } catch {
+            return String(ev.request.url || "").slice(0, 64);
+          }
+        })(),
         url: scrub(ev.request.url).slice(0, 600),
         method: ev.request.method || "GET",
         resourceType: classifyResourceType(ev.type, ev.request.url),
@@ -240,13 +269,21 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
         startOffsetMs,
         durationMs: null,
         transferSize: 0,
+        resourceSize: 0,
+        fromCache: false,
         failed: false,
         failureReason: "",
         corsError: false,
         initiator: ev.initiator?.url ? scrub(ev.initiator.url).slice(0, 260) : ev.initiator?.type || "",
         requestHeaders: sanitizeHeaders(ev.request.headers),
         responseHeaders: {},
-        timings: { dnsMs: 0, connectMs: 0, sslMs: 0, ttfbMs: 0, downloadMs: 0 },
+        queryParams: parseQueryParams(ev.request.url),
+        postData: ev.request.postData
+          ? String(ev.request.postData).slice(0, 4000).replace(REDACTED_BODY_RE, '"$1":"[redacted]"')
+          : "",
+        responsePreview: "",
+        responsePreviewAvailable: false,
+        timings: { queueingMs: 0, dnsMs: 0, connectMs: 0, sslMs: 0, sendMs: 0, ttfbMs: 0, downloadMs: 0 },
         tsStart: ev.timestamp,
       };
       networkMap.set(ev.requestId, entry);
@@ -260,27 +297,39 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
       entry.mimeType = ev.response.mimeType || "";
       entry.resourceType = classifyResourceType(ev.type || entry.rawType, ev.response.url);
       entry.responseHeaders = sanitizeHeaders(ev.response.headers);
+      entry.fromCache = Boolean(ev.response.fromDiskCache || ev.response.fromPrefetchCache || ev.response.fromServiceWorker);
       const t = ev.response.timing;
       if (t) {
         entry.timings = {
+          queueingMs: t.requestTime >= 0 && t.sendStart >= 0 ? Math.max(0, Math.round(t.dnsStart > 0 ? t.dnsStart : t.sendStart > 0 ? t.sendStart : 0)) : 0,
           dnsMs: t.dnsEnd >= 0 && t.dnsStart >= 0 ? Math.round(t.dnsEnd - t.dnsStart) : 0,
           connectMs: t.connectEnd >= 0 && t.connectStart >= 0 ? Math.round(t.connectEnd - t.connectStart) : 0,
           sslMs: t.sslEnd >= 0 && t.sslStart >= 0 ? Math.round(t.sslEnd - t.sslStart) : 0,
+          sendMs: t.sendEnd >= 0 && t.sendStart >= 0 ? Math.round(t.sendEnd - t.sendStart) : 0,
           ttfbMs: t.receiveHeadersEnd >= 0 && t.sendEnd >= 0 ? Math.round(t.receiveHeadersEnd - t.sendEnd) : 0,
           downloadMs: 0,
         };
       }
-      if (entry.status >= 400 && consoleEvents.length < 180) {
+      if (entry.status >= 400 && consoleEvents.length < 250) {
         consoleEvents.push({
           kind: "error",
+          level: "error",
           source: "network",
+          timestamp: Date.now(),
           message: `HTTP ${entry.status} loading ${entry.url}`,
           url: entry.url,
           line: null,
           column: null,
           stack: "",
+          argsPreview: [],
         });
       }
+    });
+
+    cdp.on("Network.dataReceived", (ev) => {
+      const entry = networkMap.get(ev.requestId);
+      if (!entry) return;
+      entry.resourceSize = Math.max(0, (entry.resourceSize || 0) + Math.round(ev.dataLength || 0));
     });
 
     cdp.on("Network.loadingFinished", (ev) => {
@@ -292,8 +341,29 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
         : null;
       entry.durationMs = total;
       if (total !== null) {
-        const spent = entry.timings.dnsMs + entry.timings.connectMs + entry.timings.ttfbMs;
+        const spent = entry.timings.dnsMs + entry.timings.connectMs + entry.timings.sendMs + entry.timings.ttfbMs;
         entry.timings.downloadMs = Math.max(0, total - spent);
+      }
+      if (
+        responseBodyPromises.length < 40 &&
+        /json|text\/|xml|javascript/i.test(entry.mimeType || "") &&
+        entry.transferSize < 262144
+      ) {
+        responseBodyPromises.push(
+          cdp
+            .send("Network.getResponseBody", { requestId: ev.requestId })
+            .then((bodyRes) => {
+              if (!bodyRes?.body) return;
+              const raw = bodyRes.base64Encoded
+                ? Buffer.from(bodyRes.body, "base64").toString("utf8")
+                : bodyRes.body;
+              entry.responsePreview = String(raw)
+                .slice(0, 12000)
+                .replace(REDACTED_BODY_RE, '"$1":"[redacted]"');
+              entry.responsePreviewAvailable = true;
+            })
+            .catch(() => {}),
+        );
       }
     });
 
@@ -343,34 +413,62 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
       }
     });
 
-    page.on("console", (msg) => {
-      if (consoleEvents.length >= 180) return;
+    page.on("console", async (msg) => {
+      if (consoleEvents.length >= 250) return;
       const loc = msg.location() || {};
       const type = msg.type();
+      const level =
+        type === "warning"
+          ? "warn"
+          : type === "error" || type === "assert"
+            ? "error"
+            : type === "debug" || type === "trace" || type === "dir"
+              ? "verbose"
+              : "info";
+      const argsPreview = [];
+      for (const arg of msg.args().slice(0, 6)) {
+        try {
+          const val = await arg.jsonValue();
+          argsPreview.push(
+            typeof val === "object"
+              ? JSON.stringify(val).slice(0, 500).replace(REDACTED_BODY_RE, '"$1":"[redacted]"')
+              : scrub(String(val)).slice(0, 200),
+          );
+        } catch {
+          argsPreview.push(String(arg).slice(0, 120));
+        }
+      }
       consoleEvents.push({
-        kind: type === "warning" ? "warn" : type === "error" ? "error" : "log",
+        kind: type === "warning" ? "warn" : type === "error" ? "error" : type === "debug" ? "debug" : type === "info" ? "info" : "log",
+        level,
         source: "console",
-        message: scrub(msg.text()).slice(0, 800),
+        timestamp: Date.now(),
+        message: scrub(msg.text()).slice(0, 1000),
         url: scrub(loc.url || "").slice(0, 400),
         line: typeof loc.lineNumber === "number" ? loc.lineNumber + 1 : null,
         column: typeof loc.columnNumber === "number" ? loc.columnNumber + 1 : null,
         stack: "",
+        argsPreview,
       });
     });
 
     page.on("pageerror", (err) => {
-      if (consoleEvents.length >= 180) return;
+      if (consoleEvents.length >= 250) return;
       consoleEvents.push({
         kind: "exception",
+        level: "error",
         source: "runtime",
-        message: scrub(err.message || String(err)).slice(0, 800),
+        timestamp: Date.now(),
+        message: scrub(err.message || String(err)).slice(0, 1000),
         url: "",
         line: null,
         column: null,
-        stack: scrub(err.stack || "").slice(0, 1000),
+        stack: scrub(err.stack || "").slice(0, 1600),
+        argsPreview: [],
       });
     });
 
+    onStage?.("Opening target website");
     const navRes = await page.goto(safeUrl.href, {
       waitUntil: "networkidle",
       timeout: 22000,
@@ -382,7 +480,10 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
       throw err;
     });
 
+    onStage?.("Capturing network activity");
     await page.waitForTimeout(800);
+    await Promise.allSettled(responseBodyPromises);
+    onStage?.("Collecting console messages");
 
     // Collect JS/CSS unused byte estimates from CDP coverage.
     const jsCoverage = await cdp.send("Profiler.takePreciseCoverage").catch(() => ({ result: [] }));
@@ -604,12 +705,15 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
     for (const err of domAndPerf.perf.extraErrors || []) {
       consoleEvents.push({
         kind: "rejection",
+        level: "error",
         source: "runtime",
-        message: scrub(err.message).slice(0, 800),
+        timestamp: Date.now(),
+        message: scrub(err.message).slice(0, 1000),
         url: domAndPerf.finalUrl,
         line: null,
         column: null,
-        stack: scrub(err.stack || "").slice(0, 900),
+        stack: scrub(err.stack || "").slice(0, 1200),
+        argsPreview: [],
       });
     }
 

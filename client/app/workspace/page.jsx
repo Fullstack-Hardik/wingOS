@@ -31,6 +31,7 @@ import { useTheme } from "../../components/ThemeProvider";
 import { api } from "../../lib/api.mjs";
 import { target } from "../../lib/inspect.mjs";
 import { fromFolder } from "../../lib/source.mjs";
+import AdminApiHealthCenter from "../../features/admin/AdminApiHealthCenter";
 import Workspace from "../../components/Workspace";
 
 const dayKey = (d) => new Date(d).toDateString();
@@ -286,6 +287,7 @@ export default function WorkspaceHubPage() {
         key={`${active.id}:${active.updated || ""}:${active.repo || ""}:${active.initialCode ? "loaded" : "start"}`}
         onImport={() => openModal("repo", active)}
         project={active}
+        user={data.user}
         onExit={exitProject}
         providers={data.providers || {}}
       />
@@ -682,6 +684,8 @@ export default function WorkspaceHubPage() {
                       </div>
                     </div>
                   </section>
+
+                  {data.user?.isAdmin && <AdminApiHealthCenter />}
                 </div>
               )}
             </>

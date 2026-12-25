@@ -2,6 +2,7 @@ import { local } from "./db.mjs";
 import { validateOutboundUrl } from "./net-guard.mjs";
 import { htmlInfo } from "./page-info.mjs";
 import { analyzeCode, eligible, scrub } from "./inspect-utils.mjs";
+import { recordProviderCall } from "./modules/health/api-health.mjs";
 
 const env = process.env;
 
@@ -160,6 +161,7 @@ export async function fetchRealtimeNews({ query, limit = 10, country = "US", lan
     lang: String(lang || "en").slice(0, 5),
   });
 
+  const t0 = performance.now();
   const res = await fetch(`https://${host}/search?${params.toString()}`, {
     method: "GET",
     headers: {
@@ -168,7 +170,20 @@ export async function fetchRealtimeNews({ query, limit = 10, country = "US", lan
     },
     signal: AbortSignal.timeout(15000),
   });
-  if (!res.ok) throw Error(`Real-Time News API returned HTTP ${res.status}.`);
+  const ms = Math.round(performance.now() - t0);
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    const cls = recordProviderCall("rapidapi-news", {
+      ok: false,
+      latencyMs: ms,
+      status: res.status,
+      headers: res.headers,
+      bodyText: errText,
+      providerLabel: "RapidAPI Real-Time News",
+    });
+    throw Error(cls?.message || `RapidAPI Real-Time News returned HTTP ${res.status}.`);
+  }
+  recordProviderCall("rapidapi-news", { ok: true, latencyMs: ms, status: res.status, headers: res.headers, providerLabel: "RapidAPI Real-Time News" });
   const data = await res.json();
   const articles = (Array.isArray(data?.data) ? data.data : [])
     .slice(0, safeLimit)
@@ -212,12 +227,36 @@ export async function callRapidApiPostman({ path = "/", method = "GET", body } =
   if (body && allowedMethod !== "GET") {
     init.body = typeof body === "string" ? body : JSON.stringify(body);
   }
+  const t0 = performance.now();
   const res = await fetch(`https://${host}${cleanPath}`, init);
+  const ms = Math.round(performance.now() - t0);
   const text = (await readLimitedText(res, 65536)).text;
   let parsed = null;
   try {
     parsed = JSON.parse(text);
   } catch {}
+  if (!res.ok) {
+    const cls = recordProviderCall("rapidapi-postman", {
+      ok: false,
+      latencyMs: ms,
+      status: res.status,
+      headers: res.headers,
+      bodyText: text,
+      providerLabel: "RapidAPI Postman Hub",
+    });
+    return {
+      ok: false,
+      status: res.status,
+      errorCategory: cls?.category || "Error",
+      errorMessage:
+        (cls?.message || `RapidAPI Postman returned HTTP ${res.status}.`) +
+        (res.status === 401 ? " Note: upstream postman6 requires a Postman X-Api-Key." : ""),
+      host,
+      path: cleanPath,
+      data: parsed ?? text,
+    };
+  }
+  recordProviderCall("rapidapi-postman", { ok: true, latencyMs: ms, status: res.status, headers: res.headers, providerLabel: "RapidAPI Postman Hub" });
   return {
     ok: res.ok,
     status: res.status,
@@ -358,12 +397,13 @@ export async function fetchGitHubRepoRoutes(value, token) {
  * Groq Dual-Agent AI Pipeline: Planner -> Writer (NO Gemini!).
  * Optionally grounds responses in fresh Real-Time World/Tech news via RapidAPI.
  */
-async function callGroq(apiKey, model, system, userContent, { maxTokens = 1600, timeoutMs = 28000 } = {}) {
+async function callGroq(apiKey, model, system, userContent, { maxTokens = 1600, timeoutMs = 28000, providerId = "groq-planner", providerLabel = "Groq AI" } = {}) {
   const candidates = [model, "openai/gpt-oss-20b"].filter(Boolean);
   let lastError = null;
   for (let i = 0; i < candidates.length; i++) {
     const candidate = candidates[i];
     if (i > 0 && candidate === candidates[0]) continue;
+    const t0 = performance.now();
     try {
       const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
         method: "POST",
@@ -382,26 +422,32 @@ async function callGroq(apiKey, model, system, userContent, { maxTokens = 1600, 
           temperature: 0.25,
         }),
       });
+      const ms = Math.round(performance.now() - t0);
       if (res.status === 429 || res.status === 404 || res.status >= 500) {
-        lastError = Error(`Groq ${candidate} returned HTTP ${res.status}.`);
+        const errBody = await res.text().catch(() => "");
+        const cls = recordProviderCall(providerId, { ok: false, latencyMs: ms, status: res.status, headers: res.headers, bodyText: errBody, providerLabel });
+        lastError = Error(cls?.message || `${providerLabel} (${candidate}) returned HTTP ${res.status}.`);
         continue;
       }
       if (!res.ok) {
-        throw Error(`Groq request failed (HTTP ${res.status}). Check server configuration.`);
+        const errBody = await res.text().catch(() => "");
+        const cls = recordProviderCall(providerId, { ok: false, latencyMs: ms, status: res.status, headers: res.headers, bodyText: errBody, providerLabel });
+        throw Error(cls?.message || `${providerLabel} request failed (HTTP ${res.status}).`);
       }
       const json = await res.json();
       const text = (json.choices?.[0]?.message?.content || "").trim();
       if (!text) {
-        lastError = Error(`Groq ${candidate} returned an empty response.`);
+        lastError = Error(`${providerLabel} (${candidate}) returned an empty response.`);
         continue;
       }
+      recordProviderCall(providerId, { ok: true, latencyMs: ms, status: res.status, headers: res.headers, providerLabel });
       return { text, modelUsed: candidate, fallbackUsed: i > 0 };
     } catch (err) {
       lastError = err;
       if (i === candidates.length - 1) throw err;
     }
   }
-  throw lastError || Error("Groq AI request failed.");
+  throw lastError || Error(`${providerLabel} request failed.`);
 }
 
 export async function askGroqDualAgent({ question, summary, statusGroups, checks, includeNews = false, newsQuery = "" }) {
@@ -446,12 +492,16 @@ export async function askGroqDualAgent({ question, summary, statusGroups, checks
   const writerSystem =
     "You are WingOS Manager, a senior production engineer. Using the telemetry and Planner's analysis, prioritize reported failures and SEO checks, distinguish symptoms from suspected causes and write a clear, actionable final answer with up to 4 concrete verification steps for the developer's own app. A zero HTTP status means unreadable response (CORS/network/redirect), not a proven outage. Respond in the same language as the user's question (English, Hindi, or Hinglish).";
 
-  const planRes = await callGroq(plannerKey, plannerModel, plannerSystem, evidencePayload);
+  const planRes = await callGroq(plannerKey, plannerModel, plannerSystem, evidencePayload, {
+    providerId: "groq-planner",
+    providerLabel: "Groq AI Planner",
+  });
   const answerRes = await callGroq(
     writerKey,
     writerModel,
     writerSystem,
     JSON.stringify({ question, summary, statusGroups, checks, plannerPlan: planRes.text, news: newsContext }),
+    { providerId: "groq-executor", providerLabel: "Groq AI Executor" },
   );
 
   return {
@@ -477,7 +527,11 @@ export async function askAiPlanner({ project, telemetrySummary, findings = [], m
     topFindings: findings.slice(0, 10).map((f) => ({ title: f.title, severity: f.severity, category: f.category, confidence: f.confidence })),
     missingInfo,
   });
-  const res = await callGroq(plannerKey, plannerModel, system, payload, { maxTokens: 1400 });
+  const res = await callGroq(plannerKey, plannerModel, system, payload, {
+    maxTokens: 1400,
+    providerId: "groq-planner",
+    providerLabel: "Groq AI Planner",
+  });
   return { plan: res.text, model: res.modelUsed, fallbackUsed: res.fallbackUsed, createdAt: Date.now() };
 }
 
@@ -500,7 +554,11 @@ export async function askAiExecutor({ project, plan, findings = [], sourceContex
     })),
     sourceContext: sourceContext.slice(0, 10),
   });
-  const res = await callGroq(writerKey, writerModel, system, payload, { maxTokens: 1600 });
+  const res = await callGroq(writerKey, writerModel, system, payload, {
+    maxTokens: 1600,
+    providerId: "groq-executor",
+    providerLabel: "Groq AI Executor",
+  });
   return { answer: res.text, model: res.modelUsed, fallbackUsed: res.fallbackUsed, createdAt: Date.now() };
 }
 
@@ -540,11 +598,25 @@ async function fetchVideos(q, maxResults) {
     q: cleanQ,
     key,
   });
+  const t0 = performance.now();
   const sRes = await fetch(
     "https://www.googleapis.com/youtube/v3/search?" + searchParams.toString(),
     { signal: AbortSignal.timeout(12000) },
   );
-  if (!sRes.ok) throw Error("YouTube Data API returned HTTP " + sRes.status);
+  const ms = Math.round(performance.now() - t0);
+  if (!sRes.ok) {
+    const errText = await sRes.text().catch(() => "");
+    const cls = recordProviderCall("youtube-data", {
+      ok: false,
+      latencyMs: ms,
+      status: sRes.status,
+      headers: sRes.headers,
+      bodyText: errText,
+      providerLabel: "YouTube Data API v3",
+    });
+    throw Error(cls?.message || "YouTube Data API returned HTTP " + sRes.status);
+  }
+  recordProviderCall("youtube-data", { ok: true, latencyMs: ms, status: sRes.status, headers: sRes.headers, providerLabel: "YouTube Data API v3" });
   const sData = await sRes.json();
   const ids = (sData.items || [])
     .map((item) => item.id?.videoId)
