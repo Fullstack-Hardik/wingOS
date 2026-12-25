@@ -21,9 +21,12 @@ function getCache() {
   return globalThis.wingLighthouseCache;
 }
 
-function findChromePath() {
+async function findChromePath() {
+  // Render installs Chromium in PLAYWRIGHT_BROWSERS_PATH, outside system PATH.
+  const bundled = await import("playwright").then(({ chromium }) => chromium.executablePath()).catch(() => null);
   const candidates = [
     process.env.CHROME_PATH?.trim(),
+    bundled,
     "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
     "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
     "/usr/bin/google-chrome",
@@ -47,6 +50,7 @@ function mapAuditItem(a, category) {
   const items = Array.isArray(details.items) ? details.items.slice(0, 6) : [];
   const sampleItems = items.map((it) => {
     const out = {};
+    if (!it) return out;
     if (it.url) out.url = scrub(String(it.url)).slice(0, 260);
     if (it.node?.selector) out.selector = String(it.node.selector).slice(0, 180);
     if (it.node?.snippet) out.snippet = scrub(String(it.node.snippet)).slice(0, 180);
@@ -207,7 +211,8 @@ export async function runLighthouseAudit(rawUrl, { owner = "anon", force = false
       import("lighthouse"),
       import("chrome-launcher"),
     ]);
-    const chromePath = findChromePath();
+    const chromePath = await findChromePath();
+    if (!chromePath) throw Error("Browser testing is unavailable on this worker. Run a full audit for HTTP and SEO results.");
     chrome = await launchChrome({
       chromePath,
       chromeFlags: [
@@ -241,6 +246,7 @@ export async function runLighthouseAudit(rawUrl, { owner = "anon", force = false
     if (!runnerResult?.lhr) throw Error("Lighthouse did not return a report.");
     const parsed = parseLhr(runnerResult.lhr, safe.href, Date.now() - started);
     if (!parsed.runtimeError) {
+      if (cache.size >= 24) cache.delete(cache.keys().next().value);
       cache.set(cacheKey, parsed);
     }
     return { ...parsed, reusedCache: false };
@@ -281,15 +287,16 @@ export async function runFullWebsiteAudit(rawUrl, { owner = "anon", force = fals
 
   onStage?.("Running Lighthouse");
   const lh = await runLighthouseAudit(safe.href, { owner, force, onStage }).catch((e) => {
-    errors.push({ source: "Lighthouse", message: e.message });
+    errors.push({ source: "Lighthouse", message: "Lab measurements unavailable." });
     return null;
   });
 
+  if (lh?.runtimeError) errors.push({ source: "Lighthouse", message: "Page measurement incomplete." });
   let deep = null;
   if (includeDeep) {
     onStage?.("Capturing live DOM, Console & Network (Playwright + axe-core)");
     deep = await runDeepWebsiteInspection(safe.href, { onStage }).catch((e) => {
-      errors.push({ source: "Playwright / axe-core", message: e.message });
+      errors.push({ source: "Playwright / axe-core", message: "Live browser capture unavailable." });
       return null;
     });
   }

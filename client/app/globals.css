@@ -4147,3 +4147,40 @@ summary {
   .bentoStats { grid-template-columns: repeat(2, 1fr); }
   .statStrip { gap: 12px 18px; }
 }
+
+/* Compact project workspace */
+.flatWorkspace .workHeader { position:sticky; top:0; z-index:35; flex-wrap:nowrap; height:52px; }
+.flatWorkspace .wsSidebar { scrollbar-width:none; }
+.flatWorkspace .wsNavItem { padding:11px 8px; font-size:13px; border-radius:8px; }
+.flatWorkspace .wsNavItem svg { width:20px; height:20px; color:#ff915c; flex-shrink:0; }
+.flatWorkspace .wsNavItem:nth-child(3n+2) svg { color:#6fafff; }
+.flatWorkspace .wsNavItem:nth-child(3n) svg { color:#bc93ff; }
+.flatWorkspace .wsNavItem:nth-child(5) svg,.flatWorkspace .wsNavItem:nth-child(7) svg {color:#32bf93}
+.flatWorkspace .wsNavItem.active {background:color-mix(in srgb,#fa8846 14%,transparent);font-weight:650}
+.flatWorkspace .wsContent { min-width:0; padding-bottom:90px; }
+.flatWorkspace .statStrip strong {font-size:clamp(17px,1.5vw,24px);letter-spacing:-.03em}
+.wingToast { position:fixed; z-index:80; bottom:22px; right:20px; display:flex; gap:10px; align-items:center; background:var(--tile); padding:15px; max-width:min(480px,90vw); border-radius:12px; box-shadow:0 8px 36px #0004; border-left:3px solid #ff914d; font-size:13px; }
+.wingNext,.wingDetails {background:var(--tile); border-radius:10px; padding:14px 18px; overflow-wrap:anywhere; font-size:13px; line-height:1.6}
+.wingDetails summary {font-weight:600;cursor:pointer}
+.wingDetails summary::marker {color:#f89051}
+.wingNext {display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-top:24px}
+.wingNext div {flex:1; min-width:160px}
+.wingNext p,.wingCheck p {margin:3px 0}
+.wingCheck {padding:12px 0;border-top:1px solid var(--line)}
+.wingMeters {display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:16px;font-size:13px}
+.wingMeters progress {display:block;width:100%;accent-color:#28bb95}
+.wingMeters label+label progress {accent-color:#f78353}
+.wingActivity {display:flex;gap:4px;margin:8px 0}
+.wingActivity i {width:11px;height:11px;border-radius:3px;background:var(--line)}
+.wingActivity i[data-active=true] {background:#36b88a}
+.cmEditorWrap .cm-content {font-size:13px;line-height:1.65}
+@media(max-width:700px){
+  .flatWorkspace .workHeader .brand,.flatWorkspace .crumb .envBadge,.flatWorkspace .workHeader .cmdTrigger {display:none}
+  .flatWorkspace .workHeader .push {flex-wrap:nowrap}
+  .flatWorkspace .crumb strong {overflow:hidden;text-overflow:ellipsis}
+  .flatWorkspace .wsContent {padding:14px 10px 80px}
+}
+@media(prefers-reduced-motion:no-preference){
+  .wingToast {animation:wingToastIn .2s ease-out}
+  @keyframes wingToastIn {from{opacity:0;transform:translateY(10px)}}
+}

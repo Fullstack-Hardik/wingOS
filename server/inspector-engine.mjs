@@ -61,6 +61,7 @@ async function launchInspectorBrowser() {
     };
   }
   const chromeCandidates = [
+    process.env.CHROME_PATH?.trim(),
     "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
     "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
     "/usr/bin/google-chrome",

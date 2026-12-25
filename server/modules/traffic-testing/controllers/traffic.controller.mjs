@@ -70,7 +70,10 @@ export async function handleTrafficRoute({ path, method, req, res, reqUrl, body,
 
     try {
       const existing = await db.traffic.getVerification(owner, projectId, targetOrigin);
-      const tokenToCheck = parsed.data.token || existing?.token || "";
+      const tokenToCheck = existing?.token || "";
+      if (vMethod !== "local" && (!tokenToCheck || existing.method !== vMethod || (parsed.data.token && parsed.data.token !== tokenToCheck))) {
+        return fail("Create a new proof for this project, address and verification method.", 409);
+      }
       const verified = await verifyTargetOwnership(safe.href, vMethod, tokenToCheck);
       const saved = await db.traffic.upsertVerification(owner, {
         id: existing?.id || randomUUID(),

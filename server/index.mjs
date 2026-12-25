@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
   database,
@@ -39,6 +39,34 @@ import { createJob, updateJobStage, finishJob, getJob, subscribeJob } from "./mo
 import { handleTrafficRoute } from "./modules/traffic-testing/routes/traffic.routes.mjs";
 import { testRedisReachable } from "./modules/traffic-testing/queues/job-manager.mjs";
 const inspectionJobs = new Map();
+const repairCache = new Map();
+
+function inspectionBusy(owner) {
+  for (const [id, job] of inspectionJobs) {
+    if (job.state !== "running" && Date.now() - job.created > 600000) inspectionJobs.delete(id);
+  }
+  return inspectionJobs.size >= 30 || [...inspectionJobs.values()].some(j => j.owner === owner && j.state === "running");
+}
+
+// Preserve synchronous clients while allowing the workspace to poll short requests.
+async function respondToAudit(res, job, background, run) {
+  const entry = { owner: job.owner, created: Date.now(), state: "running" };
+  if (background) {
+    inspectionJobs.set(job.id, entry);
+    sendJson(res, { id: job.id, state: "running" }, 202);
+  }
+  try {
+    const result = await run();
+    if (!background) return sendJson(res, result);
+    Object.assign(entry, { result, state: "done" });
+  } catch (error) {
+    console.error("[audit]", job.type, error.name, error.code || "failed");
+    const message = "Audit could not finish. Check the public URL and retry when the browser worker is available.";
+    finishJob(job.id, "FAILED", message);
+    if (!background) return sendJson(res, { error: message }, 502);
+    Object.assign(entry, { error: message, state: "failed" });
+  }
+}
 import { buildMonitoringSdkSource, buildIntegrationPrompt, WINGOS_SDK_VERSION } from "./sdk-snippet.mjs";
 import {
   getBrowserEngineStatus,
@@ -441,6 +469,9 @@ const server = createServer(async (req, res) => {
         const promptText = String(body?.prompt || "").slice(0, 3000);
         const evidence = String(body?.evidence || "").slice(0, 2000);
         const targetRef = scrub(body?.target || "").slice(0, 300);
+        const cacheKey = createHash("sha256").update(JSON.stringify([owner, body])).digest("hex");
+        const cached = repairCache.get(cacheKey);
+        if (cached && Date.now() - cached.generatedAt < 300000) return sendJson(res, { ...cached, cached: true });
         // Internal planning step (not displayed to user)
         const internalPlan = await askAiPlanner({
           project: body?.project || { name: "WingOS Project" },
@@ -462,13 +493,16 @@ const server = createServer(async (req, res) => {
           ],
           question: promptText || `Fix this ${category} issue at ${targetRef}. Return concrete changes and acceptance tests.`,
         });
-        return sendJson(res, {
+        const answer = {
           category,
           output: exec.answer,
           model: exec.model,
           fallbackUsed: exec.fallbackUsed,
           generatedAt: Date.now(),
-        });
+        };
+        if (repairCache.size >= 64) repairCache.delete(repairCache.keys().next().value);
+        repairCache.set(cacheKey, answer);
+        return sendJson(res, answer);
       } catch (e) {
         return fail(e.message || "Wing AI request failed.", 502);
       }
@@ -791,8 +825,9 @@ const server = createServer(async (req, res) => {
       }
       const force = Boolean(body?.force);
       const formFactor = body?.formFactor === "mobile" ? "mobile" : "desktop";
+      if (body?.background === true && inspectionBusy(owner)) return fail("An analysis is already running. Please wait.", 429);
       const job = createJob(owner, "performance-audit", { url: safeHref, formFactor });
-      try {
+      return respondToAudit(res, job, body?.background === true, async () => {
         const result = await runLighthouseAudit(safeHref, {
           owner,
           force,
@@ -801,7 +836,7 @@ const server = createServer(async (req, res) => {
           onStage: (st) => updateJobStage(job.id, st, "RUNNING"),
         });
         if (body?.projectId && /^[a-f0-9-]{36}$/.test(String(body.projectId))) {
-          const owned = await db.projects.get(owner, body.projectId);
+          const owned = await db.projects.get(owner, body.projectId).catch(() => null);
           if (owned) {
             await db.monitors.record(owner, owned.id, {
               available: !result.runtimeError,
@@ -816,11 +851,8 @@ const server = createServer(async (req, res) => {
           }
         }
         finishJob(job.id, result.runtimeError ? "PARTIALLY COMPLETED" : "COMPLETED", result.runtimeError?.message || null);
-        return sendJson(res, { jobId: job.id, audit: result });
-      } catch (e) {
-        finishJob(job.id, "FAILED", e.message);
-        return fail(e.message || "Lighthouse Performance Audit failed.", 502);
-      }
+        return { jobId: job.id, audit: result };
+      });
     }
 
     // Combined Full Website Audit (SEO & Accessibility button — reuses compatible Lighthouse!)
@@ -832,8 +864,9 @@ const server = createServer(async (req, res) => {
       } catch (e) {
         return fail(e.message || "Enter a valid URL.", 400);
       }
+      if (body?.background === true && inspectionBusy(owner)) return fail("An analysis is already running. Please wait.", 429);
       const job = createJob(owner, "full-website-audit", { url: safeHref });
-      try {
+      return respondToAudit(res, job, body?.background === true, async () => {
         const result = await runFullWebsiteAudit(safeHref, {
           owner,
           force: Boolean(body?.force),
@@ -841,7 +874,7 @@ const server = createServer(async (req, res) => {
           onStage: (st) => updateJobStage(job.id, st, "RUNNING"),
         });
         if (body?.projectId && /^[a-f0-9-]{36}$/.test(String(body.projectId))) {
-          const owned = await db.projects.get(owner, body.projectId);
+          const owned = await db.projects.get(owner, body.projectId).catch(() => null);
           if (owned) {
             await db.monitors.record(owner, owned.id, {
               available: (result.page?.status || result.deep?.status || 0) >= 200 && (result.page?.status || result.deep?.status || 0) < 500,
@@ -856,11 +889,8 @@ const server = createServer(async (req, res) => {
           }
         }
         finishJob(job.id, result.status, result.errors?.length ? `${result.errors.length} sub-audit error(s)` : null);
-        return sendJson(res, { jobId: job.id, ...result });
-      } catch (e) {
-        finishJob(job.id, "FAILED", e.message);
-        return fail(e.message || "Full website audit failed.", 502);
-      }
+        return { jobId: job.id, ...result };
+      });
     }
 
     // Real SSL/TLS certificate check (node:tls)
@@ -878,14 +908,13 @@ const server = createServer(async (req, res) => {
     if (jobMatch && method === "GET") {
       const job = inspectionJobs.get(jobMatch[1]);
       if (!job || job.owner !== owner) return fail("Analysis job expired or not found.", 404);
-      return sendJson(res, { state: job.state, result: job.result, error: job.error });
+      return sendJson(res, { state: job.state, stage: getJob(owner, jobMatch[1])?.stage, result: job.result, error: job.error });
     }
     if (path === "inspect/jobs" && method === "POST") {
       const kind = body?.kind;
       if (!["deep", "seo", "lighthouse"].includes(kind)) return fail("Invalid analysis type.", 400);
       if (!(await allow("analysis-job", owner, 12))) return many();
-      for (const [id, job] of inspectionJobs) if (job.state !== "running" && Date.now() - job.created > 600000) inspectionJobs.delete(id);
-      if (inspectionJobs.size >= 30 || [...inspectionJobs.values()].some(j => j.owner === owner && j.state === "running")) return fail("An analysis is already running or the worker is busy.", 429);
+      if (inspectionBusy(owner)) return fail("An analysis is already running or the worker is busy.", 429);
       let url; try { url = target(body?.url); } catch (e) { return fail(e.message, 400); }
       const id = randomUUID(); const job = { owner, created: Date.now(), state: "running" };
       inspectionJobs.set(id, job);

@@ -41,7 +41,7 @@ import WingAiDrawer, { WingAiIcon } from "./WingAiDrawer";
 import WebsiteDevTools from "../features/devtools/WebsiteDevTools";
 import ApiTestingWorkspace from "../features/api-testing/ApiTestingWorkspace";
 import TrafficTestingWorkspace from "../features/traffic-testing/TrafficTestingWorkspace";
-import { api } from "../lib/api.mjs";
+import { api, auditJob, analysisJob } from "../lib/api.mjs";
 import { insights, eventRow, requestRow, readReport } from "../lib/inspect.mjs";
 import { computeAudits } from "../lib/outcomes.mjs";
 import { buildCentralFindings, buildPerformanceMetricsGuide } from "../lib/findings.mjs";
@@ -70,7 +70,7 @@ export const PROJECT_SECTIONS = [
   { id: "overview", label: "Overview", icon: LayoutGrid },
   { id: "devtools", label: "Website DevTools", icon: TerminalSquare },
   { id: "api-testing", label: "API Testing", icon: Send },
-  { id: "performance", label: "Performance & Lighthouse", icon: Gauge },
+  { id: "performance", label: "Performance & SEO", icon: Gauge },
   { id: "security", label: "Security", icon: ShieldCheck },
   { id: "traffic-testing", label: "Traffic Testing", icon: Users },
   { id: "monitoring-sdk", label: "Monitoring SDK", icon: PlugZap },
@@ -229,10 +229,14 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
   // Optional live availability poll while tab stays open
   useEffect(() => {
     if (!monitorIntervalSec || !project.url || project.localOnly) return;
+    let checking = false;
     const id = setInterval(() => {
+      if (document.hidden || checking) return;
+      checking = true;
       api(`projects/${project.id}/monitors/check`, {})
         .then((res) => { if (res.sample) setMonitors((prev) => [res.sample, ...prev]); })
-        .catch(() => {});
+        .catch(() => setError("Automatic check failed. Try Check Now."))
+        .finally(() => { checking = false; });
     }, monitorIntervalSec * 1000);
     return () => clearInterval(id);
   }, [monitorIntervalSec, project.id, project.url, project.localOnly]);
@@ -246,7 +250,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
       setLifecycle({ status: "RUNNING", stage: stage || label });
       try {
         await fn();
-        setLifecycle((prev) => (prev.status === "FAILED" ? prev : { status: "COMPLETED", stage: "Completed" }));
+        setLifecycle((prev) => (prev.status !== "RUNNING" ? prev : { status: "COMPLETED", stage: "Completed" }));
       } catch (e) {
         setError(e.message || "Operation failed.");
         setLifecycle({ status: "FAILED", stage: e.message || "Failed" });
@@ -261,8 +265,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
   const runLiveBrowserCapture = ({ device = "desktop", throttle = "none", disableCache = false, preserve = false } = {}) =>
     runTask("Capturing live CDP telemetry", "Opening browser worker & capturing CDP data", async () => {
       if (!project.url) throw Error("Add a URL to this project first.");
-      const result = await api("inspect/deep", {
-        url: project.url,
+      const result = await analysisJob("deep", project.url, {
         projectId: project.localOnly ? undefined : project.id,
         device,
         throttle,
@@ -274,16 +277,25 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
       loadMonitors();
     });
 
+  const [device, setDevice] = useState("desktop");
+  const updateStage = stage => setLifecycle({ status: "RUNNING", stage });
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(""), 6500);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
   const runPerformanceAudit = (force = true) =>
     runTask("Running Lighthouse Performance Audit", "Running self-hosted Lighthouse", async () => {
       if (!project.url) throw Error("Add a URL to run Performance Audit.");
-      const res = await api("audit/performance", {
+      const res = await auditJob("performance", {
         url: project.url,
         projectId: project.localOnly ? undefined : project.id,
         force,
-        formFactor: "desktop",
-      });
+        formFactor: device,
+      }, updateStage);
       setLhAudit(res.audit);
+      if (res.audit.runtimeError) throw Error("The browser could not measure this page. Check its URL and availability.");
       setNotice(`Lighthouse complete${res.audit.reusedCache ? " (reused cache)" : ""} — Performance ${res.audit.scores?.performance ?? "—"}, LCP ${res.audit.metrics?.lcpMs ?? "—"} ms.`);
       loadMonitors();
     });
@@ -291,17 +303,19 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
   const runFullAudit = () =>
     runTask("Running Full Website Audit", "Checking HTTP, SSL, SEO, Lighthouse & Accessibility", async () => {
       if (!project.url) throw Error("Add a URL first.");
-      const res = await api("audit/full", {
+      const res = await auditJob("full", {
         url: project.url,
         projectId: project.localOnly ? undefined : project.id,
         force: false,
         includeDeep: true,
-      });
-      if (res.page) setPage(res.page);
-      if (res.ssl) setSslInfo(res.ssl);
-      if (res.seo) setSeo(res.seo);
-      if (res.lighthouse) setLhAudit(res.lighthouse);
-      if (res.deep) { setDeep(res.deep); setEvents(res.deep.console || []); }
+      }, updateStage);
+      setPage(res.page || null);
+      setSslInfo(res.ssl || null);
+      setSeo(res.seo || null);
+      setLhAudit(res.lighthouse || null);
+      setDeep(res.deep || null);
+      setEvents(res.deep?.console || []);
+      if (res.errors?.length) setError("Unavailable checks: " + res.errors.map(item => item.source).join(", ") + ". Showing only collected results.");
       setLifecycle({ status: res.status || "COMPLETED", stage: res.errors?.length ? `${res.errors.length} sub-audit error(s)` : "All audits complete" });
       setNotice(`Full Audit ${res.status}: Perf ${res.lighthouse?.scores?.performance ?? "—"}, SEO ${res.lighthouse?.scores?.seo ?? res.seo?.score ?? "—"}, A11y ${res.lighthouse?.scores?.accessibility ?? "—"}.`);
       loadMonitors();
@@ -310,6 +324,17 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
   const runAvailabilityAndSsl = () =>
     runTask("Checking availability & SSL", "Probing HTTP status & TLS certificate", async () => {
       if (!project.url) throw Error("Add a URL first.");
+      if (section === "security") {
+        const [headers, certificate] = await Promise.allSettled([
+          api("analyze/url", { url: project.url }),
+          api("monitors/ssl", { url: project.url })
+        ]);
+        setPage(headers.value || null);
+        setSslInfo(certificate.value?.ssl || null);
+        if (headers.reason || certificate.reason) throw headers.reason || certificate.reason;
+        setNotice("Certificate and response headers checked.");
+        return;
+      }
       const [monRes, sslRes] = await Promise.all([
         api(`projects/${project.id}/monitors/check`, {}),
         api("monitors/ssl", { url: project.url }).catch(() => null),
@@ -491,11 +516,6 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
           {project.url && <span className="mono dim wideOnly" style={{ fontSize: 11, maxWidth: 240, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{project.url}</span>}
         </div>
         <div className="row gap push">
-          {lifecycle.status !== "IDLE" && (
-            <span className={"statusPill wideOnly " + (lifecycle.status === "COMPLETED" ? "ok" : lifecycle.status === "FAILED" ? "bad" : "warn")}>
-              {lifecycle.status === "RUNNING" && <Loader2 size={11} className="spin" />} {lifecycle.status}
-            </span>
-          )}
           <button type="button" className="wingAiTrigger" onClick={() => setWingAiOpen(true)} aria-label="Open Wing AI">
             <WingAiIcon size={15} />
             <span className="wideOnly">Wing AI</span>
@@ -529,8 +549,8 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
 
         <section className="wsContent flow">
           {error && <div role="alert" className="alert">{error}</div>}
-          {busy && <div role="status" className="lifecycleBar"><Loader2 size={14} className="spin orange" /><strong>{lifecycle.status}</strong><span className="dim">{lifecycle.stage || busy}</span></div>}
-          {notice && !error && !busy && <div role="status" className="busyBar">{notice}</div>}
+          {busy && <div role="status" className="wingToast"><Loader2 size={14} className="spin orange" /><strong>{lifecycle.status}</strong><span className="dim">{lifecycle.stage || busy}</span></div>}
+          {notice && !error && !busy && <div role="status" className="wingToast">{notice}</div>}
 
           {/* 1. OVERVIEW */}
           {section === "overview" && (
@@ -640,7 +660,8 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
           {section === "api-testing" && (
             <ApiTestingWorkspace
               projectUrl={project.url}
-              providers={providers}
+              projectId={project.id}
+              routes={code.routes || []}
               onRecordNetwork={(r) => setNetwork((n) => [...n, requestRow(r)].slice(-500))}
             />
           )}
@@ -650,9 +671,12 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
             <div className="flow">
               <div className="flatBar">
                 <div>
-                  <h1>Performance &amp; Lighthouse</h1>
-                  <p className="dim" style={{ fontSize: 12.5 }}>Self-hosted Lighthouse engine · zero PageSpeed quota dependency · lab data strictly labeled</p>
+                  <h1>Performance &amp; SEO</h1>
+                  <p className="dim" style={{ fontSize: 12.5 }}>Measure page speed, search visibility and accessibility in a simulated browser.</p>
                 </div>
+                <select aria-label="Audit device" style={{width:130}} value={device} onChange={e=>setDevice(e.target.value)} disabled={!!busy}>
+                  <option value="desktop">Desktop</option><option value="mobile">Mobile</option>
+                </select>
                 <button type="button" className="btn small" disabled={!project.url || Boolean(busy)} onClick={() => runPerformanceAudit(true)}>
                   <Gauge size={13} /> Run Performance Audit
                 </button>
@@ -670,9 +694,19 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
               ) : (
                 <div className="flatEmpty">Click <strong>Run Performance Audit</strong> to measure Core Web Vitals and Lighthouse categories.</div>
               )}
+              {lhAudit && <section className="flow">
+                <h2>Audit results · {lhAudit.formFactor} · {new Date(lhAudit.fetchedAt).toLocaleString()}</h2>
+                {Object.values(lhAudit.categories || {}).map(cat => <details key={cat.id} className="wingDetails">
+                  <summary>{cat.label} · {cat.passedCount} passed · {cat.failedCount} failed · {cat.manualCount} manual checks</summary>
+                  {cat.audits.map(a => <div key={a.id} className="wingCheck">
+                    <strong className={a.status === "passed" ? "green" : "orange"}>{a.status} · {a.title} {a.displayValue}</strong>
+                    <p className="hint">{a.description}</p>
+                  </div>)}
+                </details>)}
+              </section>}
               <div className="twoColCharts">
-                <ChartCard title="Page Loading Timeline" unit="ms" source={deep ? "Navigation API" : lhAudit ? "Lighthouse Lab" : "—"} period="Single run" updatedAt={deep?.observedAt || lhAudit?.fetchedAt}>
-                  <PageLoadingTimeline perf={deep?.performance || (lhAudit ? { ttfbMs: lhAudit.metrics?.ttfbMs, fcpMs: lhAudit.metrics?.fcpMs, lcpMs: lhAudit.metrics?.lcpMs, loadEventMs: lhAudit.metrics?.interactiveMs } : null)} />
+                <ChartCard title="Page Loading Timeline" unit="ms" source={lhAudit ? "Lighthouse Lab" : "Navigation API"} period="Single run" updatedAt={lhAudit?.fetchedAt || deep?.observedAt}>
+                  <PageLoadingTimeline perf={lhAudit?.metrics || deep?.performance || null} />
                 </ChartCard>
                 <ChartCard title="Main-Thread Long Tasks" unit="ms" source="PerformanceObserver" period="Single run" updatedAt={deep?.observedAt}>
                   <JsExecutionTimeline longTasks={deep?.performance?.longTasks || []} />
@@ -701,7 +735,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
               <div className="flatBar">
                 <div>
                   <h1>Security</h1>
-                  <p className="dim" style={{ fontSize: 12.5 }}>HTTP security headers, TLS certificate validity, and redacted cookie posture</p>
+                  <p className="dim" style={{ fontSize: 12.5 }}>Checks the first HTTP response and TLS certificate. Passing these checks does not establish API authorization or overall security.</p>
                 </div>
                 {project.url && (
                   <button type="button" className="btn small" disabled={Boolean(busy)} onClick={runAvailabilityAndSsl}>
@@ -712,20 +746,21 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
               <div className="statStrip mono">
                 <div><small>Header Score</small><strong>{audits.security ? `${audits.security.score}%` : "Not checked"}</strong></div>
                 <div><small>SSL Certificate</small><strong>{sslInfo ? (sslInfo.applicable === false ? "N/A (HTTP)" : sslInfo.valid ? `Valid (${sslInfo.daysRemaining}d)` : "Invalid") : "Not checked"}</strong></div>
+                <div><small>Connection</small><strong>{sslInfo?.protocol || "Not measured"}</strong></div>
                 <div><small>Security Findings</small><strong>{findings.filter((f) => f.category === "Security").length}</strong></div>
               </div>
               <div className="twoColCharts">
                 <div className="flatSection">
                   <h2 className="sectionHeading">HTTP Security Headers</h2>
                   {audits.security ? audits.security.checks.map((c) => (
-                    <div key={c.id} className="flatListRow mono" style={{ fontSize: 11.5 }}>
-                      <span className="row gap">{c.pass ? <CheckCircle2 size={14} className="green" /> : <AlertCircle size={14} className="orange" />} {c.label}</span>
+                    <div key={c.id} className="flatListRow mono" style={{ fontSize: 13, overflowWrap: "anywhere", flexWrap: "wrap" }}>
+                      <span className="row gap">{c.pass ? <CheckCircle2 size={19} className="green" /> : <AlertCircle size={19} className="orange" />} {c.pass ? "Pass" : "Review"} · {c.label}</span>
                       <span className="dim">{c.detail}</span>
                     </div>
                   )) : <p className="hint">Run Full Website Audit to inspect response security headers.</p>}
                 </div>
                 <ChartCard title="Findings by Severity" unit="issues" source="WingOS Findings Engine" period="Current inspection">
-                  <SeverityChart findings={findings} />
+                  <SeverityChart findings={findings.filter(f => f.category === "Security")} />
                 </ChartCard>
               </div>
             </div>
@@ -744,10 +779,10 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
                 </div>
                 <div className="row gap wrap">
                   <select value={monitorIntervalSec} onChange={(e) => setMonitorIntervalSec(Number(e.target.value))} style={{ width: 150, padding: "4px 8px", fontSize: 12 }} aria-label="Auto check interval">
-                    <option value={0}>Interval: Manual</option>
-                    <option value={30}>Every 30s</option>
-                    <option value={60}>Every 60s</option>
-                    <option value={300}>Every 5m</option>
+                    <option value={0}>Only when I click</option>
+                    <option value={30}>Every 30 seconds</option>
+                    <option value={60}>Every minute</option>
+                    <option value={300}>Every 5 minutes</option>
                   </select>
                   {!project.localOnly && project.url && (
                     <button type="button" className="btn small" disabled={Boolean(busy)} onClick={runAvailabilityAndSsl}>
@@ -868,6 +903,11 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
               </div>
             </div>
           )}
+          <footer className="wingNext no-print">
+            <WingAiIcon size={24} />
+            <div><b>Next step</b><p className="hint">{findings[0]?.suggestedFix || "Run a full audit or import evidence before asking Wing AI for fixes."}</p></div>
+            <button className="btn small secondary" onClick={() => setWingAiOpen(true)}>Review with AI</button>
+          </footer>
         </section>
       </div>
 

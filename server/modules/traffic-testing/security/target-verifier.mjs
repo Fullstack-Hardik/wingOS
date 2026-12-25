@@ -60,7 +60,7 @@ export async function verifyTargetOwnership(rawUrl, method, expectedToken) {
       throw Error(`HTTP verification failed: GET /.well-known/wingos-verify.txt returned HTTP ${res.status}.`);
     }
     const text = (await res.text()).slice(0, 4096);
-    if (!text.includes(expectedToken)) {
+    if (text.trim() !== expectedToken) {
       throw Error("HTTP verification file did not contain the expected WingOS verification token.");
     }
     return {
@@ -80,7 +80,7 @@ export async function verifyTargetOwnership(rawUrl, method, expectedToken) {
     const txtHost = `_wingos-verify.${host}`;
     const records = await resolveTxt(txtHost).catch(() => []);
     const flat = records.map((parts) => parts.join("").trim());
-    if (!flat.some((val) => val.includes(expectedToken))) {
+    if (!flat.some((val) => val === expectedToken)) {
       throw Error(`DNS TXT verification failed: no matching token found at ${txtHost}.`);
     }
     return {
