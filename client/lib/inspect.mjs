@@ -150,7 +150,7 @@ export function eventRow(x) {
 
 export function requestRow(x) {
   const status = Number(x.status),
-    ms = Number(x.ms);
+    ms = x.ms == null || x.ms === "" ? NaN : Number(x.ms);
   return {
     method: scrub(x.method || "GET")
       .toUpperCase()
@@ -165,8 +165,12 @@ export function requestRow(x) {
 export function readReport(raw) {
   const d = JSON.parse(raw);
   if (Array.isArray(d?.log?.entries)) {
+    const entries = d.log.entries.slice(0,500);
+    const starts = entries.map(x=>Date.parse(x.startedDateTime)).filter(Number.isFinite);
+    const first = starts.length ? Math.min(...starts) : null;
+    const group = "har-" + Date.now();
     return {
-      network: d.log.entries
+      network: entries
         .slice(0, 500)
         .map((x) =>
           ({
@@ -181,6 +185,9 @@ export function readReport(raw) {
             )} : {}),
             ...(Number.isSafeInteger(x.response?.content?.size) && x.response.content.size>=0 ? {bytes:x.response.content.size} : {}),
             ...(x.response?.httpVersion ? {protocol:scrub(x.response.httpVersion).slice(0,24)} : {}),
+            ...(first!==null && Number.isFinite(Date.parse(x.startedDateTime)) ? {startOffsetMs:Date.parse(x.startedDateTime)-first, startedDateTime:new Date(x.startedDateTime).toISOString(), timingGroup:group} : {}),
+            ...(Number.isSafeInteger(x.response?._transferSize)&&x.response._transferSize>=0 ? {transferBytes:x.response._transferSize} : {}),
+            source:"HAR",
           }),
         ),
       events: [],

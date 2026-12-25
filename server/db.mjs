@@ -941,7 +941,7 @@ async function openSql(migrate, secret) {
           lcpMs: r.lcp_ms == null ? null : Number(r.lcp_ms),
           cls: r.cls == null ? null : Number(r.cls),
           seoScore: r.seo_score == null ? null : Number(r.seo_score),
-          errorCount: Number(r.error_count) || 0,
+          errorCount: r.error_count == null ? null : Number(r.error_count),
           source: r.source,
           created: Number(r.created),
         }));
@@ -961,7 +961,7 @@ async function openSql(migrate, secret) {
             sample.lcpMs ?? null,
             sample.cls ?? null,
             sample.seoScore ?? null,
-            sample.errorCount ?? 0,
+            sample.errorCount ?? null,
             String(sample.source || "check").slice(0, 32),
             created,
           ],

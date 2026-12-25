@@ -9,10 +9,12 @@ export async function api(path, body, method = body !== undefined && body !== nu
       signal: AbortSignal.timeout(48000),
     });
   } catch {
-    throw Error("No server response. Check your connection and try again.");
+    const err = Error("No server response. Check your connection and try again.");
+    err.status = 503;
+    throw err;
   }
   let data;
-  try { data = await response.json(); } catch { throw Error(`Server returned an invalid JSON response (HTTP ${response.status}).`); }
+  try { data = await response.json(); } catch { const e = Error(response.status >= 500 ? "Backend temporarily unavailable (HTTP " + response.status + "). Retry the check." : "Invalid server response (HTTP " + response.status + ")."); e.status=response.status; throw e; }
   if (!response.ok) {
     const err = new Error(
       data.error && typeof data.error === "string"
@@ -65,9 +67,9 @@ async function pollJob(id, onStage) {
     let job;
     try { job = await api("inspect/jobs/" + id); }
     catch (e) {
-      if (e.status !== 429) throw e;
-      onStage?.("Rate limit reached. Resuming automatically in one minute.");
-      await new Promise(resolve => setTimeout(resolve, 60000));
+      if (![429, 502, 503, 504].includes(e.status)) throw e;
+      onStage?.(e.status === 429 ? "Rate limit reached. Waiting before retry." : "Backend reconnecting. Checking saved job…");
+      await new Promise(resolve => setTimeout(resolve, e.status===429 ? 60000 : 5000));
       continue;
     }
     if (job.stage) onStage?.(job.stage);

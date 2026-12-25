@@ -26,13 +26,15 @@ async function summarize(list, load, total = list.length) {
           for (const [name, version] of Object.entries({
             ...pkg.dependencies,
             ...pkg.devDependencies,
+            ...pkg.optionalDependencies,
           })) {
             if (result.packages.length < 100) {
               result.packages.push({
                 name: scrub(name),
                 version: scrub(String(version)),
                 file: scrub(item.path),
-                dev: Boolean(pkg.devDependencies?.[name] && !pkg.dependencies?.[name]),
+                dev: Boolean(pkg.devDependencies?.[name] && !pkg.dependencies?.[name] && !pkg.optionalDependencies?.[name]),
+                optional: Boolean(pkg.optionalDependencies?.[name]),
               });
             }
           }

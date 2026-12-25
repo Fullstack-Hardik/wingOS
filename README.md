@@ -67,3 +67,37 @@ npm run build
 - `https://wingoslive.vercel.app/api/auth/callback/google`
 - `http://localhost:3000/api/auth/callback/github`
 - `https://wingoslive.vercel.app/api/auth/callback/github`
+
+### HTTP-first website analysis
+
+The default website analysis uses native HTTP, Parse5/Cheerio and Node TLS. It
+records observed response status, response-header latency, sampled HTML/SEO
+checks and certificate evidence. Chromium, Lighthouse and axe-core are
+optional rendered checks: browser captures, Core Web Vitals lab measurements
+and accessibility findings are **not measured** without the corresponding run.
+Set `PLAYWRIGHT_INSTALL_BROWSER=true` on a worker only when browser installation
+is needed, or configure an existing supported browser. The workspace distinguishes
+observations from unmeasured data; a completed check is not a guarantee of a
+healthy website. Repository package declarations require a repository or folder;
+URL technology hints are not proof of private backend dependencies.
+
+Vercel serves the same-origin `/api/*` proxy using server-side `API_URL` at
+runtime. The analysis job is queued and polled rather than holding the proxy open
+while the worker performs checks. Jobs run in-process; a backend restart may
+require retrying an unfinished job.
+
+### Optional React Bits Pro blocks
+
+`client/components.json` configures the licensed registry. The current dashboard
+uses original Recharts/CSS components, connected to real audit records. To
+install the requested licensed components, set `REACTBITS_LICENSE_KEY` in your
+local shell (or `client/.env.local`, never a public environment variable or a
+committed file), then run from `client/`:
+
+```sh
+npx shadcn@latest add @reactbits-pro/stats-20 @reactbits-pro/stats-21 @reactbits-pro/stats-15 @reactbits-pro/stats-14
+```
+
+The Pro blocks require a compatible shadcn/Tailwind setup and a valid license;
+the installed components must then be connected to the existing audit evidence.
+No licensed block is included in this revision.

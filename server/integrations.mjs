@@ -1,5 +1,6 @@
 import { local } from "./db.mjs";
 import { validateOutboundUrl } from "./net-guard.mjs";
+import { fetchPublicDocument } from "./http-probe.mjs";
 import { htmlInfo } from "./page-info.mjs";
 import { analyzeCode, eligible, scrub } from "./inspect-utils.mjs";
 import { recordProviderCall } from "./modules/health/api-health.mjs";
@@ -30,13 +31,9 @@ async function readLimitedText(response, maxBytes = 262144) {
  */
 export async function analyzeUrlServer(rawUrl) {
   const safe = await validateOutboundUrl(rawUrl, { allowLoopback: local });
+  const startedDateTime = new Date().toISOString();
   const start = performance.now();
-  const res = await fetch(safe.href, {
-    method: "GET",
-    redirect: "manual",
-    signal: AbortSignal.timeout(12000),
-    headers: { "User-Agent": "WingOS-Diagnostics/1.0" },
-  });
+  const { response: res, url: finalUrl, redirects } = await fetchPublicDocument(safe.href, { allowLoopback: local, timeoutMs: 12000, headers: { "User-Agent": "WingOS-Diagnostics/1.0" } });
   const ttfbMs = Math.round(performance.now() - start);
   const contentType = (res.headers.get("content-type") || "unknown").split(";")[0];
   const h = res.headers;
@@ -69,7 +66,10 @@ export async function analyzeUrlServer(rawUrl) {
   const downloadMs = Math.max(0, ms - ttfbMs);
   return {
     url: safe.href,
+    finalUrl: scrub(finalUrl),
+    redirects: redirects.map(r => ({ from: scrub(r.from), to: scrub(r.to), status: r.status })),
     status: res.status,
+    startedDateTime,
     ms,
     ttfbMs,
     downloadMs,
@@ -80,6 +80,12 @@ export async function analyzeUrlServer(rawUrl) {
     totalMs: Math.round(performance.now()-start),
     security,
     html,
+    technologies: [
+      ...(security.poweredBy ? [{ name: security.poweredBy, evidence: "X-Powered-By response header" }] : []),
+      ...(security.serverHeader ? [{ name: security.serverHeader, evidence: "Server response header" }] : []),
+      ...((html?.externalScripts || []).some(x => x.src?.includes("/_next/")) ? [{ name: "Next.js", evidence: "Public /_next/ script path" }] : []),
+      ...((html?.externalScripts || []).some(x => /wp-(content|includes)/i.test(x.src)) ? [{ name: "WordPress", evidence: "Public WordPress asset path" }] : []),
+    ],
     limited,
     observedAt: Date.now(),
   };
@@ -345,13 +351,15 @@ export async function fetchGitHubRepoRoutes(value, token) {
           for (const [name, version] of Object.entries({
             ...pkg.dependencies,
             ...pkg.devDependencies,
+            ...pkg.optionalDependencies,
           })) {
             if (packages.length < 80) {
               packages.push({
                 name: scrub(name),
                 version: scrub(String(version)),
                 file: scrub(item.path),
-                dev: Boolean(pkg.devDependencies?.[name] && !pkg.dependencies?.[name]),
+                dev: Boolean(pkg.devDependencies?.[name] && !pkg.dependencies?.[name] && !pkg.optionalDependencies?.[name]),
+                optional: Boolean(pkg.optionalDependencies?.[name]),
               });
             }
           }

@@ -106,7 +106,7 @@ export default function WebsiteDevTools({
 
       <div className="wingDetails">
         {deep ? <span>Captured {new Date(deep.observedAt).toLocaleString()} · {network.length} requests · {events.length} console messages · {deep.dom?.totalNodes} elements</span>
-          : "Capture page opens this URL in a separate browser. It records requests, console messages, DOM and storage metadata."}
+          : "HTTP records are available without a browser. Import HAR or logs for real telemetry, or try optional browser capture."}
       </div>
       {/* ELEMENTS */}
       {tab === "elements" && (
@@ -135,7 +135,7 @@ export default function WebsiteDevTools({
             </div>
           </div>
         ) : (
-          <div className="flatEmpty">Click <strong>{busy ? "Working…" : "Capture page"}</strong> to inspect the live rendered DOM tree and computed styles.</div>
+          page?.html ? <div className="auditPanel"><h3>Static HTML inventory · Parse5</h3><p className="hint">Source HTML only. Rendered DOM and computed styles require optional browser capture.</p><div className="seoEvidenceGrid">{[["Title",page.html.title],["H1",page.html.h1],["Images",page.html.images],["Missing alt",page.html.missingAlt],["Scripts",page.html.scripts],["Links",page.html.links]].map(([label,value])=><div key={label}><small>{label}</small><strong>{value??"Not measured"}</strong></div>)}</div></div> : <div className="flatEmpty">Run website analysis for static HTML or optional browser capture for rendered DOM.</div>
         )
       )}
 
@@ -213,7 +213,7 @@ export default function WebsiteDevTools({
               </div>
             </div>
           ) : (
-            <div className="flatEmpty">Click <strong>{busy ? "Working…" : "Capture page"}</strong> to inspect loaded stylesheets and script coverage.</div>
+            page?.html ? <div className="twoColCharts"><div><h4>Declared stylesheets</h4>{page.html.stylesheets?.map((url,i)=><div key={i} className="flatListRow mono">{url}</div>)}</div><div><h4>Declared scripts</h4>{page.html.externalScripts?.map((script,i)=><div key={i} className="flatListRow mono">{script.src}</div>)}</div></div> : <div className="flatEmpty">Run website analysis for declared public assets. Runtime coverage requires optional browser capture.</div>
           )}
         </div>
       )}
@@ -235,7 +235,7 @@ export default function WebsiteDevTools({
             </p>
           </div>
         ) : (
-          <div className="flatEmpty">Click <strong>{busy ? "Working…" : "Capture page"}</strong> to measure live navigation and paint timings.</div>
+          page ? <div className="auditPanel"><h3>HTTP response timings</h3><p className="hint">Measured server-side request, not browser rendering.</p><div className="seoEvidenceGrid">{[["TTFB (ms)",page.ttfbMs],["Total HTTP (ms)",page.ms],["HTML bytes",page.bytes]].map(([label,value])=><div key={label}><small>{label}</small><strong>{value??"Not measured"}</strong></div>)}</div></div> : <div className="flatEmpty">Run website analysis to measure HTTP timing; browser capture is optional.</div>
         )
       )}
 

@@ -150,7 +150,7 @@ export function eventRow(x) {
 
 export function requestRow(x) {
   const status = Number(x.status),
-    ms = Number(x.ms);
+    ms = x.ms == null || x.ms === "" ? NaN : Number(x.ms);
   return {
     method: scrub(x.method || "GET")
       .toUpperCase()

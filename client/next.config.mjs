@@ -1,11 +1,3 @@
-const apiOrigin = (
-  process.env.API_URL ||
-  process.env.NEXT_PUBLIC_API_URL ||
-  "http://127.0.0.1:4000"
-)
-  .trim()
-  .replace(/\/+$/, "");
-
 const isProduction = process.env.NODE_ENV === "production";
 const isHttpsHost =
   Boolean(process.env.VERCEL) ||
@@ -17,14 +9,6 @@ export default {
   agentRules: false,
   experimental: { agentUpgrade: false },
   devIndicators: false,
-  async rewrites() {
-    return [
-      {
-        source: "/api/:path*",
-        destination: `${apiOrigin}/api/:path*`,
-      },
-    ];
-  },
   async redirects() {
     return [
       { source: "/index.html", destination: "/", permanent: false },

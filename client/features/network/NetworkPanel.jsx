@@ -35,13 +35,13 @@ function exportHar(requests = [], projectName = "wingos") {
     log: {
       version: "1.2",
       creator: { name: "WingOS DevTools", version: "2.0" },
-      entries: requests.map((r) => ({
-        startedDateTime: new Date().toISOString(),
-        time: r.durationMs ?? 0,
+      entries: requests.filter(r => r.startedDateTime || r.observedAt).map((r) => ({
+        startedDateTime: r.startedDateTime || (r.observedAt ? new Date(r.observedAt).toISOString() : undefined),
+        time: r.durationMs ?? -1,
         request: {
           method: r.method || "GET",
           url: r.url || "",
-          httpVersion: "HTTP/1.1",
+          httpVersion: r.protocol || "",
           headers: Object.entries(r.requestHeaders || {}).map(([name, value]) => ({ name, value: String(value) })),
           queryString: r.queryParams || [],
           cookies: [],
@@ -51,7 +51,7 @@ function exportHar(requests = [], projectName = "wingos") {
         response: {
           status: r.status || 0,
           statusText: r.failed ? r.failureReason || "Failed" : "",
-          httpVersion: "HTTP/1.1",
+          httpVersion: r.protocol || "",
           headers: Object.entries(r.responseHeaders || {}).map(([name, value]) => ({ name, value: String(value) })),
           cookies: [],
           content: {
@@ -110,12 +110,9 @@ export default function NetworkPanel({
     return c;
   }, [requests]);
 
-  const maxTimelineMs = useMemo(() => {
-    let max = 100;
-    for (const r of requests) {
-      const end = (r.startOffsetMs || 0) + (r.durationMs || 20);
-      if (end > max) max = end;
-    }
+  const timelineGroups = useMemo(() => {
+    const max = {};
+    for (const r of requests) if(r.timingGroup && Number.isFinite(r.startOffsetMs) && Number.isFinite(r.durationMs)) max[r.timingGroup]=Math.max(max[r.timingGroup]||1,r.startOffsetMs+r.durationMs);
     return max;
   }, [requests]);
 
@@ -195,14 +192,14 @@ export default function NetworkPanel({
           <button
             type="button"
             className="btn small secondary"
-            disabled={!requests.length}
+            disabled={!requests.some(r=>r.startedDateTime||r.observedAt)}
             onClick={() => exportHar(requests, projectName)}
           >
             <Download size={13} /> Export HAR
           </button>
           {canCapture && (
             <button type="button" className="btn small" disabled={busy} onClick={onCapture}>
-              <RefreshCw size={13} /> Reload Capture
+              <RefreshCw size={13} /> Optional browser capture
             </button>
           )}
         </div>
@@ -211,7 +208,7 @@ export default function NetworkPanel({
       {/* Summary bar */}
       <div className="mono dim row spread wrap gap" style={{ fontSize: 11, paddingInline: 4 }}>
         <span>
-          {rows.length} / {requests.length} requests · {failedCount} failed · {fmtBytes(totalTransferred)} transferred
+          {rows.length} / {requests.length} observed records · {failedCount} failed · {requests.some(r=>Number.isFinite(r.transferSize))?fmtBytes(totalTransferred):"Transfer size not measured"} · Timelines relative to each capture
         </span>
         <span>
           <span style={{ color: "#94a3b8" }}>■ Queue</span>{" "}
@@ -229,7 +226,7 @@ export default function NetworkPanel({
           {rows.length === 0 ? (
             <div className="chartEmpty" style={{ margin: 12 }}>
               {requests.length === 0
-                ? "No network requests captured yet. Click Reload Capture (Playwright + CDP) or Import HAR."
+                ? "No requests yet. Run website analysis, send an API request, or import HAR. Browser capture is optional."
                 : "No requests match your current filter."}
             </div>
           ) : (
@@ -267,8 +264,10 @@ export default function NetworkPanel({
                 {rows.map((r, i) => {
                   const isBad = r.failed || !r.status || r.status >= 400;
                   const t = r.timings || {};
-                  const startPct = ((r.startOffsetMs || 0) / maxTimelineMs) * 100;
-                  const durPct = Math.max(1.5, ((r.durationMs || 8) / maxTimelineMs) * 100);
+                  const timed = Boolean(r.timingGroup && Number.isFinite(r.startOffsetMs) && Number.isFinite(r.durationMs));
+                  const maxTimelineMs = timelineGroups[r.timingGroup] || 1;
+                  const startPct = timed ? r.startOffsetMs / maxTimelineMs * 100 : 0;
+                  const durPct = timed ? Math.max(1, r.durationMs / maxTimelineMs * 100) : 0;
                   const totalParts = Math.max(1, (t.dnsMs || 0) + (t.connectMs || 0) + (t.sslMs || 0) + (t.ttfbMs || 0) + (t.downloadMs || 0));
                   const name = r.name || String(r.url || "").split("/").filter(Boolean).pop() || "/";
                   return (
@@ -280,7 +279,7 @@ export default function NetworkPanel({
                         setDrawerTab("general");
                       }}
                     >
-                      <td className="netName" title={r.url}>
+                      <td className="netName" title={r.url+" · "+(r.evidenceSource||"Observed capture")}>
                         {name.slice(0, 34)}
                       </td>
                       <td>{r.method || "GET"}</td>
@@ -298,7 +297,7 @@ export default function NetworkPanel({
                       <td className="dim">{fmtBytes(r.resourceSize)}</td>
                       <td>{r.durationMs == null ? "—" : `${r.durationMs} ms`}</td>
                       <td>
-                        <div className="wfTrack">
+                        {timed ? <div className="wfTrack" title={r.evidenceSource+" · relative to this capture"}>
                           <div
                             className="wfBar"
                             style={{ left: `${Math.min(98, startPct)}%`, width: `${Math.min(100 - Math.min(98, startPct), durPct)}%` }}
@@ -315,7 +314,7 @@ export default function NetworkPanel({
                               </>
                             )}
                           </div>
-                        </div>
+                        </div> : <span className="dim" title="No measured start timestamp">Not timed</span>}
                       </td>
                     </tr>
                   );

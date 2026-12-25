@@ -273,9 +273,10 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
         status: 0,
         mimeType: "",
         startOffsetMs,
+        startedDateTime: Number.isFinite(ev.wallTime) ? new Date(ev.wallTime*1000).toISOString() : null,
         durationMs: null,
-        transferSize: 0,
-        resourceSize: 0,
+        transferSize: null,
+        resourceSize: null,
         fromCache: false,
         failed: false,
         failureReason: "",
@@ -289,7 +290,7 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
           : "",
         responsePreview: "",
         responsePreviewAvailable: false,
-        timings: { queueingMs: 0, dnsMs: 0, connectMs: 0, sslMs: 0, sendMs: 0, ttfbMs: 0, downloadMs: 0 },
+        timings: {},
         tsStart: ev.timestamp,
       };
       networkMap.set(ev.requestId, entry);
@@ -299,6 +300,7 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
     cdp.on("Network.responseReceived", (ev) => {
       const entry = networkMap.get(ev.requestId);
       if (!entry) return;
+      entry.tsResponse = ev.timestamp;
       entry.status = ev.response.status || 0;
       entry.mimeType = ev.response.mimeType || "";
       entry.resourceType = classifyResourceType(ev.type || entry.rawType, ev.response.url);
@@ -350,8 +352,8 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
         : null;
       entry.durationMs = total;
       if (total !== null) {
-        const spent = entry.timings.dnsMs + entry.timings.connectMs + entry.timings.sendMs + entry.timings.ttfbMs;
-        entry.timings.downloadMs = Math.max(0, total - spent);
+        // Use the actual response event timestamp for the download duration.
+        if (Number.isFinite(entry.tsResponse)) entry.timings.downloadMs = Math.max(0,Math.round((ev.timestamp-entry.tsResponse)*1000));
       }
       if (
         responseBodyPromises.length < 40 &&
@@ -776,7 +778,7 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
     const totalTransferBytes = networkList.reduce((s, r) => s + (r.transferSize || 0), 0);
 
     // Strip internal tsStart fields before returning
-    const cleanNetwork = networkList.map(({ tsStart, ...rest }) => rest);
+    const cleanNetwork = networkList.map(({ tsStart, tsResponse, ...rest }) => rest);
 
     return {
       mode: launched.mode,

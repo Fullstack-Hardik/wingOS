@@ -833,7 +833,7 @@ const server = createServer(async (req, res) => {
       }
       const force = Boolean(body?.force);
       const formFactor = body?.formFactor === "mobile" ? "mobile" : "desktop";
-      const key = JSON.stringify([path, safeHref, body.projectId, body.formFactor, body.includeDeep]);
+      const key = JSON.stringify([path, safeHref, body.projectId, body.formFactor, body.includeDeep, body.includeLighthouse]);
       if (body.background === true && inspectionBusy(owner)) {
         const match = [...inspectionJobs].find(([, j]) => j.owner === owner && j.state === "running" && j.key === key);
         if (match) return sendJson(res, { id: match[0], state: "running" }, 202);
@@ -849,21 +849,6 @@ const server = createServer(async (req, res) => {
           onlyCategories: ["performance", "accessibility", "best-practices", "seo"],
           onStage: (st) => updateJobStage(job.id, st, "RUNNING"),
         });
-        if (body?.projectId && /^[a-f0-9-]{36}$/.test(String(body.projectId))) {
-          const owned = await db.projects.get(owner, body.projectId).catch(() => null);
-          if (owned) {
-            await db.monitors.record(owner, owned.id, {
-              available: !result.runtimeError,
-              httpStatus: result.runtimeError ? 0 : 200,
-              ttfbMs: result.metrics?.ttfbMs ?? null,
-              lcpMs: result.metrics?.lcpMs ?? null,
-              cls: result.metrics?.cls ?? null,
-              seoScore: result.scores?.seo ?? null,
-              errorCount: result.categories?.performance?.failedCount ?? 0,
-              source: "lighthouse",
-            }).catch(() => {});
-          }
-        }
         finishJob(job.id, result.runtimeError ? "PARTIALLY COMPLETED" : "COMPLETED", result.runtimeError?.message || null);
         return { jobId: job.id, audit: result };
       });
@@ -878,7 +863,7 @@ const server = createServer(async (req, res) => {
       } catch (e) {
         return fail(e.message || "Enter a valid URL.", 400);
       }
-      const key = JSON.stringify([path, safeHref, body.projectId, body.formFactor, body.includeDeep]);
+      const key = JSON.stringify([path, safeHref, body.projectId, body.formFactor, body.includeDeep, body.includeLighthouse]);
       if (body.background === true && inspectionBusy(owner)) {
         const match = [...inspectionJobs].find(([, j]) => j.owner === owner && j.state === "running" && j.key === key);
         if (match) return sendJson(res, { id: match[0], state: "running" }, 202);
@@ -890,21 +875,22 @@ const server = createServer(async (req, res) => {
         const result = await runFullWebsiteAudit(safeHref, {
           owner,
           force: Boolean(body?.force),
-          includeDeep: body?.includeDeep !== false,
+          includeDeep: body?.includeDeep === true,
+          includeLighthouse: body?.includeLighthouse === true,
           onStage: (st) => updateJobStage(job.id, st, "RUNNING"),
         });
         if (body?.projectId && /^[a-f0-9-]{36}$/.test(String(body.projectId))) {
           const owned = await db.projects.get(owner, body.projectId).catch(() => null);
           if (owned) {
             await db.monitors.record(owner, owned.id, {
-              available: (result.page?.status || result.deep?.status || 0) >= 200 && (result.page?.status || result.deep?.status || 0) < 500,
+              available: (result.page?.status || result.deep?.status || 0) >= 200 && (result.page?.status || result.deep?.status || 0) < 400,
               httpStatus: result.page?.status || result.deep?.status || 0,
               ttfbMs: result.deep?.performance?.ttfbMs ?? result.page?.ttfbMs ?? null,
               lcpMs: result.lighthouse?.metrics?.lcpMs ?? result.deep?.performance?.lcpMs ?? null,
               cls: result.lighthouse?.metrics?.cls ?? result.deep?.performance?.cls ?? null,
               seoScore: result.lighthouse?.scores?.seo ?? result.seo?.score ?? null,
-              errorCount: (result.deep?.console || []).filter((c) => c.level === "error" || c.kind === "error" || c.kind === "exception").length,
-              source: "full-audit",
+              errorCount: result.deep?.console ? result.deep.console.filter((c) => c.level === "error" || c.kind === "error" || c.kind === "exception").length : null,
+              source: result.mode === "http" ? "http-audit" : "full-audit",
             }).catch(() => {});
           }
         }
@@ -939,7 +925,7 @@ const server = createServer(async (req, res) => {
       const id = randomUUID(); const job = { owner, created: Date.now(), state: "running" };
       inspectionJobs.set(id, job);
       const options = { device: body?.device === "mobile" ? "mobile" : "desktop", throttle: ["none","fast4g","slow4g","offline"].includes(body?.throttle) ? body.throttle : "none", disableCache: body?.disableCache === true };
-      Promise.resolve().then(() => kind === "deep" ? runDeepWebsiteInspection(url, options) : kind === "seo" ? runDeepSeoAnalysis(url) : runLighthouseAudit(url, { owner, formFactor: options.device })).then(result => { job.result = result; job.state = "done"; }).catch(e => { job.error = String(e.message || "Analysis failed").slice(0,500); job.state = "failed"; console.error("[analysis]", kind, job.error); });
+      Promise.resolve().then(() => kind === "deep" ? runDeepWebsiteInspection(url, options) : kind === "seo" ? runDeepSeoAnalysis(url) : runLighthouseAudit(url, { owner, formFactor: options.device })).then(result => { job.result = result; job.state = "done"; }).catch(e => { job.error = kind === "deep" || kind === "lighthouse" ? "Optional browser capture unavailable. Use HTTP analysis or import a HAR/console log." : scrub(String(e.message || "Analysis failed")).slice(0,250); job.state = "failed"; console.error("[analysis]", kind, e.name); });
       return sendJson(res, { id, state: "running" }, 202);
     }
 
@@ -957,7 +943,7 @@ const server = createServer(async (req, res) => {
           const owned = await db.projects.get(owner, body.projectId);
           if (owned) {
             await db.monitors.record(owner, owned.id, {
-              available: result.status >= 200 && result.status < 500,
+              available: result.status >= 200 && result.status < 400,
               httpStatus: result.status,
               ttfbMs: result.performance?.ttfbMs ?? null,
               lcpMs: result.performance?.lcpMs ?? null,
@@ -983,9 +969,9 @@ const server = createServer(async (req, res) => {
           const owned = await db.projects.get(owner, body.projectId);
           if (owned) {
             await db.monitors.record(owner, owned.id, {
-              available: result.status >= 200 && result.status < 500,
+              available: result.status >= 200 && result.status < 400,
               httpStatus: result.status,
-              ttfbMs: result.fetchMs,
+              ttfbMs: null,
               lcpMs: null,
               cls: null,
               seoScore: result.score,
@@ -1140,7 +1126,7 @@ const server = createServer(async (req, res) => {
       try {
         const resCheck = await analyzeUrlServer(project.url);
         const sample = await db.monitors.record(owner, project.id, {
-          available: resCheck.status >= 200 && resCheck.status < 500,
+          available: resCheck.status >= 200 && resCheck.status < 400,
           httpStatus: resCheck.status,
           ttfbMs: resCheck.ttfbMs,
           lcpMs: null,
