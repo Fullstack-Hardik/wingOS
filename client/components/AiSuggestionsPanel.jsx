@@ -1,9 +1,9 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Sparkles, Copy, Check, Code2, Loader2, Play } from "lucide-react";
 
 export function FindingItem({ f, onViewSource = null }) {
-  const [expanded, setExpanded] = useState(f.severity === "critical" || f.severity === "high");
+  const [expanded, setExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
 
   async function copyPrompt(e) {
@@ -95,88 +95,30 @@ export function FindingItem({ f, onViewSource = null }) {
   );
 }
 
-export default function AiSuggestionsPanel({
-  title = "AI Suggestions & Repair Prompts",
-  findings = [],
-  aiStatus = {},
-  planResult = null,
-  execResult = null,
-  aiBusy = "",
-  onRunPlanner = null,
-  onRunExecutor = null,
-  onViewSource = null,
-}) {
-  const plannerState = aiStatus?.planner || "Unknown";
-  const execState = aiStatus?.executor || aiStatus?.manager || "Unknown";
-
+export default function AiSuggestionsPanel({ findings = [], execResult = null, aiBusy = "", onRunExecutor, onViewSource }) {
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [instruction, setInstruction] = useState("");
+  const [copied, setCopied] = useState(false);
+  useEffect(() => { if (execResult?.answer) setDraft(execResult.answer); }, [execResult]);
   return (
-    <section className="surface pad flow aiSuggestionsBox">
-      <div className="row spread wrap gap">
-        <div className="row gap">
-          <Sparkles size={16} className="orange" />
-          <h3>{title}</h3>
-        </div>
-        <div className="row gap wrap">
-          <span className={"statusPill " + (plannerState === "Available" ? "ok" : "warn")}>
-            Planner: {plannerState}
-          </span>
-          <span className={"statusPill " + (execState === "Available" ? "ok" : "warn")}>
-            Executor: {execState}
-          </span>
-          {onRunPlanner && (
-            <button
-              type="button"
-              className="btn small secondary"
-              disabled={Boolean(aiBusy)}
-              onClick={onRunPlanner}
-            >
-              {aiBusy === "plan" ? <Loader2 size={13} className="spin" /> : <Play size={13} />}
-              Auto Plan
-            </button>
-          )}
-          {onRunExecutor && (
-            <button
-              type="button"
-              className="btn small"
-              disabled={Boolean(aiBusy)}
-              onClick={onRunExecutor}
-            >
-              {aiBusy === "exec" ? <Loader2 size={13} className="spin" /> : <Sparkles size={13} />}
-              Run AI Executor
-            </button>
-          )}
-        </div>
-      </div>
-
-      {planResult?.plan && (
-        <div className="aiOutputBox">
-          <div className="row spread">
-            <span className="label">AI Planner ({planResult.model}{planResult.fallbackUsed ? " · fallback" : ""})</span>
-          </div>
-          <p className="answer">{planResult.plan}</p>
-        </div>
-      )}
-
-      {execResult?.answer && (
-        <div className="aiOutputBox">
-          <div className="row spread">
-            <span className="label">AI Executor ({execResult.model}{execResult.fallbackUsed ? " · fallback" : ""})</span>
-          </div>
-          <p className="answer">{execResult.answer}</p>
-        </div>
-      )}
-
-      {findings.length > 0 ? (
-        <div className="flow">
-          {findings.slice(0, 6).map((f) => (
-            <FindingItem key={f.id} f={f} onViewSource={onViewSource} />
-          ))}
-        </div>
-      ) : (
-        <p className="hint" style={{ marginTop: 0 }}>
-          No actionable issues flagged for this section yet. Run inspection or click Auto Plan once telemetry is collected.
-        </p>
-      )}
-    </section>
+    <aside className="repairDock" aria-label="AI repair assistant">
+      <button type="button" className="btn small" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
+        <Sparkles size={15} /> {open ? "Minimize assistant" : "AI repair assistant"} {findings.length ? "· " + findings.length : ""}
+      </button>
+      {open && <section className="surface pad flow repairDrawer">
+        <h3>Repair prompt</h3>
+        <p className="hint">Generate one editable coding prompt from the current project evidence.</p>
+        <textarea rows={3} value={instruction} onChange={(e) => setInstruction(e.target.value)} placeholder="Optional: focus on a specific issue or request a rewrite" />
+        <button type="button" className="btn small" disabled={Boolean(aiBusy)} onClick={() => onRunExecutor?.(draft ? ["Rewrite the existing repair prompt.", instruction, draft].filter(Boolean).join("\n\n") : instruction)}>
+          {aiBusy ? "Analyzing…" : draft ? "Rewrite prompt" : "Generate prompt"}
+        </button>
+        {draft && <>
+          <textarea rows={10} value={draft} onChange={(e) => setDraft(e.target.value)} aria-label="Editable repair prompt" />
+          <button type="button" className="btn small secondary" onClick={async () => { try { await navigator.clipboard.writeText(draft); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch { setCopied(false); } }}>{copied ? "Copied" : "Copy prompt"}</button>
+        </>}
+        {findings.length > 0 && <details><summary>Evidence and findings ({findings.length})</summary><div className="flow">{findings.slice(0, 6).map((f) => <FindingItem key={f.id} f={f} onViewSource={onViewSource} />)}</div></details>}
+      </section>}
+    </aside>
   );
 }

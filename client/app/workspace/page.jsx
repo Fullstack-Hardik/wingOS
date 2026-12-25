@@ -331,21 +331,13 @@ export default function WorkspaceHubPage() {
         <Brand />
         <div className="row gap push">
           {aiHealth && (
-            <div className="agentLine wideOnly">
-              <span>
-                <i data-state={aiHealth.planner} /> Planner <small>{aiHealth.planner}</small>
-              </span>
-              <span>
-                <i data-state={aiHealth.executor || aiHealth.manager} /> Executor{" "}
-                <small>{aiHealth.executor || aiHealth.manager}</small>
-              </span>
-            </div>
+            <span className="aiHealthChip"><i data-state={aiHealth.planner === "Available" && (aiHealth.executor || aiHealth.manager) === "Available" ? "Available" : "Unavailable"} /> AI {aiHealth.planner === "Available" && (aiHealth.executor || aiHealth.manager) === "Available" ? "Available" : "Unavailable"}</span>
           )}
           <button type="button" className="icon" onClick={toggleTheme} aria-label="Toggle theme">
             {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
           </button>
           {data?.user && (
-            <div className="userChip">
+            <div className="userChip" title={data.user.email || ""}>
               {data.user.image ? (
                 <img src={data.user.image} alt="" className="avatar" />
               ) : (
@@ -355,7 +347,7 @@ export default function WorkspaceHubPage() {
               )}
               <span className="userMeta wideOnly">
                 <strong>{data.user.name || "Developer"}</strong>
-                <small>{data.user.email}</small>
+                <small>View account in Settings</small>
               </span>
             </div>
           )}

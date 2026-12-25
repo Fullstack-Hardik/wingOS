@@ -545,13 +545,13 @@ export function buildOverviewAnswers({ page, deep, seo, network = [], events = [
   const ttfb = deep?.performance?.ttfbMs ?? page?.ttfbMs;
 
   return [
-    { q: "Is my website working?", a: !hasAny ? "Not inspected yet" : (deep?.status || page?.status || 0) >= 200 && (deep?.status || page?.status || 0) < 400 ? `Yes (HTTP ${deep?.status || page?.status})` : `Issue detected (HTTP ${deep?.status || page?.status || 0})`, tone: !hasAny ? "neutral" : (deep?.status || page?.status || 0) >= 200 && (deep?.status || page?.status || 0) < 400 ? "good" : "bad" },
-    { q: "Is my website slow?", a: lcp != null ? (lcp > 2500 ? `Yes (${lcp} ms LCP)` : `No (${lcp} ms LCP)`) : ttfb != null ? (ttfb > 600 ? `Slow TTFB (${ttfb} ms)` : `Fast TTFB (${ttfb} ms)`) : "Run Inspector", tone: (lcp != null && lcp > 2500) || (ttfb != null && ttfb > 600) ? "warn" : lcp != null || ttfb != null ? "good" : "neutral" },
-    { q: "Are my APIs working?", a: !netList.length ? "No API traffic captured" : failedApis > 0 ? `${failedApis} failing/blocked` : `${netList.length} OK`, tone: !netList.length ? "neutral" : failedApis > 0 ? "bad" : "good" },
-    { q: "Are there JS errors?", a: !hasAny ? "Not inspected yet" : jsErrors > 0 ? `${jsErrors} error(s)` : "None observed", tone: !hasAny ? "neutral" : jsErrors > 0 ? "bad" : "good" },
-    { q: "Are there SEO problems?", a: seoIssues === null ? "Run SEO check" : seoIssues > 0 ? `${seoIssues} issue(s)` : "Clean baseline", tone: seoIssues === null ? "neutral" : seoIssues > 0 ? "warn" : "good" },
-    { q: "Are there security concerns?", a: !page && !deep ? "Not inspected yet" : secIssues > 0 ? `${secIssues} gap(s)` : "No header gaps", tone: !page && !deep ? "neutral" : secIssues > 0 ? "warn" : "good" },
-    { q: "What should I fix first?", a: topFix ? topFix.title : hasAny ? "No critical issues found" : "Run Inspect Website", tone: topFix ? (topFix.severity === "critical" || topFix.severity === "high" ? "bad" : "warn") : "neutral" },
-    { q: "Expected benefit?", a: topFix ? topFix.expectedBenefit : "Run inspection to prioritize impact", tone: "neutral" },
+    { q: "Website availability", a: !hasAny ? "Not inspected yet" : (deep?.status || page?.status || 0) >= 200 && (deep?.status || page?.status || 0) < 400 ? `Yes (HTTP ${deep?.status || page?.status})` : `Issue detected (HTTP ${deep?.status || page?.status || 0})`, tone: !hasAny ? "neutral" : (deep?.status || page?.status || 0) >= 200 && (deep?.status || page?.status || 0) < 400 ? "good" : "bad" },
+    { q: "Page loading", a: lcp != null ? (lcp > 2500 ? `Yes (${lcp} ms LCP)` : `No (${lcp} ms LCP)`) : ttfb != null ? (ttfb > 600 ? `Slow TTFB (${ttfb} ms)` : `Fast TTFB (${ttfb} ms)`) : "Run Inspector", tone: (lcp != null && lcp > 2500) || (ttfb != null && ttfb > 600) ? "warn" : lcp != null || ttfb != null ? "good" : "neutral" },
+    { q: "Network requests", a: !netList.length ? "No API traffic captured" : failedApis > 0 ? `${failedApis} failing/blocked` : `${netList.length} OK`, tone: !netList.length ? "neutral" : failedApis > 0 ? "bad" : "good" },
+    { q: "JavaScript errors", a: !hasAny ? "Not inspected yet" : jsErrors > 0 ? `${jsErrors} error(s)` : "None observed", tone: !hasAny ? "neutral" : jsErrors > 0 ? "bad" : "good" },
+    { q: "SEO findings", a: seoIssues === null ? "Run SEO check" : seoIssues > 0 ? `${seoIssues} issue(s)` : "Clean baseline", tone: seoIssues === null ? "neutral" : seoIssues > 0 ? "warn" : "good" },
+    { q: "Security findings", a: !page && !deep ? "Not inspected yet" : secIssues > 0 ? `${secIssues} gap(s)` : "No header gaps", tone: !page && !deep ? "neutral" : secIssues > 0 ? "warn" : "good" },
+    { q: "Highest priority issue", a: topFix ? topFix.title : hasAny ? "No critical issues found" : "Run Inspect Website", tone: topFix ? (topFix.severity === "critical" || topFix.severity === "high" ? "bad" : "warn") : "neutral" },
+    { q: "Expected improvement", a: topFix ? topFix.expectedBenefit : "Run inspection to prioritize impact", tone: "neutral" },
   ];
 }

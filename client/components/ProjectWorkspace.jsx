@@ -380,9 +380,16 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
     setAiBusy("exec");
     setError("");
     try {
+      const plan = await api("ai/plan", {
+        project: { name: project.name, envType: project.envType, url: project.url, repo: project.repo },
+        telemetrySummary: { requests: deep?.network?.length ?? network.length, failed: summary.failed, consoleErrors: allConsoleEvents.filter((e) => ["error", "exception", "rejection"].includes(e.kind)).length, status: deep?.status || page?.status || 0 },
+        findings,
+        missingInfo: [!deep && "Browser capture unavailable", !seo && "SEO scan not run", !code.files && "Source not imported"].filter(Boolean),
+      });
+      setPlanResult(plan);
       const res = await api("ai/execute", {
         project: { name: project.name, envType: project.envType },
-        plan: planResult?.plan || "",
+        plan: plan.plan || "",
         findings,
         sourceContext: (code.routes || []).slice(0, 8).map((r) => `${r.method} ${r.path} -> ${r.file}:${r.line}`),
         question: customQ,
@@ -521,7 +528,7 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
   }
 
   const allConsoleEvents = useMemo(
-    () => (deep?.console?.length ? deep.console : events),
+    () => [...(deep?.console || []), ...events],
     [deep, events],
   );
   const explorerFiles = useMemo(() => {
@@ -537,7 +544,7 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
   const cmdActions = [
     ...(project.url ? [{ id: "deep", label: "Run Deep Website Inspector (Playwright + CDP)", icon: MonitorCheck, run: runDeepInspect }] : []),
     ...(project.url ? [{ id: "seo", label: "Run Technical SEO Scan", icon: Search, run: runSeoInspect }] : []),
-    { id: "ai-plan", label: "Auto-Run AI Planner", icon: Play, run: runAiPlanner },
+    { id: "ai-plan", label: "Generate repair prompt", icon: Play, run: () => runAiExecutor() },
     { id: "har", label: "Import HAR / JSON", icon: Upload, run: () => harRef.current?.click() },
     { id: "export", label: "Export JSON Report", icon: Download, run: exportJson },
   ];
@@ -576,11 +583,12 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
           <span className={"envBadge " + (project.envType || "local")}>{project.envType || "local"}</span>
         </div>
         <div className="row gap push">
+          <span className="aiHealthChip" title="AI service availability"><i data-state={aiStatus?.planner === "Available" && (aiStatus?.executor || aiStatus?.manager) === "Available" ? "Available" : "Unavailable"} /> AI {aiStatus?.planner === "Available" && (aiStatus?.executor || aiStatus?.manager) === "Available" ? "Available" : "Unavailable"}</span>
           <Assistant />
           {project.url && (
             <button type="button" className="btn small" disabled={Boolean(busy)} onClick={runDeepInspect}>
               {busy.includes("Playwright") ? <Loader2 size={13} className="spin" /> : <MonitorCheck size={14} />}
-              <span className="wideOnly">Inspect Website</span>
+              <span className="wideOnly">Run website analysis</span>
             </button>
           )}
           <button type="button" className="cmdTrigger" onClick={() => setCmdOpen(true)} aria-label="Command palette">
@@ -631,7 +639,7 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
             <div className="flow">
               <div className="row spread wrap gap">
                 <div>
-                  <h1>Outcome Summary</h1>
+                  <h1>Project overview</h1>
                   <p className="hint" style={{ marginTop: 2 }}>
                     {project.url || project.repo || "Standalone workspace"} — actionable answers first, detailed evidence below.
                   </p>
@@ -640,13 +648,13 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
                   {project.url && (
                     <>
                       <button type="button" className="btn small secondary" disabled={Boolean(busy)} onClick={runQuickAnalyze}>
-                        <RefreshCw size={13} /> Quick HTTP
+                        <RefreshCw size={13} /> HTTP &amp; headers
                       </button>
                       <button type="button" className="btn small secondary" disabled={Boolean(busy)} onClick={runSeoInspect}>
                         <Search size={13} /> SEO Scan
                       </button>
                       <button type="button" className="btn small" disabled={Boolean(busy)} onClick={runDeepInspect}>
-                        <MonitorCheck size={14} /> Full Inspect (CDP)
+                        <MonitorCheck size={14} /> Browser analysis
                       </button>
                     </>
                   )}
@@ -708,16 +716,7 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
                 </div>
               )}
 
-              <AiSuggestionsPanel
-                findings={findings}
-                aiStatus={aiStatus}
-                planResult={planResult}
-                execResult={execResult}
-                aiBusy={aiBusy}
-                onRunPlanner={runAiPlanner}
-                onRunExecutor={() => runAiExecutor()}
-                onViewSource={openFileInEditor}
-              />
+              
             </div>
           )}
 
@@ -736,17 +735,7 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
                 </button>
               </div>
               <DomTreeInspector deep={deep} />
-              <AiSuggestionsPanel
-                title="Inspector Suggestions & Repair Prompts"
-                findings={sectionFindings}
-                aiStatus={aiStatus}
-                planResult={planResult}
-                execResult={execResult}
-                aiBusy={aiBusy}
-                onRunPlanner={runAiPlanner}
-                onRunExecutor={() => runAiExecutor()}
-                onViewSource={openFileInEditor}
-              />
+              
             </div>
           )}
 
@@ -813,17 +802,7 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
                 </div>
               )}
 
-              <AiSuggestionsPanel
-                title="Network & API Suggestions"
-                findings={sectionFindings}
-                aiStatus={aiStatus}
-                planResult={planResult}
-                execResult={execResult}
-                aiBusy={aiBusy}
-                onRunPlanner={runAiPlanner}
-                onRunExecutor={() => runAiExecutor()}
-                onViewSource={openFileInEditor}
-              />
+              
             </div>
           )}
 
@@ -831,8 +810,9 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
           {section === "console" && (
             <div className="flow">
               <div className="row spread wrap gap">
-                <h1>Console Inspector</h1>
-                <button type="button" className="icon" onClick={() => setEvents([])} title="Clear manual console events">
+                <h1>Browser console</h1>
+                <button type="button" className="btn small secondary" disabled={!project.url || Boolean(busy)} onClick={runDeepInspect}>Capture console</button>
+                <button type="button" className="icon" onClick={() => setEvents([])} title="Clear imported and manual console events">
                   <Trash2 size={15} />
                 </button>
               </div>
@@ -853,13 +833,13 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
                     </div>
                   ))
                 ) : (
-                  <p className="hint">No real console errors or logs captured yet. Run Website Inspector or connect your app below.</p>
+                  <p className="hint">{deep ? "Capture completed; no console events were observed during this session." : "No browser capture yet. Run Capture console to collect real events."}</p>
                 )}
               </div>
 
               <details className="surface pad">
-                <summary>Optional Local Dev Bridge (wingos-bridge.js)</summary>
-                <p className="hint">Add before app scripts in local dev only; remove before production.</p>
+                <summary>Local app connection (optional)</summary>
+                <p className="hint">Connect an app running on your own computer to observe its browser events. Add this script before app scripts in local development only; remove before production. A hosted scan cannot reach your computer’s localhost.</p>
                 <div className="snippet">
                   <code>{bridgeTag}</code>
                   <button
@@ -910,17 +890,7 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
                 <button type="submit" className="btn small" style={{ width: "fit-content" }}>Add Console Output</button>
               </form>
 
-              <AiSuggestionsPanel
-                title="Console Error Suggestions"
-                findings={sectionFindings}
-                aiStatus={aiStatus}
-                planResult={planResult}
-                execResult={execResult}
-                aiBusy={aiBusy}
-                onRunPlanner={runAiPlanner}
-                onRunExecutor={() => runAiExecutor()}
-                onViewSource={openFileInEditor}
-              />
+              
             </div>
           )}
 
@@ -1014,17 +984,7 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
                 </div>
               </section>
 
-              <AiSuggestionsPanel
-                title="Performance Suggestions & Repair Prompts"
-                findings={sectionFindings}
-                aiStatus={aiStatus}
-                planResult={planResult}
-                execResult={execResult}
-                aiBusy={aiBusy}
-                onRunPlanner={runAiPlanner}
-                onRunExecutor={() => runAiExecutor()}
-                onViewSource={openFileInEditor}
-              />
+              
             </div>
           )}
 
@@ -1084,17 +1044,7 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
                 <div className="chartEmpty">Click <strong>Run Deep SEO Scan</strong> to inspect metadata, robots.txt, sitemap.xml, headings, structured data, and broken links.</div>
               )}
 
-              <AiSuggestionsPanel
-                title="SEO Suggestions & Repair Prompts"
-                findings={sectionFindings}
-                aiStatus={aiStatus}
-                planResult={planResult}
-                execResult={execResult}
-                aiBusy={aiBusy}
-                onRunPlanner={runAiPlanner}
-                onRunExecutor={() => runAiExecutor()}
-                onViewSource={openFileInEditor}
-              />
+              
             </div>
           )}
 
@@ -1293,17 +1243,7 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
                   <SeverityChart findings={findings} />
                 </ChartCard>
               </div>
-              <AiSuggestionsPanel
-                title="Security Suggestions & Repair Prompts"
-                findings={sectionFindings}
-                aiStatus={aiStatus}
-                planResult={planResult}
-                execResult={execResult}
-                aiBusy={aiBusy}
-                onRunPlanner={runAiPlanner}
-                onRunExecutor={() => runAiExecutor()}
-                onViewSource={openFileInEditor}
-              />
+              
             </div>
           )}
 
@@ -1328,20 +1268,24 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
 
               {project.url && (
                 <form onSubmit={runLoadTest} className="surface pad flow">
-                  <h3>Authorized Bounded Load Test</h3>
-                  <p className="hint">Sends up to 20 safe GET requests (max concurrency 5) to verify endpoint stability under light load.</p>
+                  <h3>Light traffic test</h3>
+                  <p className="hint">Sends real GET requests to an endpoint you own or have permission to test. Keep the number low on production; every request uses server resources.</p>
                   <div className="row gap wrap">
-                    <label style={{ margin: 0, width: 120 }}>Requests<input type="number" min={2} max={20} value={ltRequests} onChange={(e) => setLtRequests(Number(e.target.value))} /></label>
-                    <label style={{ margin: 0, width: 120 }}>Concurrency<input type="number" min={1} max={5} value={ltConcurrency} onChange={(e) => setLtConcurrency(Number(e.target.value))} /></label>
+                    <label style={{ margin: 0, width: 120 }}>Total requests<input type="number" min={2} max={20} value={ltRequests} onChange={(e) => setLtRequests(Number(e.target.value))} /></label>
+                    <label style={{ margin: 0, width: 120 }}>Parallel requests<input type="number" min={1} max={5} value={ltConcurrency} onChange={(e) => setLtConcurrency(Number(e.target.value))} /></label>
                     <label className="check" style={{ margin: 0 }}><input type="checkbox" checked={ltAuthorized} onChange={(e) => setLtAuthorized(e.target.checked)} required /> I own / have permission to test this URL</label>
-                    <button type="submit" className="btn small" disabled={Boolean(busy) || !ltAuthorized}>Run Load Test</button>
+                    <button type="submit" className="btn small" disabled={Boolean(busy) || !ltAuthorized}>Start traffic test</button>
                   </div>
                   {loadTestResult && (
                     <div className="flow">
                       <div className="kvGrid mono">
+                        <div><span>Requests completed</span><strong>{loadTestResult.requests}</strong></div>
+                        <div><span>Succeeded</span><strong>{loadTestResult.succeeded ?? "—"}</strong></div>
+                        <div><span>Failed</span><strong>{loadTestResult.failed ?? "—"}</strong></div>
+                        <div><span>Requests / second</span><strong>{loadTestResult.requestsPerSecond ?? "—"}</strong></div>
                         <div><span>Success Rate</span><strong>{loadTestResult.successRate}%</strong></div>
-                        <div><span>Avg</span><strong>{loadTestResult.avgMs} ms</strong></div>
-                        <div><span>p95</span><strong>{loadTestResult.p95Ms} ms</strong></div>
+                        <div><span>Average response time</span><strong>{loadTestResult.avgMs} ms</strong></div>
+                        <div title="95% of measured requests finished within this time"><span>95th percentile latency</span><strong>{loadTestResult.p95Ms} ms</strong></div>
                         <div><span>Total Duration</span><strong>{loadTestResult.totalDurationMs} ms</strong></div>
                       </div>
                       <LoadTestChart result={loadTestResult} />
@@ -1426,6 +1370,8 @@ export default function ProjectWorkspace({ onImport, project, onExit, providers 
         });
       }} />
       <input hidden type="file" multiple webkitdirectory="" ref={folderRef} onChange={handleFolderScan} />
+
+      <AiSuggestionsPanel findings={sectionFindings} execResult={execResult} aiBusy={aiBusy} onRunExecutor={runAiExecutor} onViewSource={openFileInEditor} />
 
       <CommandPalette
         open={cmdOpen}

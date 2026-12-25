@@ -68,9 +68,10 @@ async function launchInspectorBrowser() {
     "/usr/bin/chromium-browser",
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   ];
-  if (chromeCandidates.some((p) => existsSync(p))) {
+  const chromePath = chromeCandidates.find((p) => existsSync(p));
+  if (chromePath) {
     return {
-      browser: await chromium.launch({ headless: true, channel: "chrome", args: ["--no-sandbox"] }),
+      browser: await chromium.launch({ headless: true, executablePath: chromePath, args: ["--no-sandbox"] }),
       mode: "local-chrome",
     };
   }
@@ -84,7 +85,7 @@ async function launchInspectorBrowser() {
       mode: "local-edge",
     };
   }
-  throw Error("No Chromium/Chrome browser available. Set BROWSER_WS_ENDPOINT or install Chrome.");
+  throw Error("Browser inspection is unavailable. HTTP and SEO checks can still run. Contact the WingOS administrator to enable the browser worker.");
 }
 
 function isUrlBlockedForSubrequest(urlStr, allowLoopback) {

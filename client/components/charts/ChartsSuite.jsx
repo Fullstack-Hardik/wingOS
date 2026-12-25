@@ -43,7 +43,7 @@ export function ChartCard({
       {children}
       {(explanation || finding || action) && (
         <div className="chartMetaGrid">
-          {explanation && <div><span>What it shows</span><p>{explanation}</p></div>}
+          {explanation && <div><span>Metric details</span><p>{explanation}</p></div>}
           {finding && <div><span>Key finding</span><p>{finding}</p></div>}
           {action && <div><span>Recommended action</span><p className="orange">{action}</p></div>}
         </div>

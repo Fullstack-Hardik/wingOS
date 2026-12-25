@@ -692,8 +692,8 @@ const server = createServer(async (req, res) => {
     if (path === "inspect/load-test" && method === "POST") {
       if (body?.authorized !== true) return fail("Explicit authorization is required to run a load test.", 400);
       if (!(await allow("load-test", owner, 6))) return many();
-      const total = Math.max(2, Math.min(20, Number(body?.requests) || 10));
-      const concurrency = Math.max(1, Math.min(5, Number(body?.concurrency) || 3));
+      const total = Math.max(2, Math.min(20, Math.trunc(Number(body?.requests) || 10)));
+      const concurrency = Math.max(1, Math.min(5, Math.trunc(Number(body?.concurrency) || 3)));
       let safeUrl;
       try {
         safeUrl = apiTarget(body?.url);
@@ -707,11 +707,12 @@ const server = createServer(async (req, res) => {
         Array.from({ length: concurrency }, async () => {
           while (idx < total) {
             const cur = ++idx;
+            const started = performance.now();
             try {
               const r = await executeServerApiRequest({ url: safeUrl, method: "GET" });
               samples.push({ n: cur, status: r.status, ms: r.ms, ok: r.status >= 200 && r.status < 400 });
             } catch {
-              samples.push({ n: cur, status: 0, ms: 0, ok: false });
+              samples.push({ n: cur, status: 0, ms: Math.round(performance.now() - started), ok: false });
             }
           }
         }),
@@ -719,11 +720,15 @@ const server = createServer(async (req, res) => {
       const totalMs = Math.round(performance.now() - runStart);
       const sorted = samples.map((s) => s.ms).sort((a, b) => a - b);
       const avgMs = sorted.length ? Math.round(sorted.reduce((a, b) => a + b, 0) / sorted.length) : 0;
-      const p95Ms = sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))] : 0;
+      const p95Ms = sorted.length ? sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil(sorted.length * 0.95) - 1))] : 0;
       const okCount = samples.filter((s) => s.ok).length;
       return sendJson(res, {
         url: safeUrl,
         requests: samples.length,
+        requested: total,
+        succeeded: okCount,
+        failed: samples.length - okCount,
+        requestsPerSecond: totalMs > 0 ? Math.round(samples.length * 10000 / totalMs) / 10 : null,
         concurrency,
         totalDurationMs: totalMs,
         successRate: Math.round((okCount / samples.length) * 100),

@@ -3531,3 +3531,20 @@ summary {
     max-height: 200px;
   }
 }
+
+/* Compact workspace refresh */
+.wsBody { transition: grid-template-columns .24s ease; }
+.wsSidebar { overflow-x: hidden; }
+.wsNavItem svg { flex-shrink: 0; }
+.workHeader .userChip, .topNavRight .userChip { min-width: 0; max-width: 185px; }
+.userMeta { min-width: 0; }
+.userMeta strong, .userMeta small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.aiHealthChip { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap; color: var(--dim); }
+.aiHealthChip i { width: 7px; height: 7px; border-radius: 50%; background: #a1a1aa; }
+.aiHealthChip i[data-state="Available"] { background: #34d399; }
+.repairDock { position: fixed; z-index: 30; bottom: 18px; right: 18px; display: flex; flex-direction: column-reverse; align-items: flex-end; gap: 8px; }
+.repairDrawer { width: min(410px, calc(100vw - 36px)); max-height: min(70dvh, 650px); overflow: auto; box-shadow: 0 12px 50px #0004; }
+.repairDrawer textarea { width: 100%; resize: vertical; }
+.answerTile { border-left-width: 2px; border-radius: 12px; min-height: 88px; }
+.answerTile strong { font-size: 17px; font-weight: 600; }
+@media (prefers-reduced-motion: reduce) { .wsBody { transition: none; } }
