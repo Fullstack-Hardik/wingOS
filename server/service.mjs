@@ -8,6 +8,16 @@ if (process.argv[2] === "build") {
   if (process.env.RENDER) {
     const root = fileURLToPath(new URL("../", import.meta.url));
     const clientDir = resolve(root, "client");
+    // Render's rootDir is server/, so its own `npm install` skips client workspace packages.
+    // Install the full root workspace before building client/ so all dependencies exist.
+    execFileSync(process.platform === "win32" ? "npm.cmd" : "npm", ["install", "--no-audit", "--no-fund"], {
+      cwd: root,
+      stdio: "inherit",
+      env: {
+        PATH: process.env.PATH,
+        HOME: process.env.HOME,
+      },
+    });
     const clientNextBin = resolve(clientDir, "node_modules/next/dist/bin/next");
     const rootNextBin = resolve(root, "node_modules/next/dist/bin/next");
     const nextBin = existsSync(clientNextBin) ? clientNextBin : rootNextBin;
