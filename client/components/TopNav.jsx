@@ -5,12 +5,17 @@ import {
   Compass,
   LogOut,
   LogIn,
+  Sun,
+  Moon,
+  Command,
 } from "lucide-react";
 import { Brand } from "./Brand";
 import { api } from "../lib/api.mjs";
+import { useTheme } from "./ThemeProvider";
 
-export function TopNav({ active = "", user = null, right = null }) {
+export function TopNav({ active = "", user = null, right = null, onOpenCommand = null }) {
   const [busy, setBusy] = useState(false);
+  const { theme, toggleTheme } = useTheme();
 
   async function logout() {
     if (busy) return;
@@ -33,10 +38,32 @@ export function TopNav({ active = "", user = null, right = null }) {
             <span>Projects</span>
           </a>
           <a href="/tools" className={active === "tools" ? "active" : ""} aria-label="Tools">
-            <Compass size={15} /><span>Tools</span>
+            <Compass size={15} />
+            <span>Tools</span>
           </a>
         </nav>
         <div className="topNavRight">
+          {onOpenCommand && (
+            <button
+              type="button"
+              className="cmdTrigger"
+              onClick={onOpenCommand}
+              aria-label="Open command palette"
+            >
+              <Command size={13} />
+              <span>Command</span>
+              <kbd>⌘K</kbd>
+            </button>
+          )}
+          <button
+            type="button"
+            className="icon"
+            onClick={toggleTheme}
+            aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
+            title={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
+          >
+            {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
+          </button>
           {right}
           {user ? (
             <div className="userChip">

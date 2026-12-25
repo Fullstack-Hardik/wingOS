@@ -24,6 +24,7 @@ export default function ProjectsPage() {
   const [editing, setEditing] = useState(null);
   const [filterText, setFilterText] = useState("");
   const [envFilter, setEnvFilter] = useState("all");
+  const [searchMeta, setSearchMeta] = useState(null);
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
   const [repoFirst, setRepoFirst] = useState(false);
@@ -47,6 +48,20 @@ export default function ProjectsPage() {
         }
       });
   }, []);
+
+  useEffect(() => {
+    if (!data) return;
+    const timer = setTimeout(() => {
+      if (!filterText && envFilter === "all") {
+        setSearchMeta(null);
+        return;
+      }
+      api(`search?q=${encodeURIComponent(filterText)}&env=${encodeURIComponent(envFilter)}`)
+        .then(setSearchMeta)
+        .catch(() => {});
+    }, 180);
+    return () => clearTimeout(timer);
+  }, [filterText, envFilter, data]);
 
   function openProject(p) {
     setActive(p);
@@ -134,6 +149,7 @@ export default function ProjectsPage() {
   if (active && data) {
     return (
       <Workspace
+        key={active.id}
         project={active}
         onExit={exitProject}
         providers={data.providers || {}}
@@ -160,16 +176,18 @@ export default function ProjectsPage() {
               placeholder="owner/repository"
             />
           </label>);
-  const filtered = (data?.projects || []).filter((p) => {
-    const matchEnv = envFilter === "all" || (p.envType || "local") === envFilter;
-    const q = filterText.toLowerCase();
-    const matchQ =
-      !q ||
-      p.name.toLowerCase().includes(q) ||
-      p.url.toLowerCase().includes(q) ||
-      (p.repo || "").toLowerCase().includes(q);
-    return matchEnv && matchQ;
-  });
+  const filtered =
+    searchMeta?.projects ??
+    (data?.projects || []).filter((p) => {
+      const matchEnv = envFilter === "all" || (p.envType || "local") === envFilter;
+      const q = filterText.toLowerCase();
+      const matchQ =
+        !q ||
+        p.name.toLowerCase().includes(q) ||
+        p.url.toLowerCase().includes(q) ||
+        (p.repo || "").toLowerCase().includes(q);
+      return matchEnv && matchQ;
+    });
 
   return (
     <main className="projectList">
@@ -205,27 +223,43 @@ export default function ProjectsPage() {
             </div>
 
             {data.projects.length > 0 && (
-              <div className="projectFilters row spread gap stack">
-                <div className="searchBox">
-                  <Search size={15} className="dim" />
-                  <input
-                    placeholder="Search projects, URLs, or repos…"
-                    value={filterText}
-                    onChange={(e) => setFilterText(e.target.value)}
-                  />
+              <>
+                <div className="projectFilters row spread gap stack">
+                  <div className="searchBox">
+                    <Search size={15} className="dim" />
+                    <input
+                      placeholder="Search projects, URLs, or repos…"
+                      value={filterText}
+                      onChange={(e) => setFilterText(e.target.value)}
+                    />
+                  </div>
+                  <div className="row gap wrap">
+                    {["all", "local", "staging", "production"].map((env) => (
+                      <button
+                        key={env}
+                        className={"pillBtn " + (envFilter === env ? "active" : "")}
+                        onClick={() => setEnvFilter(env)}
+                      >
+                        {env === "all" ? "All" : env}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-                <div className="row gap wrap">
-                  {["all", "local", "staging", "production"].map((env) => (
-                    <button
-                      key={env}
-                      className={"pillBtn " + (envFilter === env ? "active" : "")}
-                      onClick={() => setEnvFilter(env)}
-                    >
-                      {env === "all" ? "All" : env}
-                    </button>
-                  ))}
-                </div>
-              </div>
+                {searchMeta && (
+                  <div className="row spread wrap gap mono dim" style={{ fontSize: 11, marginTop: 8 }}>
+                    <span>
+                      {filtered.length} matching project{filtered.length === 1 ? "" : "s"}
+                      {searchMeta.reports?.length
+                        ? ` · ${searchMeta.reports.length} matching report${searchMeta.reports.length === 1 ? "" : "s"}`
+                        : ""}
+                    </span>
+                    <span>
+                      {typeof searchMeta.timingMs === "number" ? `${searchMeta.timingMs} ms` : ""}
+                      {searchMeta.usesIndex ? " · Indexed query" : ""}
+                    </span>
+                  </div>
+                )}
+              </>
             )}
 
             {!data.projects.length ? (
@@ -251,7 +285,7 @@ export default function ProjectsPage() {
                         </span>
                       </div>
                       <h3>{p.name}</h3>
-                      <p className="mono dim">{p.url}</p>
+                      {p.url && <p className="mono dim">{p.url}</p>}
                       {p.repo && <p className="mono dim" style={{ fontSize: 11 }}>{p.repo}</p>}
                       <span className="textLink">
                         Open studio <ArrowRight size={15} />

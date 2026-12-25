@@ -1,8 +1,11 @@
-import { analyzeCode, eligible } from "./inspect.mjs";
+import { analyzeCode, eligible, scrub } from "./inspect.mjs";
+
 async function summarize(list, load, total = list.length) {
   const result = {
     routes: [],
     notes: [],
+    packages: [],
+    imports: [],
     files: 0,
     skipped: 0,
     available: total,
@@ -17,9 +20,36 @@ async function summarize(list, load, total = list.length) {
         result.skipped++;
         continue;
       }
+      if (/(?:^|\/)package\.json$/i.test(item.path)) {
+        try {
+          const pkg = JSON.parse(text);
+          for (const [name, version] of Object.entries({
+            ...pkg.dependencies,
+            ...pkg.devDependencies,
+          })) {
+            if (result.packages.length < 100) {
+              result.packages.push({
+                name: scrub(name),
+                version: scrub(String(version)),
+                file: scrub(item.path),
+                dev: Boolean(pkg.devDependencies?.[name] && !pkg.dependencies?.[name]),
+              });
+            }
+          }
+          result.files++;
+        } catch {
+          result.skipped++;
+        }
+        continue;
+      }
       const part = analyzeCode(item.path, text);
       result.routes.push(...part.routes.slice(0, 300 - result.routes.length));
       result.notes.push(...part.notes.slice(0, 80 - result.notes.length));
+      for (const m of text.matchAll(/(?:import|from|require)\s*\(?\s*['"]([^'"]+)['"]/g)) {
+        if (result.imports.length < 240) {
+          result.imports.push({ from: scrub(item.path), target: scrub(m[1]) });
+        }
+      }
       result.files++;
     } catch {
       result.skipped++;
@@ -31,59 +61,17 @@ async function summarize(list, load, total = list.length) {
     );
   return result;
 }
+
 export function fromFolder(files) {
   const list = Array.from(files, (file) => ({
     file,
     size: file.size,
     path: file.webkitRelativePath || file.name,
-  })).filter((x) => eligible(x.path, x.size));
-  return summarize(list.slice(0, 300), (item) => item.file.text(), list.length);
-}
-export async function fromGitHub(value) {
-  const slug = value
-    .trim()
-    .replace(/^https:\/\/github\.com\//, "")
-    .replace(/\/$/, "");
-  if (!/^[a-z\d-]{1,39}\/[\w.-]{1,100}$/i.test(slug) || /\/\.+$/.test(slug))
-    throw Error("Enter a public owner/repository name.");
-  async function get(path) {
-    const res = await fetch(
-      "https://api.github.com/repos/" + slug + "/git/" + path,
-      {
-        credentials: "omit",
-        referrerPolicy: "no-referrer",
-        signal: AbortSignal.timeout(10000),
-      },
-    );
-    if (!res.ok)
-      throw Error(
-        "Cannot read this public GitHub repository. Check the name or API limit.",
-      );
-    return res.json();
-  }
-  const tree = await get("trees/HEAD?recursive=1");
-  const list = tree.tree.filter(
+  })).filter(
     (x) =>
-      x.type === "blob" &&
-      x.mode !== "120000" &&
-      /^[0-9a-f]{40}$/.test(x.sha) &&
-      eligible(x.path, x.size),
+      eligible(x.path, x.size) ||
+      (/(?:^|\/)package\.json$/i.test(x.path) &&
+        !/node_modules|\.next|dist|build/i.test(x.path)),
   );
-  list.sort(
-    (a, b) =>
-      Number(/(route|server|app|index)/i.test(b.path)) -
-      Number(/(route|server|app|index)/i.test(a.path)),
-  );
-  const result = await summarize(
-    list.slice(0, 16),
-    async (x) => {
-      const blob = await get("blobs/" + x.sha);
-      if (blob.encoding !== "base64") throw Error();
-      return new TextDecoder().decode(
-        Uint8Array.from(atob(blob.content), (c) => c.charCodeAt(0)),
-      );
-    },
-    list.length,
-  );
-  return { ...result, truncated: tree.truncated };
+  return summarize(list.slice(0, 300), (item) => item.file.text(), list.length);
 }

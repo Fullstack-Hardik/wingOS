@@ -59,10 +59,16 @@ export const ready = missingAuth.length === 0;
 
 export const trustedOrigins = (() => {
   const list = new Set([origin]);
+  if (env.RENDER_EXTERNAL_URL) {
+    const r = env.RENDER_EXTERNAL_URL.trim().replace(/\/+$/, "");
+    if (r && URL.canParse(r)) list.add(new URL(r).origin);
+  }
   if (env.CLIENT_ORIGIN) {
     for (const part of env.CLIENT_ORIGIN.split(",")) {
       const cleaned = part.trim().replace(/\/+$/, "");
-      if (cleaned && (local || (cleaned.startsWith("https://") && URL.canParse(cleaned) && new URL(cleaned).origin === cleaned))) list.add(cleaned);
+      if (cleaned && (local || (cleaned.startsWith("https://") && URL.canParse(cleaned) && new URL(cleaned).origin === cleaned))) {
+        list.add(new URL(cleaned).origin);
+      }
     }
   }
   if (local) {
@@ -78,8 +84,13 @@ export const trustedOrigins = (() => {
 })();
 
 export function isAllowedOrigin(reqOrigin) {
-  if (!reqOrigin) return false;
-  return trustedOrigins.includes(reqOrigin.replace(/\/+$/, ""));
+  if (!reqOrigin || typeof reqOrigin !== "string") return false;
+  try {
+    const normalized = new URL(reqOrigin.trim()).origin;
+    return trustedOrigins.some((o) => o.toLowerCase() === normalized.toLowerCase());
+  } catch {
+    return false;
+  }
 }
 
 export const googleSearchEngineId =
@@ -229,9 +240,11 @@ async function openMongo(secret) {
     mdb.collection("session").createIndex({ token: 1 }, { unique: true }),
     mdb.collection("session").createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
     mdb.collection("account").createIndex({ providerId: 1, accountId: 1 }, { unique: true }),
+    projectsCol.createIndex({ owner: 1, updated: -1, created: -1 }),
     projectsCol.createIndex({ owner: 1, created: -1 }),
     projectsCol.createIndex({ id: 1 }, { unique: true }),
     reportsCol.createIndex({ owner: 1, projectId: 1, created: -1 }),
+    reportsCol.createIndex({ owner: 1, created: -1 }),
     reportsCol.createIndex({ id: 1 }, { unique: true }),
     limitsCol.createIndex({ id: 1 }, { unique: true }),
   ]).catch(async error => {
@@ -361,6 +374,32 @@ async function openMongo(secret) {
         return res.deletedCount > 0;
       },
     },
+    async search(owner, { q = "", envType = "all", limit = 25 } = {}) {
+      const term = String(q || "").trim().toLowerCase();
+      const lim = Math.max(1, Math.min(50, Number(limit) || 25));
+      const filter = { owner };
+      if (envType && envType !== "all") filter.envType = envType;
+      const [projDocs, repDocs] = await Promise.all([
+        projectsCol.find(filter).sort({ updated: -1, created: -1 }).limit(100).toArray(),
+        reportsCol.find({ owner }).sort({ created: -1 }).limit(50).toArray(),
+      ]);
+      const match = (s) => !term || String(s || "").toLowerCase().includes(term);
+      const projects = projDocs
+        .map(normalizeProjectRow)
+        .filter((p) => match(p.name) || match(p.url) || match(p.repo) || match(p.description))
+        .slice(0, lim);
+      const reports = repDocs
+        .filter((r) => match(r.label))
+        .slice(0, lim)
+        .map((d) => ({
+          id: d.id,
+          projectId: d.projectId,
+          label: d.label,
+          summary: d.summary,
+          created: Number(d.created),
+        }));
+      return { projects, reports, usesIndex: true };
+    },
     close: () => client.close(),
   };
 }
@@ -410,6 +449,7 @@ async function openSql(migrate, secret) {
       "CREATE TABLE IF NOT EXISTS wing_limits (id TEXT PRIMARY KEY, hits INTEGER NOT NULL, expires BIGINT NOT NULL)",
       'CREATE TABLE IF NOT EXISTS wing_reports (id TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE, project_id TEXT NOT NULL REFERENCES wing_projects(id) ON DELETE CASCADE, label TEXT NOT NULL, summary_json TEXT NOT NULL, payload_json TEXT NOT NULL, created BIGINT NOT NULL)',
       "CREATE INDEX IF NOT EXISTS wing_reports_idx ON wing_reports(owner,project_id,created)",
+      "CREATE INDEX IF NOT EXISTS wing_reports_owner_created ON wing_reports(owner,created DESC)",
     ]) {
       await execSql(sql);
     }
@@ -439,6 +479,10 @@ async function openSql(migrate, secret) {
         }
       }
     }
+    // Create covering sort index after additive columns exist so ORDER BY updated DESC, created DESC avoids temp B-tree sorts.
+    await execSql(
+      "CREATE INDEX IF NOT EXISTS wing_owner_updated ON wing_projects(owner, updated DESC, created DESC)",
+    );
   }
 
   async function allow(bucket, key, max, seconds = 60, now = Date.now()) {
@@ -562,6 +606,47 @@ async function openSql(migrate, secret) {
         );
         return rows.length > 0;
       },
+    },
+    async search(owner, { q = "", envType = "all", limit = 25 } = {}) {
+      const term = String(q || "").trim().toLowerCase();
+      const lim = Math.max(1, Math.min(50, Number(limit) || 25));
+      const pattern = `%${term}%`;
+      const envFilter = envType && envType !== "all" ? envType : null;
+      const projSql = envFilter
+        ? "SELECT id,name,url,repo,env_type,description,created,updated FROM wing_projects WHERE owner=$1 AND env_type=$2 AND ($3='' OR LOWER(name) LIKE $4 OR LOWER(url) LIKE $4 OR LOWER(repo) LIKE $4 OR LOWER(description) LIKE $4) ORDER BY updated DESC, created DESC LIMIT $5"
+        : "SELECT id,name,url,repo,env_type,description,created,updated FROM wing_projects WHERE owner=$1 AND ($2='' OR LOWER(name) LIKE $3 OR LOWER(url) LIKE $3 OR LOWER(repo) LIKE $3 OR LOWER(description) LIKE $3) ORDER BY updated DESC, created DESC LIMIT $4";
+      const projArgs = envFilter
+        ? [owner, envFilter, term, pattern, lim]
+        : [owner, term, pattern, lim];
+      const repSql =
+        "SELECT id,project_id,label,summary_json,created FROM wing_reports WHERE owner=$1 AND ($2='' OR LOWER(label) LIKE $3) ORDER BY created DESC LIMIT $4";
+      const [projRows, repRows] = await Promise.all([
+        query(projSql, projArgs),
+        query(repSql, [owner, term, pattern, lim]),
+      ]);
+      const plan = isPostgres
+        ? []
+        : db
+            .prepare(
+              "EXPLAIN QUERY PLAN SELECT id,name,url,repo,env_type,description,created,updated FROM wing_projects WHERE owner=? ORDER BY updated DESC, created DESC LIMIT 100",
+            )
+            .all(owner)
+            .map((r) => r.detail);
+      return {
+        projects: projRows.map(normalizeProjectRow),
+        reports: repRows.map((r) => ({
+          id: r.id,
+          projectId: r.project_id,
+          label: r.label,
+          summary: JSON.parse(r.summary_json || "{}"),
+          created: Number(r.created),
+        })),
+        usesIndex: isPostgres
+          ? true
+          : plan.some((d) => /USING INDEX wing_owner_updated/i.test(d)) &&
+            !plan.some((d) => /TEMP B-TREE/i.test(d)),
+        queryPlan: plan,
+      };
     },
     close: () => (isPostgres ? db.end() : db.close()),
   };
