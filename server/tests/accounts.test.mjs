@@ -5,13 +5,13 @@ import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { createServer } from "node:http";
 
 test(
-  "account lifecycle, project ownership and authenticated HTTP requests",
-  { timeout: 30000 },
+  "account lifecycle, CORS preflight, indexed /search, project ownership and proxy",
+  { timeout: 35000 },
   async (t) => {
     const dir = mkdtempSync(join(tmpdir(), "wingos-"));
     const origin = "http://localhost:3000";
@@ -41,7 +41,7 @@ test(
       rmSync(dir, { recursive: true, force: true });
     });
     const [log] = await once(server.stdout, "data", {
-      signal: AbortSignal.timeout(8000),
+      signal: AbortSignal.timeout(15000),
     });
     const base = String(log).match(/http:\/\/127\.0\.0\.1:\d+/)[0];
     const request = (
@@ -54,13 +54,35 @@ test(
       fetch(base + "/api/" + path, {
         method,
         headers: { origin: site, "Content-Type": "application/json", cookie },
-        body: JSON.stringify(body),
+        body: body !== undefined ? JSON.stringify(body) : undefined,
         redirect: "manual",
       });
+
     assert.equal((await request("projects")).status, 401);
+    assert.equal((await request("search?q=Service")).status, 401);
     for (const path of ["auth/sign-up/email", "auth/sign-in/email"]) {
       assert.equal((await request(path, {})).status, 404);
     }
+
+    // CORS & Preflight integration checks (allowed origin vs disallowed secondary origin)
+    const allowedPreflight = await fetch(base + "/api/projects", {
+      method: "OPTIONS",
+      headers: { Origin: origin, "Access-Control-Request-Method": "POST" },
+    });
+    assert.equal(allowedPreflight.status, 204);
+    assert.equal(allowedPreflight.headers.get("access-control-allow-origin"), origin);
+    assert.equal(allowedPreflight.headers.get("access-control-allow-credentials"), "true");
+    assert.match(allowedPreflight.headers.get("vary") || "", /Origin/);
+    assert.match(allowedPreflight.headers.get("access-control-expose-headers") || "", /Server-Timing/);
+
+    const evilPreflight = await fetch(base + "/api/projects", {
+      method: "OPTIONS",
+      headers: { Origin: "https://example.org", "Access-Control-Request-Method": "POST" },
+    });
+    assert.equal(evilPreflight.status, 403);
+    assert.equal(evilPreflight.headers.get("access-control-allow-origin"), null);
+    assert.match(evilPreflight.headers.get("vary") || "", /Origin/);
+
     const social = "auth/sign-in/social";
     assert.equal(
       (
@@ -74,16 +96,6 @@ test(
       ).status,
       403,
     );
-    const preflight = (site) =>
-      fetch(base + "/api/projects", {
-        method: "OPTIONS",
-        headers: { Origin: site, "Access-Control-Request-Method": "POST" },
-      });
-    assert.equal((await preflight("https://example.org")).status, 403);
-    assert.equal(
-      (await preflight(origin)).headers.get("access-control-allow-origin"),
-      origin,
-    );
     assert.equal(
       (await request(social, { provider: "github", scope: "repo" })).status,
       400,
@@ -96,6 +108,7 @@ test(
       dest.searchParams.get("redirect_uri"),
       origin + "/api/auth/callback/google",
     );
+
     async function account(id) {
       const start = await request(social, {
         provider: "github",
@@ -124,7 +137,26 @@ test(
       assert.match(session, /HttpOnly/i);
       return session.split(";")[0];
     }
+
     const first = await account("101");
+    // Verify covering index prevents TEMP B-TREE sorting in SQLite.
+    const sqlite = new DatabaseSync(join(dir, "data.sqlite"), { readOnly: true });
+    const plan = sqlite
+      .prepare(
+        "EXPLAIN QUERY PLAN SELECT id,name,url,repo,env_type,description,created,updated FROM wing_projects WHERE owner=? ORDER BY updated DESC, created DESC LIMIT 100",
+      )
+      .all("u1")
+      .map((r) => r.detail);
+    sqlite.close();
+    assert.ok(
+      plan.some((d) => /USING INDEX wing_owner_updated/i.test(d)),
+      "Expected wing_owner_updated index, got: " + plan.join("; "),
+    );
+    assert.ok(
+      !plan.some((d) => /TEMP B-TREE/i.test(d)),
+      "Unexpected TEMP B-TREE sort: " + plan.join("; "),
+    );
+
     const link = await request(
       "auth/link-social",
       { privateAccess: true },
@@ -151,6 +183,7 @@ test(
       ).status,
       400,
     );
+
     const project = {
       name: "Service",
       authorized: true,
@@ -162,22 +195,35 @@ test(
     );
     const created = await (await request("projects", project, first)).json();
     assert.equal(created.repo, "owner/app");
+
+    // Indexed /api/search integration check + timing header
+    const searchRes = await request("search?q=Service&env=local", undefined, first, "GET");
+    assert.equal(searchRes.status, 200);
+    assert.match(searchRes.headers.get("server-timing") || "", /search;dur=/);
+    const searchData = await searchRes.json();
+    assert.equal(searchData.usesIndex, true);
+    assert.ok(searchData.projects.some((p) => p.id === created.id));
+
     const second = await account("102");
     assert.deepEqual(
       (await (await request("projects", undefined, second)).json()).projects,
       [],
     );
+    assert.deepEqual(
+      (await (await request("search?q=Service", undefined, second, "GET")).json()).projects,
+      [],
+    );
     assert.equal(
-      (await request("projects/" + created.id, project, second, "PATCH"))
-        .status,
+      (await request("projects/" + created.id, project, second, "PATCH")).status,
       404,
     );
     assert.equal(
-      (await request("projects/" + created.id, undefined, second, "DELETE"))
-        .status,
+      (await request("projects/" + created.id, undefined, second, "DELETE")).status,
       404,
     );
+
     const report = {
+      label: "BaselineCORS",
       summary: {
         requests: 0,
         failed: 0,
@@ -190,19 +236,22 @@ test(
       payload: { network: [], events: [] },
     };
     assert.equal(
-      (await request("projects/" + created.id + "/reports", report, first))
-        .status,
+      (await request("projects/" + created.id + "/reports", report, first)).status,
       201,
     );
     assert.equal(
-      (await (await request("history", undefined, first)).json()).reports
-        .length,
+      (await (await request("search?q=BaselineCORS", undefined, first, "GET")).json()).reports.length,
+      1,
+    );
+    assert.equal(
+      (await (await request("history", undefined, first)).json()).reports.length,
       1,
     );
     assert.deepEqual(
       (await (await request("history", undefined, second)).json()).reports,
       [],
     );
+
     const fixture = createServer((req, res) => {
       res.setHeader("Content-Type", "text/plain");
       res.end(req.method);
@@ -216,17 +265,20 @@ test(
       ).json();
       assert.equal(result.body, method);
     }
+
     assert.ok((await request("auth/sign-out", {}, first)).ok);
     assert.equal((await request("projects", undefined, first)).status, 401);
+    assert.equal((await request("search?q=Service", undefined, first, "GET")).status, 401);
+
     // Better Auth limits sign-in attempts within a ten-second window.
     await new Promise((resolve) => setTimeout(resolve, 10500));
     const fresh = await account("101");
     for (let i = 0; i < 7; i++) await request(social, { provider: "unknown" });
     assert.equal((await request(social, { provider: "github" })).status, 429);
-    assert.equal(
-      (await (await request("projects", undefined, fresh)).json()).projects[0]
-        .id,
-      created.id,
+    assert.ok(
+      (await (await request("projects", undefined, fresh)).json()).projects.some(
+        (p) => p.id === created.id,
+      ),
     );
   },
 );

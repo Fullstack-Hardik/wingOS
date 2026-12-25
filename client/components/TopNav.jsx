@@ -1,12 +1,21 @@
 "use client";
 import { useState } from "react";
-import { Box, Compass, LogOut, LogIn } from "lucide-react";
+import {
+  Box,
+  LogOut,
+  LogIn,
+  Sun,
+  Moon,
+  Command,
+} from "lucide-react";
 import Assistant from "./Assistant";
 import { Brand } from "./Brand";
 import { api } from "../lib/api.mjs";
+import { useTheme } from "./ThemeProvider";
 
-export function TopNav({ active = "", user = null, right = null }) {
+export function TopNav({ active = "", user = null, right = null, onOpenCommand = null }) {
   const [busy, setBusy] = useState(false);
+  const { theme, toggleTheme } = useTheme();
 
   async function logout() {
     if (busy) return;
@@ -31,6 +40,27 @@ export function TopNav({ active = "", user = null, right = null }) {
           <Assistant />
         </div>
         <div className="topNavRight">
+          {onOpenCommand && (
+            <button
+              type="button"
+              className="cmdTrigger"
+              onClick={onOpenCommand}
+              aria-label="Open command palette"
+            >
+              <Command size={13} />
+              <span>Command</span>
+              <kbd>⌘K</kbd>
+            </button>
+          )}
+          <button
+            type="button"
+            className="icon"
+            onClick={toggleTheme}
+            aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
+            title={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
+          >
+            {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
+          </button>
           {right}
           {user ? (
             <div className="userChip">

@@ -1,7 +1,8 @@
 "use client";
 import { useEffect, useState } from "react";
-import { ArrowLeft, ShieldCheck } from "lucide-react";
+import { ArrowLeft, ShieldCheck, Sun, Moon } from "lucide-react";
 import { Brand, Backdrop } from "../../components/Brand";
+import { useTheme } from "../../components/ThemeProvider";
 import { api } from "../../lib/api.mjs";
 import { safeNextPath } from "../../lib/inspect.mjs";
 
@@ -29,6 +30,7 @@ const ERROR_MESSAGES = {
 
 export default function LoginPage() {
   const [nextPath, setNextPath] = useState("/workspace");
+  const { theme, toggleTheme } = useTheme();
   const [busy, setBusy] = useState("");
   const [msg, setMsg] = useState("");
 
@@ -76,9 +78,20 @@ export default function LoginPage() {
       <Backdrop />
       <div className="loginBar row spread">
         <Brand />
-        <a className="textLink" href="/">
-          <ArrowLeft size={15} /> Home
-        </a>
+        <div className="row gap">
+          <button
+            type="button"
+            className="icon"
+            onClick={toggleTheme}
+            aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
+            title={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
+          >
+            {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
+          </button>
+          <a className="textLink" href="/">
+            <ArrowLeft size={15} /> Home
+          </a>
+        </div>
       </div>
       <section className="loginCard">
         <div className="label" style={{ marginBottom: 14 }}>

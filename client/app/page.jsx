@@ -13,9 +13,11 @@ import {
   Send,
   ChevronRight,
   Compass,
-  MonitorPlay,
+  Sun,
+  Moon,
 } from "lucide-react";
 import { Brand, Backdrop } from "../components/Brand";
+import { useTheme } from "../components/ThemeProvider";
 import { Spotlight } from "../components/Spotlight";
 import { api } from "../lib/api.mjs";
 
@@ -55,6 +57,7 @@ const features = [
 export default function HomePage() {
   const [menu, setMenu] = useState(false);
   const [logged, setLogged] = useState(false);
+  const { theme, toggleTheme } = useTheme();
 
   useEffect(() => {
     api("session")
@@ -76,6 +79,15 @@ export default function HomePage() {
           <a onClick={() => setMenu(false)} href="/browser">Browser</a>
         </nav>
         <div className="row actions">
+          <button
+            type="button"
+            className="icon"
+            onClick={toggleTheme}
+            aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
+            title={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
+          >
+            {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
+          </button>
           {!logged && (
             <a href="/login" className="loginLink">
               Log in

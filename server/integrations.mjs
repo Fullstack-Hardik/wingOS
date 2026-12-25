@@ -36,31 +36,43 @@ export async function analyzeUrlServer(rawUrl) {
     signal: AbortSignal.timeout(12000),
     headers: { "User-Agent": "WingOS-Diagnostics/1.0" },
   });
-  const ms = Math.round(performance.now() - start);
+  const ttfbMs = Math.round(performance.now() - start);
   const contentType = (res.headers.get("content-type") || "unknown").split(";")[0];
   const h = res.headers;
   const security = {
     contentSecurityPolicy: h.has("content-security-policy"),
+    cspHeader: scrub(h.get("content-security-policy") || "").slice(0, 220),
     strictTransportSecurity: h.has("strict-transport-security"),
+    hstsHeader: scrub(h.get("strict-transport-security") || "").slice(0, 120),
     xFrameOptions: h.get("x-frame-options") || "",
     xContentTypeOptions: h.get("x-content-type-options") || "",
     referrerPolicy: h.get("referrer-policy") || "",
     permissionsPolicy: h.has("permissions-policy"),
     corsOrigin: h.get("access-control-allow-origin") || "",
+    corsCredentials: h.get("access-control-allow-credentials") || "",
+    serverHeader: scrub(h.get("server") || "").slice(0, 60),
+    poweredBy: scrub(h.get("x-powered-by") || "").slice(0, 60),
   };
   let html = null;
   let limited = false;
+  let bytes = 0;
   if (contentType.toLowerCase().includes("text/html")) {
     const body = await readLimitedText(res, 262144);
+    bytes = Buffer.byteLength(body.text, "utf8");
     html = htmlInfo(body.text);
     limited = body.limited;
   } else if (res.body) {
     await res.body.cancel().catch(() => {});
   }
+  const ms = Math.round(performance.now() - start);
+  const downloadMs = Math.max(0, ms - ttfbMs);
   return {
     url: safe.href,
     status: res.status,
     ms,
+    ttfbMs,
+    downloadMs,
+    bytes,
     type: contentType,
     redirectLocation: scrub(h.get("location") || ""),
     responseHeaders: Object.fromEntries(["cache-control","content-encoding","content-length","content-language","vary","last-modified","accept-ranges","x-robots-tag","expires","age"].filter(k=>h.has(k)).map(k=>[k,scrub(h.get(k))])),
@@ -68,6 +80,7 @@ export async function analyzeUrlServer(rawUrl) {
     security,
     html,
     limited,
+    observedAt: Date.now(),
   };
 }
 
@@ -260,15 +273,18 @@ export async function fetchGitHubRepoRoutes(value, token) {
       x.type === "blob" &&
       x.mode !== "120000" &&
       /^[0-9a-f]{40}$/.test(x.sha) &&
-      eligible(x.path, x.size),
+      (eligible(x.path, x.size) || /(?:^|\/)package\.json$/i.test(x.path)),
   );
   eligibleFiles.sort(
     (a, b) =>
+      Number(/package\.json$/i.test(b.path)) - Number(/package\.json$/i.test(a.path)) ||
       Number(/(route|server|app|api|index|controller)/i.test(b.path)) -
-      Number(/(route|server|app|api|index|controller)/i.test(a.path)),
+        Number(/(route|server|app|api|index|controller)/i.test(a.path)),
   );
   const routes = [];
   const notes = [];
+  const packages = [];
+  const imports = [];
   let files = 0;
   let skipped = 0;
 
@@ -284,9 +300,36 @@ export async function fetchGitHubRepoRoutes(value, token) {
         skipped++;
         return;
       }
+      if (/(?:^|\/)package\.json$/i.test(item.path)) {
+        try {
+          const pkg = JSON.parse(text);
+          for (const [name, version] of Object.entries({
+            ...pkg.dependencies,
+            ...pkg.devDependencies,
+          })) {
+            if (packages.length < 80) {
+              packages.push({
+                name: scrub(name),
+                version: scrub(String(version)),
+                file: scrub(item.path),
+                dev: Boolean(pkg.devDependencies?.[name] && !pkg.dependencies?.[name]),
+              });
+            }
+          }
+          files++;
+        } catch {
+          skipped++;
+        }
+        return;
+      }
       const part = analyzeCode(item.path, text);
       routes.push(...part.routes.slice(0, 300 - routes.length));
       notes.push(...part.notes.slice(0, 80 - notes.length));
+      for (const m of text.matchAll(/(?:import|from|require)\s*\(?\s*['"]([^'"]+)['"]/g)) {
+        if (imports.length < 180) {
+          imports.push({ from: scrub(item.path), target: scrub(m[1]) });
+        }
+      }
       files++;
     } catch {
       skipped++;
@@ -306,6 +349,8 @@ export async function fetchGitHubRepoRoutes(value, token) {
     truncated: Boolean(tree.truncated),
     routes,
     notes,
+    packages,
+    imports,
   };
 }
 

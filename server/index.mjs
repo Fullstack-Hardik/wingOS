@@ -49,13 +49,21 @@ function sendJson(res, body, status = 200, extraHeaders = {}) {
 }
 
 function applyCors(req, res) {
+  res.setHeader("Vary", "Origin");
   const reqOrigin = req.headers.origin;
   if (reqOrigin && isAllowedOrigin(reqOrigin)) {
     res.setHeader("Access-Control-Allow-Origin", reqOrigin);
     res.setHeader("Access-Control-Allow-Credentials", "true");
-    res.setHeader("Access-Control-Allow-Methods", "GET,POST,PATCH,DELETE,OPTIONS");
-    res.setHeader("Access-Control-Allow-Headers", "Content-Type,Authorization");
-    res.setHeader("Vary", "Origin");
+    res.setHeader("Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS");
+    res.setHeader(
+      "Access-Control-Allow-Headers",
+      "Content-Type,Authorization,X-Requested-With,Cache-Control",
+    );
+    res.setHeader(
+      "Access-Control-Expose-Headers",
+      "X-Wing-Url,X-Wing-Title,Server-Timing,Retry-After",
+    );
+    res.setHeader("Access-Control-Max-Age", "600");
   }
 }
 
@@ -153,11 +161,16 @@ function getRequestOrigin(req) {
 }
 
 const server = createServer(async (req, res) => {
+  const reqStart = performance.now();
   applyCors(req, res);
 
   if (req.method === "OPTIONS") {
-    if (!isAllowedOrigin(req.headers.origin) || !["GET","POST","PATCH","DELETE"].includes(req.headers["access-control-request-method"])) {
-      return sendJson(res, {error:"Preflight denied."}, 403);
+    const reqMethod = req.headers["access-control-request-method"];
+    if (
+      (req.headers.origin && !isAllowedOrigin(req.headers.origin)) ||
+      (reqMethod && !["GET", "POST", "PUT", "PATCH", "DELETE"].includes(reqMethod))
+    ) {
+      return sendJson(res, { error: "Origin not allowed." }, 403);
     }
     res.writeHead(204);
     res.end();
@@ -343,11 +356,36 @@ const server = createServer(async (req, res) => {
     }
     // Projects CRUD
     if (path === "projects" && method === "GET") {
-      return sendJson(res, {
-        projects: await db.projects.list(owner),
-        user: sanitizeUser(session.user),
-        providers:{ai:providers.ai,news:providers.news,postman:providers.postman},
-      });
+      const projects = await db.projects.list(owner);
+      const dur = Math.round((performance.now() - reqStart) * 100) / 100;
+      return sendJson(
+        res,
+        {
+          projects,
+          user: sanitizeUser(session.user),
+          providers: { ai: providers.ai, news: providers.news, postman: providers.postman },
+        },
+        200,
+        { "Server-Timing": `projects;dur=${dur}` },
+      );
+    }
+    if (path === "search" && method === "GET") {
+      const q = reqUrl.searchParams.get("q") || "";
+      const envType = reqUrl.searchParams.get("env") || "all";
+      const limit = Number(reqUrl.searchParams.get("limit") || 25);
+      const result = await db.search(owner, { q, envType, limit });
+      const timingMs = Math.round((performance.now() - reqStart) * 100) / 100;
+      return sendJson(
+        res,
+        {
+          projects: result.projects,
+          reports: result.reports,
+          usesIndex: result.usesIndex,
+          timingMs,
+        },
+        200,
+        { "Server-Timing": `search;dur=${timingMs}` },
+      );
     }
     if (path === "projects" && method === "POST") {
       if (!(await allow("create", owner, 30))) return many();
@@ -419,7 +457,7 @@ const server = createServer(async (req, res) => {
       if (!project) return fail("Project not found.", 404);
       if (!(await allow("save",owner,30))) return many();
       if (!aiSchema.shape.summary.safeParse(body?.summary).success ||
-          !z.object({network:z.array(z.object({method:z.string(),path:z.string(),status:z.number()})).max(150),
+          !z.object({network:z.array(z.object({method:z.string(),path:z.string(),status:z.number(),ms:z.number().nullable().optional(),source:z.string().max(40).optional()})).max(150),
             events:z.array(z.object({kind:z.string(),message:z.string()})).max(80)}).safeParse(body?.payload).success) return fail("Invalid report.");
       const label = String(body?.label || "Snapshot " + new Date().toLocaleString()).slice(0, 120);
       const created = await db.reports.create(owner, project.id, {
