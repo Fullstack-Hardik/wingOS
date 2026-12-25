@@ -27,6 +27,9 @@ export function isPrivateOrReservedIP(rawIp) {
     return false;
   }
   if (family === 6) {
+    // Fail closed for non-global IPv6, including mapped, compatible and NAT64 addresses.
+    if (!/^[23][0-9a-f]{3}:/.test(ip)) return true;
+    if (/^2002:|^2001:(?:0|db8):/.test(ip)) return true;
     if (ip === "::" || ip === "::1") return true;
     if (ip.startsWith("fc") || ip.startsWith("fd")) return true; // ULA
     if (ip.startsWith("fe8") || ip.startsWith("fe9") || ip.startsWith("fea") || ip.startsWith("feb"))

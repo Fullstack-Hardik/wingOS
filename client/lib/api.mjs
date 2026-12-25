@@ -11,7 +11,8 @@ export async function api(path, body, method = body !== undefined && body !== nu
   } catch {
     throw Error("No server response. Check your connection and try again.");
   }
-  const data = await response.json().catch(() => ({}));
+  let data;
+  try { data = await response.json(); } catch { throw Error(`Server returned an invalid JSON response (HTTP ${response.status}).`); }
   if (!response.ok) {
     const err = new Error(
       data.error && typeof data.error === "string"
@@ -26,6 +27,7 @@ export async function api(path, body, method = body !== undefined && body !== nu
 
 export async function analysisJob(kind, url, options = {}) {
   const { id } = await api("inspect/jobs", { kind, url, ...options });
+  if (typeof id !== "string" || !/^[a-f0-9-]{36}$/.test(id)) throw Error("Server did not return a valid analysis job ID.");
   const deadline = Date.now() + 150000;
   while (Date.now() < deadline) {
     await new Promise(resolve => setTimeout(resolve, 1800));
