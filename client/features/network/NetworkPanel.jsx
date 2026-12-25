@@ -1,473 +1,79 @@
 "use client";
 import { useMemo, useState } from "react";
-import {
-  Search,
-  Trash2,
-  Download,
-  RefreshCw,
-  Upload,
-  X,
-  ArrowUpDown,
-} from "lucide-react";
+import { Search, Trash2, Download, RefreshCw, Upload, X, ArrowUpDown, Globe2, Activity, FileText, Copy, Check, ChevronDown } from "lucide-react";
+import { resourceType } from "../../lib/network-evidence.mjs";
 
-const NET_FILTERS = [
-  "All",
-  "Fetch/XHR",
-  "Document",
-  "CSS",
-  "JavaScript",
-  "Fonts",
-  "Images",
-  "Media",
-  "WebSocket",
-  "Other",
-];
-
-function fmtBytes(n) {
-  if (!n || n <= 0) return "—";
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+const TYPES=["All","Fetch/XHR","Document","CSS","JavaScript","Fonts","Images","Media","Manifest","WebSocket","Wasm","Other"];
+const COLORS={"Fetch/XHR":"#f2a56c",Document:"#7eafff",CSS:"#b5a0ff",JavaScript:"#eac978",Fonts:"#c7a0ec",Images:"#7acdbb",Media:"#f18bb9",Manifest:"#b6bfcc",WebSocket:"#61bddd",Wasm:"#e4b1aa",Other:"#8b95a5"};
+const PHASES=[["queueingMs","Queueing","#8b95a5"],["dnsMs","DNS","#c1a6fa"],["connectMs","Connection","#e7c372"],["sslMs","TLS","#ee94be"],["sendMs","Sending","#a5b8ca"],["ttfbMs","Waiting / headers","#77d4b0"],["downloadMs","Receiving","#7eafff"]];
+const measured=v=>typeof v==="number"&&Number.isFinite(v)&&v>=0;
+const time=v=>measured(v)?(v>=1000?(v/1000).toFixed(2)+" s":Math.round(v)+" ms"):"—";
+const bytes=v=>measured(v)?(v<1024?v+" B":v<1048576?(v/1024).toFixed(1)+" KB":(v/1048576).toFixed(2)+" MB"):"—";
+const bad=r=>r.failed===true||r.status>=400;
+const statusText=r=>r.status>0?String(r.status):r.failed?"Failed":"Pending / unknown";
+const cacheText=r=>r.fromCache===true?(r.cacheKind||"Cache"):r.fromCache===false?"Network":"Unknown";
+const safeHeaders=h=>Object.entries(h||{}).map(([name,value])=>({name,value:/authorization|cookie|token|secret|password|api[-_]?key|session|credential/i.test(name)?"[redacted]":String(value)}));
+function exportHar(rows,name){
+  const entries=rows.filter(r=>r.startedDateTime&&/^https?:|^wss?:/i.test(r.url||"")).map(r=>({
+    startedDateTime:r.startedDateTime,time:r.durationMs??-1,
+    request:{method:r.method||"GET",url:r.url,httpVersion:r.protocol||"",headers:safeHeaders(r.requestHeaders),queryString:[],cookies:[],headersSize:-1,bodySize:-1},
+    response:{status:r.status||0,statusText:r.statusText||r.failureReason||"",httpVersion:r.protocol||"",headers:safeHeaders(r.responseHeaders),cookies:[],content:{size:r.resourceSize??-1,mimeType:r.mimeType||""},redirectURL:"",headersSize:-1,bodySize:-1,_transferSize:r.transferSize??-1},
+    cache:{},timings:{blocked:r.timings?.queueingMs??-1,dns:r.timings?.dnsMs??-1,connect:r.timings?.connectMs??-1,ssl:r.timings?.sslMs??-1,send:r.timings?.sendMs??-1,wait:r.timings?.ttfbMs??-1,receive:r.timings?.downloadMs??-1},_resourceType:r.resourceType,_source:r.evidenceSource,_sampledBytes:r.sampledBytes??null,_partial:r.partial===true
+  }));
+  const blob=new Blob([JSON.stringify({log:{version:"1.2",creator:{name:"WingOS Network",version:"3.0"},entries}},null,2)],{type:"application/json"});
+  const link=document.createElement("a");link.href=URL.createObjectURL(blob);link.download=name.toLowerCase().replace(/[^a-z0-9]+/g,"-")+"-network.har";link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);
 }
-
-function exportHar(requests = [], projectName = "wingos") {
-  const har = {
-    log: {
-      version: "1.2",
-      creator: { name: "WingOS DevTools", version: "2.0" },
-      entries: requests.filter(r => r.startedDateTime || r.observedAt).map((r) => ({
-        startedDateTime: r.startedDateTime || (r.observedAt ? new Date(r.observedAt).toISOString() : undefined),
-        time: r.durationMs ?? -1,
-        request: {
-          method: r.method || "GET",
-          url: r.url || "",
-          httpVersion: r.protocol || "",
-          headers: Object.entries(r.requestHeaders || {}).map(([name, value]) => ({ name, value: String(value) })),
-          queryString: r.queryParams || [],
-          cookies: [],
-          headersSize: -1,
-          bodySize: r.postData ? r.postData.length : 0,
-        },
-        response: {
-          status: r.status || 0,
-          statusText: r.failed ? r.failureReason || "Failed" : "",
-          httpVersion: r.protocol || "",
-          headers: Object.entries(r.responseHeaders || {}).map(([name, value]) => ({ name, value: String(value) })),
-          cookies: [],
-          content: {
-            size: r.resourceSize || r.transferSize || 0,
-            mimeType: r.mimeType || "application/octet-stream",
-            text: r.responsePreview || "",
-          },
-          redirectURL: "",
-          headersSize: -1,
-          bodySize: r.transferSize || 0,
-        },
-        cache: {},
-        timings: {
-          blocked: r.timings?.queueingMs ?? -1,
-          dns: r.timings?.dnsMs ?? -1,
-          connect: r.timings?.connectMs ?? -1,
-          ssl: r.timings?.sslMs ?? -1,
-          send: r.timings?.sendMs ?? -1,
-          wait: r.timings?.ttfbMs ?? -1,
-          receive: r.timings?.downloadMs ?? -1,
-        },
-      })),
-    },
-  };
-  const blob = new Blob([JSON.stringify(har, null, 2)], { type: "application/json" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = `${projectName.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-network.har`;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+const axisMax=n=>{if(n<=0)return 100;const p=10**Math.floor(Math.log10(n));return Math.ceil(n/p*2)/2*p;};
+function Waterfall({r,max}){
+  if(!r.timingGroup||!measured(r.startOffsetMs)||!measured(r.durationMs)||!max)return <span className="netUnknown">Not timed</span>;
+  return <div className="wnWaterfall" title={"Start "+time(r.startOffsetMs)+" · "+time(r.durationMs)+" · "+r.evidenceSource}><span style={{left:(r.startOffsetMs/max*100)+"%",width:Math.min(100-r.startOffsetMs/max*100,r.durationMs/max*100)+"%",background:bad(r)?"#f47280":COLORS[resourceType(r)],minWidth:2}}/></div>;
 }
-
-export default function NetworkPanel({
-  requests = [],
-  projectName = "wingos",
-  onCapture,
-  onClear,
-  onImportHar,
-  busy = false,
-  canCapture = false,
-}) {
-  const [filter, setFilter] = useState("All");
-  const [search, setSearch] = useState("");
-  const [sortBy, setSortBy] = useState("startOffsetMs");
-  const [sortDir, setSortDir] = useState("asc");
-  const [selected, setSelected] = useState(null);
-  const [drawerTab, setDrawerTab] = useState("general");
-
-  const counts = useMemo(() => {
-    const c = { All: requests.length };
-    for (const f of NET_FILTERS.slice(1)) c[f] = 0;
-    for (const r of requests) {
-      const t = NET_FILTERS.includes(r.resourceType) ? r.resourceType : "Other";
-      c[t]++;
-    }
-    return c;
-  }, [requests]);
-
-  const timelineGroups = useMemo(() => {
-    const max = {};
-    for (const r of requests) if(r.timingGroup && Number.isFinite(r.startOffsetMs) && Number.isFinite(r.durationMs)) max[r.timingGroup]=Math.max(max[r.timingGroup]||1,r.startOffsetMs+r.durationMs);
-    return max;
-  }, [requests]);
-
-  const rows = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    const list = requests.filter((r) => {
-      const t = NET_FILTERS.includes(r.resourceType) ? r.resourceType : "Other";
-      if (filter !== "All" && t !== filter) return false;
-      if (!q) return true;
-      return (
-        String(r.url || "").toLowerCase().includes(q) ||
-        String(r.name || "").toLowerCase().includes(q) ||
-        String(r.method || "").toLowerCase().includes(q) ||
-        String(r.status || "").includes(q)
-      );
-    });
-    const mult = sortDir === "asc" ? 1 : -1;
-    return list.sort((a, b) => {
-      const av = a[sortBy] ?? 0;
-      const bv = b[sortBy] ?? 0;
-      if (typeof av === "string" || typeof bv === "string") return String(av).localeCompare(String(bv)) * mult;
-      return (Number(av) - Number(bv)) * mult;
-    });
-  }, [requests, filter, search, sortBy, sortDir]);
-
-  const totalTransferred = useMemo(
-    () => requests.reduce((s, r) => s + (r.transferSize || 0), 0),
-    [requests],
-  );
-  const failedCount = useMemo(
-    () => requests.filter((r) => r.failed || !r.status || r.status >= 400).length,
-    [requests],
-  );
-
-  function toggleSort(col) {
-    if (sortBy === col) setSortDir((d) => (d === "asc" ? "desc" : "asc"));
-    else {
-      setSortBy(col);
-      setSortDir("desc");
-    }
-  }
-
-  return (
-    <div className="flow">
-      {/* Toolbar */}
-      <div className="surface pad devtoolsBar">
-        <div className="row gap wrap" style={{ flex: 1 }}>
-          <button type="button" className="icon" onClick={onClear} title="Clear requests" aria-label="Clear network requests">
-            <Trash2 size={14} />
-          </button>
-          <div className="searchBox compact">
-            <Search size={13} className="dim" />
-            <input
-              placeholder="Filter URL, name, status, method…"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              aria-label="Filter network requests"
-            />
-          </div>
-          <div className="row gap wrap">
-            {NET_FILTERS.map((f) => (
-              <button
-                key={f}
-                type="button"
-                className={"pillBtn " + (filter === f ? "active" : "")}
-                onClick={() => setFilter(f)}
-              >
-                {f} <span className="pillCount">{counts[f] || 0}</span>
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className="row gap wrap">
-          <button type="button" className="btn small secondary" onClick={onImportHar}>
-            <Upload size={13} /> Import HAR
-          </button>
-          <button
-            type="button"
-            className="btn small secondary"
-            disabled={!requests.some(r=>r.startedDateTime||r.observedAt)}
-            onClick={() => exportHar(requests, projectName)}
-          >
-            <Download size={13} /> Export HAR
-          </button>
-          {canCapture && (
-            <button type="button" className="btn small" disabled={busy} onClick={onCapture}>
-              <RefreshCw size={13} /> Optional browser capture
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Summary bar */}
-      <div className="mono dim row spread wrap gap" style={{ fontSize: 11, paddingInline: 4 }}>
-        <span>
-          {rows.length} / {requests.length} observed records · {failedCount} failed · {requests.some(r=>Number.isFinite(r.transferSize))?fmtBytes(totalTransferred):"Transfer size not measured"} · Timelines relative to each capture
-        </span>
-        <span>
-          <span style={{ color: "#94a3b8" }}>■ Queue</span>{" "}
-          <span style={{ color: "#a78bfa" }}>■ DNS</span>{" "}
-          <span style={{ color: "#fbbf24" }}>■ TCP</span>{" "}
-          <span style={{ color: "#f472b6" }}>■ TLS</span>{" "}
-          <span style={{ color: "#34d399" }}>■ TTFB</span>{" "}
-          <span style={{ color: "#60a5fa" }}>■ Download</span>
-        </span>
-      </div>
-
-      {/* Split DevTools Table + Drawer */}
-      <div className={"netSplit " + (selected ? "has-drawer" : "")}>
-        <div className="surface netTableWrap">
-          {rows.length === 0 ? (
-            <div className="chartEmpty" style={{ margin: 12 }}>
-              {requests.length === 0
-                ? "No requests yet. Run website analysis, send an API request, or import HAR. Browser capture is optional."
-                : "No requests match your current filter."}
-            </div>
-          ) : (
-            <table className="netTable mono">
-              <thead>
-                <tr>
-                  <th>
-                    <button type="button" onClick={() => toggleSort("name")}>
-                      Name <ArrowUpDown size={11} />
-                    </button>
-                  </th>
-                  <th>Method</th>
-                  <th>
-                    <button type="button" onClick={() => toggleSort("status")}>
-                      Status <ArrowUpDown size={11} />
-                    </button>
-                  </th>
-                  <th>Type</th>
-                  <th>Initiator</th>
-                  <th>
-                    <button type="button" onClick={() => toggleSort("transferSize")}>
-                      Transferred <ArrowUpDown size={11} />
-                    </button>
-                  </th>
-                  <th>Size</th>
-                  <th>
-                    <button type="button" onClick={() => toggleSort("durationMs")}>
-                      Time <ArrowUpDown size={11} />
-                    </button>
-                  </th>
-                  <th style={{ minWidth: 160 }}>Waterfall</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((r, i) => {
-                  const isBad = r.failed || !r.status || r.status >= 400;
-                  const t = r.timings || {};
-                  const timed = Boolean(r.timingGroup && Number.isFinite(r.startOffsetMs) && Number.isFinite(r.durationMs));
-                  const maxTimelineMs = timelineGroups[r.timingGroup] || 1;
-                  const startPct = timed ? r.startOffsetMs / maxTimelineMs * 100 : 0;
-                  const durPct = timed ? Math.max(1, r.durationMs / maxTimelineMs * 100) : 0;
-                  const totalParts = Math.max(1, (t.dnsMs || 0) + (t.connectMs || 0) + (t.sslMs || 0) + (t.ttfbMs || 0) + (t.downloadMs || 0));
-                  const name = r.name || String(r.url || "").split("/").filter(Boolean).pop() || "/";
-                  return (
-                    <tr
-                      key={r.id || i}
-                      className={(selected?.id === r.id && selected?.url === r.url ? "selected " : "") + (isBad ? "is-bad" : "")}
-                      onClick={() => {
-                        setSelected(r);
-                        setDrawerTab("general");
-                      }}
-                    >
-                      <td className="netName" title={r.url+" · "+(r.evidenceSource||"Observed capture")}>
-                        {name.slice(0, 34)}
-                      </td>
-                      <td>{r.method || "GET"}</td>
-                      <td>
-                        <span className={isBad ? "netStatus bad" : "netStatus ok"}>
-                          {r.failed ? "ERR" : r.status || "0"}
-                        </span>
-                        {r.fromCache && <small className="dim"> (cache)</small>}
-                      </td>
-                      <td className="dim">{r.resourceType || "Other"}</td>
-                      <td className="dim netInit" title={r.initiator || ""}>
-                        {(r.initiator || "—").replace(/^https?:\/\/[^/]+/, "").slice(0, 24)}
-                      </td>
-                      <td>{r.fromCache ? "cache" : fmtBytes(r.transferSize)}</td>
-                      <td className="dim">{fmtBytes(r.resourceSize)}</td>
-                      <td>{r.durationMs == null ? "—" : `${r.durationMs} ms`}</td>
-                      <td>
-                        {timed ? <div className="wfTrack" title={r.evidenceSource+" · relative to this capture"}>
-                          <div
-                            className="wfBar"
-                            style={{ left: `${Math.min(98, startPct)}%`, width: `${Math.min(100 - Math.min(98, startPct), durPct)}%` }}
-                          >
-                            {isBad ? (
-                              <span style={{ width: "100%", background: "#ef4444" }} />
-                            ) : (
-                              <>
-                                {(t.dnsMs || 0) > 0 && <span style={{ width: `${(t.dnsMs / totalParts) * 100}%`, background: "#a78bfa" }} />}
-                                {(t.connectMs || 0) > 0 && <span style={{ width: `${(t.connectMs / totalParts) * 100}%`, background: "#fbbf24" }} />}
-                                {(t.sslMs || 0) > 0 && <span style={{ width: `${(t.sslMs / totalParts) * 100}%`, background: "#f472b6" }} />}
-                                {(t.ttfbMs || 0) > 0 && <span style={{ width: `${(t.ttfbMs / totalParts) * 100}%`, background: "#34d399" }} />}
-                                <span style={{ flex: 1, background: "#60a5fa" }} />
-                              </>
-                            )}
-                          </div>
-                        </div> : <span className="dim" title="No measured start timestamp">Not timed</span>}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          )}
-        </div>
-
-        {/* Request Inspector Drawer */}
-        {selected && (
-          <aside className="surface pad netDrawer flow" aria-label="Request details drawer">
-            <div className="row spread">
-              <strong className="mono" style={{ fontSize: 12, overflowWrap: "anywhere" }}>
-                {selected.method} {selected.name || selected.url}
-              </strong>
-              <button type="button" className="icon" onClick={() => setSelected(null)} aria-label="Close drawer">
-                <X size={14} />
-              </button>
-            </div>
-
-            <div className="row gap wrap">
-              {[
-                ["general", "General"],
-                ["headers", "Headers"],
-                ["payload", "Payload / Query"],
-                ["preview", "Preview"],
-                ["response", "Response"],
-                ["cookies", "Cookies"],
-                ["timing", "Timing"],
-              ].map(([id, label]) => (
-                <button
-                  key={id}
-                  type="button"
-                  className={"pillBtn " + (drawerTab === id ? "active" : "")}
-                  style={{ fontSize: 10 }}
-                  onClick={() => setDrawerTab(id)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-
-            {drawerTab === "general" && (
-              <dl className="kvList mono">
-                <div><dt>URL</dt><dd>{selected.url}</dd></div>
-                <div><dt>Method</dt><dd>{selected.method}</dd></div>
-                <div><dt>Status</dt><dd>{selected.failed ? `Failed (${selected.failureReason || "Error"})` : selected.status || "Unavailable"}</dd></div>
-                <div><dt>Resource Type</dt><dd>{selected.resourceType}</dd></div>
-                <div><dt>MIME Type</dt><dd>{selected.mimeType || "Unavailable"}</dd></div>
-                <div><dt>Initiator</dt><dd>{selected.initiator || "Unavailable"}</dd></div>
-                <div><dt>From Cache</dt><dd>{selected.fromCache ? "Yes (Disk/Prefetch/SW)" : "No"}</dd></div>
-                <div><dt>Transferred / Size</dt><dd>{fmtBytes(selected.transferSize)} / {fmtBytes(selected.resourceSize)}</dd></div>
-                <div><dt>Duration</dt><dd>{selected.durationMs == null ? "Unavailable" : `${selected.durationMs} ms`}</dd></div>
-              </dl>
-            )}
-
-            {drawerTab === "headers" && (
-              <div className="flow">
-                <div>
-                  <span className="label">Request Headers (Redacted)</span>
-                  <pre className="response" style={{ marginTop: 6, fontSize: 11 }}>
-                    {JSON.stringify(selected.requestHeaders || {}, null, 2)}
-                  </pre>
-                </div>
-                <div>
-                  <span className="label">Response Headers (Redacted)</span>
-                  <pre className="response" style={{ marginTop: 6, fontSize: 11 }}>
-                    {JSON.stringify(selected.responseHeaders || {}, null, 2)}
-                  </pre>
-                </div>
-              </div>
-            )}
-
-            {drawerTab === "payload" && (
-              <div className="flow">
-                <div>
-                  <span className="label">Query Parameters</span>
-                  {selected.queryParams?.length ? (
-                    <pre className="response" style={{ marginTop: 6, fontSize: 11 }}>
-                      {JSON.stringify(selected.queryParams, null, 2)}
-                    </pre>
-                  ) : (
-                    <p className="hint" style={{ marginTop: 4 }}>No query parameters (or scrubbed for privacy).</p>
-                  )}
-                </div>
-                <div>
-                  <span className="label">Request Payload (Redacted)</span>
-                  {selected.postData ? (
-                    <pre className="response" style={{ marginTop: 6, fontSize: 11 }}>{selected.postData}</pre>
-                  ) : (
-                    <p className="hint" style={{ marginTop: 4 }}>No request body captured.</p>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {drawerTab === "preview" && (
-              <div>
-                {selected.responsePreviewAvailable ? (
-                  <pre className="response" style={{ fontSize: 11, maxHeight: 340 }}>
-                    {(() => {
-                      try {
-                        return JSON.stringify(JSON.parse(selected.responsePreview), null, 2);
-                      } catch {
-                        return selected.responsePreview;
-                      }
-                    })()}
-                  </pre>
-                ) : (
-                  <p className="hint">Response preview unavailable (binary, cross-origin restricted, empty, or omitted).</p>
-                )}
-              </div>
-            )}
-
-            {drawerTab === "response" && (
-              <div>
-                {selected.responsePreviewAvailable ? (
-                  <pre className="response" style={{ fontSize: 11, maxHeight: 340 }}>{selected.responsePreview}</pre>
-                ) : (
-                  <p className="hint">Raw response body unavailable (sensitive fields redacted &amp; capped at 12 KB).</p>
-                )}
-              </div>
-            )}
-
-            {drawerTab === "cookies" && (
-              <p className="hint">
-                Cookie header values are strictly redacted by default (`[redacted]`) for security. Inspect cookie metadata flags (`HttpOnly`, `Secure`, `SameSite`) in <em>SEO &amp; Accessibility &rarr; Storage</em> after a live audit.
-              </p>
-            )}
-
-            {drawerTab === "timing" && (
-              <dl className="kvList mono">
-                {[
-                  ["Queueing", selected.timings?.queueingMs],
-                  ["DNS Lookup", selected.timings?.dnsMs],
-                  ["TCP Connect", selected.timings?.connectMs],
-                  ["TLS / SSL", selected.timings?.sslMs],
-                  ["Sending", selected.timings?.sendMs],
-                  ["Waiting (TTFB)", selected.timings?.ttfbMs],
-                  ["Downloading", selected.timings?.downloadMs],
-                  ["Total Duration", selected.durationMs],
-                ].map(([label, val]) => (
-                  <div key={label}>
-                    <dt>{label}</dt>
-                    <dd>{typeof val === "number" ? `${val} ms` : "Unavailable"}</dd>
-                  </div>
-                ))}
-              </dl>
-            )}
-          </aside>
-        )}
-      </div>
+function DataPairs({data,empty="Not captured"}){
+  const pairs=Object.entries(data||{});
+  return pairs.length?<dl className="wnPairs">{pairs.map(([k,v])=><div key={k}><dt>{k}</dt><dd>{String(v)}</dd></div>)}</dl>:<p className="wnMuted">{empty}</p>;
+}
+function Details({r,onClose}){
+  const [tab,setTab]=useState("headers"),[copied,setCopied]=useState(false);
+  const tabs=[["headers","Headers"],["payload","Payload"],["preview","Preview"],["response","Response"],["timing","Timing"],["context","Context"]];
+  const copy=async()=>{try{await navigator.clipboard.writeText(r.url||"");setCopied(true);setTimeout(()=>setCopied(false),1200);}catch{}};
+  let preview=r.responsePreview||"";if(tab==="preview"&&preview)try{preview=JSON.stringify(JSON.parse(preview),null,2)}catch{}
+  return <aside className="wnInspector" aria-label="Request details">
+    <header className="wnInspectorHead"><span className="wnResourceMark" style={{background:COLORS[resourceType(r)]}}/><div><strong>{r.name||r.url}</strong><small>{r.method} · {statusText(r)} · {r.evidenceSource}</small></div><button className="wnIcon" title="Copy URL" aria-label="Copy URL" onClick={copy}>{copied?<Check size={16}/>:<Copy size={16}/>}</button><button className="wnIcon" aria-label="Close request details" onClick={onClose}><X size={17}/></button></header>
+    <div className="wnDetailTabs" role="tablist" aria-label="Request information">{tabs.map(([id,label])=><button type="button" role="tab" aria-selected={tab===id} key={id} className={tab===id?"active":""} onClick={()=>setTab(id)}>{label}</button>)}</div>
+    <div className="wnInspectorBody">
+      {tab==="headers"&&<><h4>General</h4><DataPairs data={{"Request URL":r.url||"Unknown","Request method":r.method||"Unknown","Status":statusText(r)+(r.statusText?" "+r.statusText:""),"Protocol":r.protocol||"Not captured","Content type":r.mimeType||"Not captured","Initiator":r.initiator||"Not captured","Cache":cacheText(r)}}/>{r.failureReason&&<p className="wnError">{r.failureReason}</p>}<h4>Response headers</h4><DataPairs data={r.responseHeaders}/><h4>Request headers</h4><DataPairs data={r.requestHeaders}/></>}
+      {tab==="payload"&&<><h4>Query parameters</h4><DataPairs data={Object.fromEntries((r.queryParams||[]).map(q=>[q.key||q.name,q.value]))} empty="No query parameters captured"/><h4>Request body</h4>{r.postData?<pre>{r.postData}</pre>:<p className="wnMuted">No body captured. HTTP sampling uses GET; HAR bodies are omitted for privacy.</p>}</>}
+      {(tab==="preview"||tab==="response")&&<>{r.responsePreviewAvailable&&preview?<pre>{preview}</pre>:<div className="wnEmptySmall"><FileText size={23}/><strong>Response content not captured</strong><p>HTTP sampling and HAR import store request metadata, not private or binary response content. Browser capture can provide a capped text preview.</p></div>}</>}
+      {tab==="timing"&&<><h4>Timing measurements</h4><p className="wnMuted">{r.evidenceSource==="HTTP resource scan"?"HTTP waiting time includes connection setup. Media and large responses may be sampled.":"Only recorded phases are shown. TLS can overlap connection time."}</p>{PHASES.map(([id,label,color])=><div key={id} className="wnPhase"><span><i style={{background:color}}/>{label}</span><div><b style={{width:measured(r.timings?.[id])&&r.durationMs?Math.min(100,r.timings[id]/r.durationMs*100)+"%":"0%",background:color}}/></div><strong>{time(r.timings?.[id])}</strong></div>)}<DataPairs data={{"Capture offset":time(r.startOffsetMs),"Total duration":time(r.durationMs),"Transferred":bytes(r.transferSize),"Resource size":bytes(r.resourceSize),"Body sampled":bytes(r.sampledBytes),"Declared content length":bytes(r.contentLength)}}/>{r.partial&&<p className="wnMuted">Partial response sample; full resource size is not measured.</p>}</>}
+      {tab==="context"&&<><DataPairs data={{"Evidence source":r.evidenceSource||"Unknown","Started":r.startedDateTime?new Date(r.startedDateTime).toLocaleString():"Not captured","Type":resourceType(r),"Cache":cacheText(r),"Initiator":r.initiator||"Not captured","Remote address":r.remoteAddress||"Not captured","Capture status":r.failed?"Failed":r.status>0?"Response observed":"Unknown"}}/><h4>Privacy</h4><p className="wnMuted">Sensitive authentication and cookie values are redacted. Cookie values are not stored from HAR files.</p></>}
     </div>
-  );
+  </aside>;
+}
+
+export default function NetworkPanel({requests=[],projectName="wingos",onCapture,onScan,onClear,onImportHar,busy=false,canCapture=false,scan}){
+  const [type,setType]=useState("All"),[query,setQuery]=useState(""),[source,setSource]=useState("all"),[status,setStatus]=useState("all"),[sort,setSort]=useState(["startOffsetMs","asc"]),[selectedId,setSelectedId]=useState(null),[settings,setSettings]=useState(false),[throttle,setThrottle]=useState("none"),[device,setDevice]=useState("desktop"),[preserve,setPreserve]=useState(false);
+  const groups=useMemo(()=>{const map=new Map();for(const r of requests){const key=r.timingGroup||"untimed";const old=map.get(key)||{key,name:r.evidenceSource||"Recorded requests",max:0,rows:0,at:r.startedDateTime};old.rows++;if(measured(r.startOffsetMs)&&measured(r.durationMs))old.max=Math.max(old.max,r.startOffsetMs+r.durationMs);map.set(key,old);}return [...map.values()].map(g=>({...g,max:axisMax(g.max)}));},[requests]);
+  const activeGroup=groups.find(g=>g.key===source);
+  const sourceRows=source==="all"?requests:requests.filter(r=>(r.timingGroup||"untimed")===source);
+  const counts=Object.fromEntries(TYPES.map(t=>[t,t==="All"?sourceRows.length:sourceRows.filter(r=>resourceType(r)===t).length]));
+  const rows=useMemo(()=>{const q=query.trim().toLowerCase();const [key,dir]=sort;return sourceRows.filter(r=>(type==="All"||resourceType(r)===type)&&(status==="all"||status==="failed"&&bad(r)||status==="cached"&&r.fromCache||status==="pending"&&!r.failed&&!r.status||status==="success"&&r.status>=200&&r.status<400)&&(!q||[r.url,r.name,r.method,r.status,r.initiator,r.mimeType].some(v=>String(v??"").toLowerCase().includes(q)))).slice().sort((a,b)=>{const av=a[key],bv=b[key];if(av==null)return bv==null?0:1;if(bv==null)return -1;return (typeof av==="number"&&typeof bv==="number"?av-bv:String(av).localeCompare(String(bv)))*(dir==="asc"?1:-1);});},[sourceRows,type,status,query,sort]);
+  const selected=requests.find(r=>r.id===selectedId);
+  const visibleGroups=activeGroup?[activeGroup]:groups.filter(g=>g.key!=="untimed");
+  const transfer=rows.filter(r=>measured(r.transferSize)),failures=rows.filter(bad).length;
+  const capturedDuration=visibleGroups.length===1&&rows.some(r=>measured(r.startOffsetMs)&&measured(r.durationMs))?Math.max(0,...rows.filter(r=>measured(r.startOffsetMs)&&measured(r.durationMs)).map(r=>r.startOffsetMs+r.durationMs)):null;
+  const toggleSort=key=>setSort(([old,dir])=>[key,old===key&&dir==="asc"?"desc":"asc"]);
+  return <section className="wnPanel">
+    <header className="wnHeader"><div><div className="wnHeading"><Activity size={20}/><h2>Network explorer</h2></div><p>Inspect measured website requests, resource types, headers and timing.</p></div><div className="wnActions"><button className="btn small" onClick={onScan} disabled={!canCapture||busy}><RefreshCw size={14}/>{busy?"Working…":"Scan resources"}</button><button className="btn small secondary" onClick={()=>setSettings(v=>!v)} disabled={!canCapture||busy}><Globe2 size={14}/> Browser capture <ChevronDown size={13}/></button></div></header>
+    {settings&&<div className="wnCaptureSettings"><span>Optional real browser capture</span><select aria-label="Browser device" value={device} onChange={e=>setDevice(e.target.value)}><option value="desktop">Desktop</option><option value="mobile">Mobile</option></select><select aria-label="Browser network throttle" value={throttle} onChange={e=>setThrottle(e.target.value)}><option value="none">No throttle</option><option value="fast4g">Fast 4G</option><option value="slow4g">Slow 4G</option></select><small className="wnMuted">Isolated fresh browser context</small><label><input type="checkbox" checked={preserve} onChange={e=>setPreserve(e.target.checked)}/> Keep previous capture</label><button className="btn small" disabled={busy} onClick={()=>onCapture?.({device,throttle,disableCache:true,preserve})}>Start capture</button></div>}
+    <div className="wnStats"><div><small>Visible requests</small><strong>{rows.length}<em> / {requests.length}</em></strong></div><div><small>Failed</small><strong className={failures?"wnError":""}>{failures}</strong></div><div><small>Measured transfer</small><strong>{transfer.length?bytes(transfer.reduce((s,r)=>s+r.transferSize,0)):"—"}</strong><small>{transfer.length} of {rows.length} records</small></div><div><small>Capture span</small><strong>{time(capturedDuration)}</strong></div><div className="wnSourceNote"><strong>{scan?"HTTP scan available":"Capture sources"}</strong><small>{scan?"Static same-origin resources; runtime requests need HAR or browser.":"HTTP audit, HAR import and optional browser telemetry."}</small></div></div>
+    <div className="wnToolbar"><div className="wnSearch"><Search size={15}/><input aria-label="Filter network requests" placeholder="Search URL, method, status, initiator…" value={query} onChange={e=>setQuery(e.target.value)}/>{query&&<button className="wnIcon" onClick={()=>setQuery("")} aria-label="Clear search"><X size={14}/></button>}</div><select aria-label="Capture source" value={source} onChange={e=>setSource(e.target.value)}><option value="all">All captures</option>{groups.map(g=><option key={g.key} value={g.key}>{g.name} · {g.at?new Date(g.at).toLocaleTimeString():"No time"} ({g.rows})</option>)}</select><select aria-label="Request status filter" value={status} onChange={e=>setStatus(e.target.value)}><option value="all">All statuses</option><option value="success">Successful HTTP</option><option value="failed">Failed</option><option value="cached">Cached</option><option value="pending">Pending / unknown</option></select><div className="wnToolbarIcons"><button className="wnIcon" title="Import HAR" aria-label="Import HAR" onClick={onImportHar}><Upload size={17}/></button><button className="wnIcon" title="Export visible HAR metadata" aria-label="Export HAR" disabled={!rows.some(r=>r.startedDateTime&&/^https?:|^wss?:/i.test(r.url||""))} onClick={()=>exportHar(rows,projectName)}><Download size={17}/></button><button className="wnIcon" title="Clear network records" aria-label="Clear network requests" disabled={!requests.length||busy} onClick={()=>{onClear?.();setSelectedId(null);setSource("all");}}><Trash2 size={17}/></button></div></div>
+    <div className="wnFilters" role="group" aria-label="Resource types">{TYPES.map(t=><button key={t} type="button" aria-pressed={type===t} className={type===t?"active":""} onClick={()=>setType(t)}>{t!=="All"&&<i style={{background:COLORS[t]}}/>}{t}<small>{counts[t]}</small></button>)}</div>
+    {visibleGroups.length>0&&<div className="wnTimeline"><div className="wnTimelineLabel"><span><Activity size={13}/> Capture timeline</span><small>Independent clock for each capture · resource colors</small></div>{visibleGroups.slice(-8).map(g=><div className="wnTimelineGroup" key={g.key}><span title={g.name}>{g.name} <small>{g.rows}</small></span><div className="wnRuler"><div className="wnRulerTicks">{[0,1,2,3,4,5].map(i=><span key={i}>{time(g.max*i/5)}</span>)}</div><div className="wnOverviewTrack">{rows.filter(r=>r.timingGroup===g.key&&measured(r.startOffsetMs)&&measured(r.durationMs)).slice(0,300).map((r,i)=><button key={r.id} aria-label={"Inspect "+r.name} title={r.name+" · "+time(r.durationMs)} onClick={()=>setSelectedId(r.id)} style={{left:r.startOffsetMs/g.max*100+"%",width:Math.max(.35,r.durationMs/g.max*100)+"%",top:(i%5)*5+"px",background:bad(r)?"#f47280":COLORS[resourceType(r)]}}/>)}</div></div></div>)}</div>}
+    <div className={"wnSplit "+(selected?"withDetails":"")}>
+      <div className="wnTableScroll">{rows.length?<table className="wnTable"><thead><tr>{[["name","Name"],["status","Status"],["resourceType","Type"],["method","Method"],["initiator","Initiator"],["transferSize","Transferred"],["resourceSize","Size"],["durationMs","Time"]].map(([key,label])=><th key={key}><button onClick={()=>toggleSort(key)} title={"Sort by "+label}>{label}<ArrowUpDown size={11}/></button></th>)}<th>Waterfall</th></tr></thead><tbody>{rows.map(r=><tr key={r.id} onClick={()=>setSelectedId(r.id)} className={(selectedId===r.id?"active ":"")+(bad(r)?"failed":"")}><td><button className="wnName" title={r.url} onClick={()=>setSelectedId(r.id)}><i style={{background:COLORS[resourceType(r)]}}/><span>{r.name||r.url}<small>{r.evidenceSource||"Observed request"}</small></span></button></td><td><span className={"wnStatus "+(bad(r)?"error":r.status>=200&&r.status<400?"success":"neutral")}>{statusText(r)}</span></td><td>{resourceType(r)}</td><td>{r.method||"—"}</td><td className="wnTruncate" title={r.initiator}>{r.initiator||"—"}</td><td>{r.fromCache?cacheText(r):bytes(r.transferSize)}</td><td title={r.partial?"Partial sample":""}>{measured(r.resourceSize)?bytes(r.resourceSize):measured(r.sampledBytes)?bytes(r.sampledBytes)+" sampled":"—"}</td><td>{time(r.durationMs)}</td><td><Waterfall r={r} max={groups.find(g=>g.key===r.timingGroup)?.max}/></td></tr>)}</tbody></table>:<div className="wnEmpty"><Globe2 size={32}/><h3>{requests.length?"No matching requests":"No captured requests yet"}</h3><p>{requests.length?"Change the resource type, status or search filter.":"Scan the URL for its declared assets, import a browser HAR, or start optional browser capture."}</p>{!requests.length&&canCapture&&<button className="btn small" onClick={onScan} disabled={busy}>Scan resources</button>}</div>}</div>
+      {selected&&<Details key={selected.id} r={selected} onClose={()=>setSelectedId(null)}/>}
+    </div>
+    <footer className="wnFooter"><span>{rows.length} shown · {requests.length} recorded · unknown data stays unmeasured</span>{scan&&<span>{scan.skipped?.length||0} out-of-scope references · {scan.limited?"bounded sample":"sample completed"}</span>}</footer>
+    {scan?.skipped?.length>0&&<details className="wnSkipped"><summary>Declared but not probed ({scan.skipped.length})</summary>{scan.skipped.map((r,i)=><div key={i}><span>{r.resourceType}</span><span title={r.url}>{r.url}</span><small>{r.reason}</small></div>)}</details>}
+  </section>;
 }

@@ -24,6 +24,8 @@ function sanitizeHeaders(headersObj = {}) {
 function classifyResourceType(rawType = "", urlStr = "") {
   const t = String(rawType || "").toLowerCase();
   if (t === "websocket") return "WebSocket";
+  if (t === "manifest") return "Manifest";
+  if (t === "wasm" || /\.wasm(\?|$)/i.test(urlStr)) return "Wasm";
   if (t === "fetch" || t === "xhr") return "Fetch/XHR";
   if (t === "document") return "Document";
   if (t === "stylesheet") return "CSS";
@@ -163,10 +165,13 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
     });
 
     // Block private/metadata IPs on sub-requests too (SSRF protection).
-    await context.route("**/*", (route) => {
+    await context.route("**/*", async (route) => {
       const reqUrl = route.request().url();
       if (isUrlBlockedForSubrequest(reqUrl, local)) {
         return route.abort("blockedbyclient");
+      }
+      if (/^https?:/i.test(reqUrl)) {
+        try { await validateOutboundUrl(reqUrl,{allowLoopback:local}); } catch { return route.abort("blockedbyclient"); }
       }
       return route.continue();
     });
@@ -243,11 +248,19 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
     const firstTimestampRef = { value: null };
     const recordStartOffset = (ts) => {
       if (firstTimestampRef.value === null && typeof ts === "number") firstTimestampRef.value = ts;
-      return firstTimestampRef.value === null ? 0 : Math.max(0, Math.round((ts - firstTimestampRef.value) * 1000));
+      return firstTimestampRef.value === null || !Number.isFinite(ts) ? null : Math.max(0, Math.round((ts - firstTimestampRef.value) * 1000));
     };
 
     cdp.on("Network.requestWillBeSent", (ev) => {
       if (ev.redirectResponse) {
+        const previous=networkMap.get(ev.requestId);
+        if(previous){
+          previous.status=ev.redirectResponse.status;
+          previous.statusText=ev.redirectResponse.statusText;
+          previous.responseHeaders=sanitizeHeaders(ev.redirectResponse.headers);
+          previous.durationMs=Number.isFinite(ev.timestamp)&&Number.isFinite(previous.tsStart)?Math.max(0,Math.round((ev.timestamp-previous.tsStart)*1000)):null;
+          previous.protocol=ev.redirectResponse.protocol||null;
+        }
         redirects.push({
           from: scrub(ev.redirectResponse.url).slice(0, 400),
           to: scrub(ev.request.url).slice(0, 400),
@@ -256,7 +269,7 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
       }
       const startOffsetMs = recordStartOffset(ev.timestamp);
       const entry = {
-        id: ev.requestId,
+        id: ev.requestId+":"+networkList.length,
         name: (() => {
           try {
             const u = new URL(ev.request.url);
@@ -270,18 +283,18 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
         method: ev.request.method || "GET",
         resourceType: classifyResourceType(ev.type, ev.request.url),
         rawType: ev.type || "Other",
-        status: 0,
+        status: null,
         mimeType: "",
         startOffsetMs,
         startedDateTime: Number.isFinite(ev.wallTime) ? new Date(ev.wallTime*1000).toISOString() : null,
         durationMs: null,
         transferSize: null,
         resourceSize: null,
-        fromCache: false,
+        fromCache: null,
         failed: false,
         failureReason: "",
         corsError: false,
-        initiator: ev.initiator?.url ? scrub(ev.initiator.url).slice(0, 260) : ev.initiator?.type || "",
+        initiator: ev.initiator?.url ? scrub(ev.initiator.url).slice(0, 260)+ (Number.isInteger(ev.initiator.lineNumber)?":"+ (ev.initiator.lineNumber+1):"") : ev.initiator?.stack?.callFrames?.[0]?.url ? scrub(ev.initiator.stack.callFrames[0].url) + ":"+(ev.initiator.stack.callFrames[0].lineNumber+1) : ev.initiator?.type || "",
         requestHeaders: sanitizeHeaders(ev.request.headers),
         responseHeaders: {},
         queryParams: parseQueryParams(ev.request.url),
@@ -301,24 +314,24 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
       const entry = networkMap.get(ev.requestId);
       if (!entry) return;
       entry.tsResponse = ev.timestamp;
-      entry.status = ev.response.status || 0;
+      entry.status = entry.revalidatedStatus || ev.response.status || null;
+      entry.statusText = ev.response.statusText || "";
+      entry.remoteAddress = ev.response.remoteIPAddress || null;
       entry.mimeType = ev.response.mimeType || "";
       entry.resourceType = classifyResourceType(ev.type || entry.rawType, ev.response.url);
       entry.responseHeaders = sanitizeHeaders(ev.response.headers);
-      entry.fromCache = Boolean(ev.response.fromDiskCache || ev.response.fromPrefetchCache || ev.response.fromServiceWorker);
+      entry.fromCache = Boolean(entry.fromCache || ev.response.fromDiskCache || ev.response.fromPrefetchCache || ev.response.fromServiceWorker);
+      entry.cacheKind = ev.response.fromDiskCache?"Disk cache":ev.response.fromPrefetchCache?"Prefetch cache":ev.response.fromServiceWorker?"Service worker":entry.fromCache?"Memory/cache":null;
       entry.protocol = ev.response.protocol || null;
       const tls = ev.response.securityDetails;
       if (tls) entry.tls = { protocol: tls.protocol, cipher: tls.cipher, issuer: scrub(tls.issuer), validFrom: tls.validFrom, validTo: tls.validTo };
       const t = ev.response.timing;
       if (t) {
+        const phase=(a,b)=>Number.isFinite(a)&&Number.isFinite(b)&&a>=0&&b>=a?Math.round(b-a):null;
         entry.timings = {
-          queueingMs: t.requestTime >= 0 && t.sendStart >= 0 ? Math.max(0, Math.round(t.dnsStart > 0 ? t.dnsStart : t.sendStart > 0 ? t.sendStart : 0)) : 0,
-          dnsMs: t.dnsEnd >= 0 && t.dnsStart >= 0 ? Math.round(t.dnsEnd - t.dnsStart) : 0,
-          connectMs: t.connectEnd >= 0 && t.connectStart >= 0 ? Math.round(t.connectEnd - t.connectStart) : 0,
-          sslMs: t.sslEnd >= 0 && t.sslStart >= 0 ? Math.round(t.sslEnd - t.sslStart) : 0,
-          sendMs: t.sendEnd >= 0 && t.sendStart >= 0 ? Math.round(t.sendEnd - t.sendStart) : 0,
-          ttfbMs: t.receiveHeadersEnd >= 0 && t.sendEnd >= 0 ? Math.round(t.receiveHeadersEnd - t.sendEnd) : 0,
-          downloadMs: 0,
+          queueingMs:null, dnsMs:phase(t.dnsStart,t.dnsEnd),
+          connectMs:phase(t.connectStart,t.connectEnd), sslMs:phase(t.sslStart,t.sslEnd),
+          sendMs:phase(t.sendStart,t.sendEnd), ttfbMs:phase(t.sendEnd,t.receiveHeadersEnd), downloadMs:null
         };
       }
       if (entry.status >= 400 && consoleEvents.length < 250) {
@@ -337,6 +350,10 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
       }
     });
 
+    cdp.on("Network.responseReceivedExtraInfo", ev=>{const entry=networkMap.get(ev.requestId);if(entry&&ev.statusCode===304){entry.revalidatedStatus=304;entry.status=304;entry.fromCache=true;entry.cacheKind="Revalidated cache";entry.responseHeaders={...entry.responseHeaders,...sanitizeHeaders(ev.headers)};}});
+
+    cdp.on("Network.requestServedFromCache", ev => { const entry=networkMap.get(ev.requestId); if(entry){entry.fromCache=true;entry.cacheKind="Memory/cache";} });
+
     cdp.on("Network.dataReceived", (ev) => {
       const entry = networkMap.get(ev.requestId);
       if (!entry) return;
@@ -346,7 +363,7 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
     cdp.on("Network.loadingFinished", (ev) => {
       const entry = networkMap.get(ev.requestId);
       if (!entry) return;
-      entry.transferSize = Math.max(0, Math.round(ev.encodedDataLength || 0));
+      entry.transferSize = Number.isFinite(ev.encodedDataLength) ? Math.max(0,Math.round(ev.encodedDataLength)) : null;
       const total = typeof ev.timestamp === "number" && typeof entry.tsStart === "number"
         ? Math.max(0, Math.round((ev.timestamp - entry.tsStart) * 1000))
         : null;
@@ -382,6 +399,7 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
       const entry = networkMap.get(ev.requestId);
       if (!entry) return;
       entry.failed = true;
+      entry.durationMs = Number.isFinite(ev.timestamp)&&Number.isFinite(entry.tsStart)?Math.max(0,Math.round((ev.timestamp-entry.tsStart)*1000)):null;
       entry.failureReason = ev.errorText || ev.blockedReason || "Request failed";
       entry.corsError = /cors|origin|access-control/i.test(`${ev.errorText || ""} ${ev.corsErrorStatus?.corsError || ""}`);
       if (ev.corsErrorStatus?.corsError) {
@@ -400,29 +418,14 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
       }
     });
 
-    cdp.on("Network.webSocketCreated", (ev) => {
-      if (networkList.length < 300) {
-        networkList.push({
-          id: ev.requestId,
-          url: scrub(ev.url).slice(0, 500),
-          method: "WS",
-          resourceType: "WebSocket",
-          rawType: "WebSocket",
-          status: 101,
-          mimeType: "websocket",
-          startOffsetMs: recordStartOffset(Date.now() / 1000),
-          durationMs: 0,
-          transferSize: 0,
-          failed: false,
-          failureReason: "",
-          corsError: false,
-          initiator: ev.initiator?.url ? scrub(ev.initiator.url).slice(0, 260) : "",
-          requestHeaders: {},
-          responseHeaders: {},
-          timings: { dnsMs: 0, connectMs: 0, sslMs: 0, ttfbMs: 0, downloadMs: 0 },
-        });
-      }
+    cdp.on("Network.webSocketCreated", ev => {
+      if(networkList.length>=300)return;
+      const entry={id:ev.requestId+":ws",name:"WebSocket",url:scrub(ev.url),method:"GET",resourceType:"WebSocket",rawType:"WebSocket",status:null,startOffsetMs:null,durationMs:null,transferSize:null,resourceSize:null,failed:false,initiator:ev.initiator?.url?scrub(ev.initiator.url):"WebSocket",requestHeaders:{},responseHeaders:{},timings:{}};
+      networkMap.set(ev.requestId,entry);networkList.push(entry);
     });
+    cdp.on("Network.webSocketWillSendHandshakeRequest",ev=>{const entry=networkMap.get(ev.requestId);if(entry){entry.tsStart=ev.timestamp;entry.startOffsetMs=recordStartOffset(ev.timestamp);entry.startedDateTime=Number.isFinite(ev.wallTime)?new Date(ev.wallTime*1000).toISOString():null;entry.requestHeaders=sanitizeHeaders(ev.request?.headers);}});
+    cdp.on("Network.webSocketHandshakeResponseReceived",ev=>{const entry=networkMap.get(ev.requestId);if(entry){entry.status=ev.response.status;entry.statusText=ev.response.statusText;entry.responseHeaders=sanitizeHeaders(ev.response.headers);entry.durationMs=Number.isFinite(entry.tsStart)?Math.max(0,Math.round((ev.timestamp-entry.tsStart)*1000)):null;}});
+    cdp.on("Network.webSocketFrameError",ev=>{const entry=networkMap.get(ev.requestId);if(entry){entry.failed=true;entry.failureReason=scrub(ev.errorMessage);}});
 
     page.on("console", async (msg) => {
       if (consoleEvents.length >= 250) return;

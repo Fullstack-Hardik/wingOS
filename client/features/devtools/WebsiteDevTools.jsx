@@ -50,6 +50,8 @@ export default function WebsiteDevTools({
   onCapture,
   onClearConsole,
   onClearNetwork,
+  onScanNetwork,
+  networkScan,
   onAddManualConsole,
   onImportHar,
   onOpenSource,
@@ -84,7 +86,7 @@ export default function WebsiteDevTools({
           ))}
         </div>
 
-        <div className="row gap wrap">
+        {tab !== "network" && <div className="row gap wrap">
           <select value={device} onChange={(e) => setDevice(e.target.value)} aria-label="Device profile" style={{ width: 112, padding: "4px 7px", fontSize: 11.5 }}>
             <option value="desktop">Desktop</option>
             <option value="mobile">Mobile</option>
@@ -101,13 +103,13 @@ export default function WebsiteDevTools({
           <button type="button" className="btn small" disabled={!project.url || busy} onClick={() => runCapture()}>
             <RefreshCw size={12} /> {busy ? "Working…" : "Capture page"}
           </button>
-        </div>
+        </div>}
       </div>
 
-      <div className="wingDetails">
+      {tab !== "network" && <div className="wingDetails">
         {deep ? <span>Captured {new Date(deep.observedAt).toLocaleString()} · {network.length} requests · {events.length} console messages · {deep.dom?.totalNodes} elements</span>
           : "HTTP records are available without a browser. Import HAR or logs for real telemetry, or try optional browser capture."}
-      </div>
+      </div>}
       {/* ELEMENTS */}
       {tab === "elements" && (
         deep?.dom?.tree ? (
@@ -159,7 +161,9 @@ export default function WebsiteDevTools({
             projectName={project.name}
             busy={busy}
             canCapture={Boolean(project.url)}
-            onCapture={() => runCapture()}
+            onCapture={opts => onCapture?.(opts)}
+            onScan={onScanNetwork}
+            scan={networkScan}
             onClear={onClearNetwork}
             onImportHar={onImportHar}
           />

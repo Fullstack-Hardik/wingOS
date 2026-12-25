@@ -137,6 +137,8 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
   const [lhAudit, setLhAudit] = useState(initial?.lhAudit || null);
   const [sslInfo, setSslInfo] = useState(initial?.sslInfo || null);
   const [network, setNetwork] = useState(initial?.network || []);
+  const [networkScan, setNetworkScan] = useState(initial?.networkScan || null);
+  const [hiddenHttpEvidence, setHiddenHttpEvidence] = useState(initial?.hiddenHttpEvidence || null);
   const [events, setEvents] = useState(initial?.events || []);
   const [code, setCode] = useState(project.initialCode || initial?.code || emptyCode);
   const [monitors, setMonitors] = useState([]);
@@ -182,17 +184,17 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
         `wingos_v4_${project.id}`,
         JSON.stringify({
           target: project.url, page, activity, checkStates,
-          deep: deep && { ...deep, network: deep.network?.slice(-250), console: deep.console?.slice(-80) },
+          deep: deep && { ...deep, network: deep.network?.slice(-500), console: deep.console?.slice(-80) },
           seo,
           sslInfo,
           lhAudit: lhAudit ? { ...lhAudit, categories: lhAudit.categories } : null,
-          network: network.slice(-150),
+          network: network.slice(-500), networkScan, hiddenHttpEvidence,
           events: events.slice(-80),
           code,
         }),
       );
     } catch {}
-  }, [project.id, project.localOnly, activity, page, deep, seo, sslInfo, lhAudit, network, events, code, checkStates]);
+  }, [project.id, project.localOnly, activity, page, deep, seo, sslInfo, lhAudit, network, events, code, checkStates, networkScan, hiddenHttpEvidence]);
 
   const loadReports = useCallback(async () => {
     if (project.localOnly) return;
@@ -312,12 +314,21 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
         throttle,
         disableCache,
       });
-      setDeep(result);
+      const group="browser-"+result.observedAt;
+      const current=(result.network||[]).map(r=>({...r,id:group+":"+r.id,timingGroup:group}));
+      setDeep(prev=>({...result,network:preserve?[...(prev?.network||[]),...current].slice(-600):current}));
       setEvents((prev) => (preserve ? [...prev, ...(result.console || [])].slice(-300) : result.console || []));
       setNotice(`Captured ${result.network.length} requests and ${result.console.length} console events (${device}, ${throttle}).`);
       loadMonitors();
     });
 
+  const runNetworkScan = () => runTask("Scanning page resources", "Sampling declared public resources over HTTP", async () => {
+    if (!project.url) throw Error("Add a URL to this project first.");
+    const result = await analysisJob("network", project.url, {projectId:project.localOnly?undefined:project.id});
+    setNetworkScan(result);
+    const failed=result.rows.filter(r=>r.failed).length;
+    setNotice(`HTTP scan recorded ${result.rows.length} requests · ${failed} failed. Runtime traffic requires HAR or browser capture.`);
+  });
   const [device, setDevice] = useState("desktop");
   const updateStage = stage => setLifecycle({ status: "RUNNING", stage });
   useEffect(() => {
@@ -363,7 +374,8 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
       else if (job.kind === "deep") {
         setDeep(result);
         setEvents(result.console || []);
-      } else setLhAudit(result.audit);
+      } else if(job.kind === "network") setNetworkScan(result);
+      else setLhAudit(result.audit);
       loadMonitors();
       if (job.kind !== "full") setNotice("Analysis restored. Results are ready.");
     });
@@ -392,7 +404,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
     });
 
   // Real derived data
-  const devNetwork = useMemo(() => toNetworkRows(deep?.network || [], network, page), [deep, network, page]);
+  const devNetwork = useMemo(() => toNetworkRows(deep?.network || [], network, hiddenHttpEvidence === page?.observedAt ? null : page, networkScan?.rows || []), [deep, network, page, networkScan, hiddenHttpEvidence]);
 
   const { summary } = useMemo(() => insights(network, events, code), [network, events, code]);
   const audits = useMemo(() => computeAudits(page, network, events), [page, network, events]);
@@ -664,7 +676,9 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
               busy={Boolean(busy)}
               onCapture={runLiveBrowserCapture}
               onClearConsole={() => setEvents([])}
-              onClearNetwork={() => { setNetwork([]); setDeep((d) => (d ? { ...d, network: [] } : d)); }}
+              onClearNetwork={() => { setNetwork([]); setNetworkScan(null); setHiddenHttpEvidence(page?.observedAt || null); setDeep((d) => (d ? { ...d, network: [] } : d)); }}
+              onScanNetwork={runNetworkScan}
+              networkScan={networkScan}
               onImportHar={() => harRef.current?.click()}
               onOpenSource={openFileInEditor}
               onAddManualConsole={(txt) => {
@@ -953,10 +967,12 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
       <input hidden type="file" accept=".har,.json" ref={harRef} onChange={async (e) => {
         const f = e.target.files?.[0]; e.target.value = ""; if (!f) return;
         runTask("Importing HAR", "Parsing HAR entries", async () => {
+          if(f.size>20*1024*1024) throw Error("HAR exceeds 20 MB. Export a smaller capture.");
           const parsed = readReport(await f.text());
           setNetwork((n) => [...n, ...parsed.network.map((x) => ({ ...x, source: parsed.source }))].slice(-500));
           setEvents((ev) => [...ev, ...parsed.events].slice(-300));
           setSection("devtools");
+          setNotice(`Imported ${parsed.network.length} request records.`);
         });
       }} />
       <input hidden type="file" multiple webkitdirectory="" ref={folderRef} onChange={handleFolderScan} />

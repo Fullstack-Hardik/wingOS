@@ -162,13 +162,22 @@ export function requestRow(x) {
   };
 }
 
+// HAR metadata is retained without importing cookies, credentials, or arbitrary bodies.
+const safeHarHeaders = headers => Object.fromEntries((Array.isArray(headers)?headers:[]).slice(0,100).filter(h=>typeof h?.name==="string").map(h=>{
+  const name=h.name.slice(0,80);
+  const publicHeader=/^(accept|accept-encoding|accept-language|cache-control|content-type|content-length|content-encoding|content-range|range|date|expires|last-modified|etag|vary|server|age|connection|transfer-encoding|access-control-allow-origin|strict-transport-security|x-content-type-options|sec-fetch-mode|sec-fetch-dest|sec-fetch-site)$/i.test(name);
+  return [name,publicHeader?String(h.value??"").slice(0,400):"[redacted]"];
+}));
+function harUrl(value) {
+  try { const u=new URL(value); if(!["http:","https:","ws:","wss:"].includes(u.protocol))return ""; u.username="";u.password="";u.search="";u.hash="";return scrub(u.href); }catch{return "";}
+}
 export function readReport(raw) {
   const d = JSON.parse(raw);
   if (Array.isArray(d?.log?.entries)) {
     const entries = d.log.entries.slice(0,500);
     const starts = entries.map(x=>Date.parse(x.startedDateTime)).filter(Number.isFinite);
     const first = starts.length ? Math.min(...starts) : null;
-    const group = "har-" + Date.now();
+    const group = "har-" + Date.now() + "-" + Math.random().toString(36).slice(2,8);
     return {
       network: entries
         .slice(0, 500)
@@ -180,6 +189,15 @@ export function readReport(raw) {
             status: x.response?.status,
             ms: x.time,
             }),
+            url: harUrl(x.request?.url),
+            rawType: typeof x._resourceType==="string"?x._resourceType.slice(0,35):"",
+            mimeType: String(x.response?.content?.mimeType||"").slice(0,100),
+            statusText: scrub(x.response?.statusText||""),
+            initiator: harUrl(x._initiator?.url || x._initiator?.stack?.callFrames?.[0]?.url) || scrub(x._initiator?.type||"HAR import"),
+            requestHeaders: safeHarHeaders(x.request?.headers),
+            responseHeaders: safeHarHeaders(x.response?.headers),
+            queryParams: (Array.isArray(x.request?.queryString)?x.request.queryString:[]).slice(0,30).map(q=>({key:scrub(q.name),value:"[redacted]"})),
+            fromCache: x._fromCache===true||x._fromDiskCache===true||x._fromServiceWorker===true?true:null,
             ...(x.timings ? {timings: Object.fromEntries(
               ["blocked","dns","connect","ssl","send","wait","receive"].filter(k=>Number.isFinite(x.timings[k]) && x.timings[k]>=0).map(k=>[k,Math.round(x.timings[k])])
             )} : {}),

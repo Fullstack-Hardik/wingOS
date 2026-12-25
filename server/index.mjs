@@ -32,6 +32,7 @@ import {
 } from "./integrations.mjs";
 import { runDeepWebsiteInspection, getInspectionQueueStatus } from "./inspector-engine.mjs";
 import { runDeepSeoAnalysis } from "./seo-engine.mjs";
+import { scanNetwork } from "./network-scan.mjs";
 import { runLighthouseAudit, runFullWebsiteAudit } from "./audit-engine.mjs";
 import { inspectSslCertificate } from "./modules/monitoring/ssl-check.mjs";
 import { isAdminUser, getApiHealthInventory, runProviderHealthCheck } from "./modules/health/api-health.mjs";
@@ -918,14 +919,14 @@ const server = createServer(async (req, res) => {
     }
     if (path === "inspect/jobs" && method === "POST") {
       const kind = body?.kind;
-      if (!["deep", "seo", "lighthouse"].includes(kind)) return fail("Invalid analysis type.", 400);
+      if (!["deep", "seo", "lighthouse", "network"].includes(kind)) return fail("Invalid analysis type.", 400);
       if (!(await allow("analysis-job", owner, 12))) return many();
       if (inspectionBusy(owner)) return fail("An analysis is already running or the worker is busy.", 429);
       let url; try { url = target(body?.url); } catch (e) { return fail(e.message, 400); }
       const id = randomUUID(); const job = { owner, created: Date.now(), state: "running" };
       inspectionJobs.set(id, job);
       const options = { device: body?.device === "mobile" ? "mobile" : "desktop", throttle: ["none","fast4g","slow4g","offline"].includes(body?.throttle) ? body.throttle : "none", disableCache: body?.disableCache === true };
-      Promise.resolve().then(() => kind === "deep" ? runDeepWebsiteInspection(url, options) : kind === "seo" ? runDeepSeoAnalysis(url) : runLighthouseAudit(url, { owner, formFactor: options.device })).then(result => { job.result = result; job.state = "done"; }).catch(e => { job.error = kind === "deep" || kind === "lighthouse" ? "Optional browser capture unavailable. Use HTTP analysis or import a HAR/console log." : scrub(String(e.message || "Analysis failed")).slice(0,250); job.state = "failed"; console.error("[analysis]", kind, e.name); });
+      Promise.resolve().then(() => kind === "network" ? scanNetwork(url) : kind === "deep" ? runDeepWebsiteInspection(url, options) : kind === "seo" ? runDeepSeoAnalysis(url) : runLighthouseAudit(url, { owner, formFactor: options.device })).then(result => { job.result = result; job.state = "done"; }).catch(e => { job.error = kind === "deep" || kind === "lighthouse" ? "Optional browser capture unavailable. Use HTTP analysis or import a HAR/console log." : scrub(String(e.message || "Analysis failed")).slice(0,250); job.state = "failed"; console.error("[analysis]", kind, e.name); });
       return sendJson(res, { id, state: "running" }, 202);
     }
 
