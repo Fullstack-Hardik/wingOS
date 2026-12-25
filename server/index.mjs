@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
   database,
@@ -18,12 +19,20 @@ import {
   callRapidApiPostman,
   repoSlug,
   fetchGitHubRepoRoutes,
+  fetchGitHubBranches,
+  fetchGitHubTreeAll,
+  fetchGitHubFileContent,
   askGroqDualAgent,
+  askAiPlanner,
+  askAiExecutor,
   agentHealth,
   searchYouTube,
   getYouTubeVideo,
   getYouTubeDownloadLinks,
 } from "./integrations.mjs";
+import { runDeepWebsiteInspection, getInspectionQueueStatus } from "./inspector-engine.mjs";
+import { runDeepSeoAnalysis } from "./seo-engine.mjs";
+import { buildMonitoringSdkSource, buildIntegrationPrompt, WINGOS_SDK_VERSION } from "./sdk-snippet.mjs";
 import {
   getBrowserEngineStatus,
   startBrowserSession,
@@ -31,7 +40,7 @@ import {
   captureBrowserFrame,
   closeBrowserSession,
 } from "./browser-session.mjs";
-import { target, apiTarget, safeNextPath } from "./inspect-utils.mjs";
+import { target, apiTarget, safeNextPath, scrub } from "./inspect-utils.mjs";
 
 const PORT = Number(process.env.PORT || 4000);
 const HOST = process.env.HOST || (process.env.RENDER ? "0.0.0.0" : "127.0.0.1");
@@ -220,7 +229,62 @@ const server = createServer(async (req, res) => {
   }
 
   if (path === "browser/status" && method === "GET") {
-    return sendJson(res, await getBrowserEngineStatus());
+    return sendJson(res, { ...(await getBrowserEngineStatus()), workerQueue: getInspectionQueueStatus() });
+  }
+
+  // Lightweight Authorized Monitoring SDK
+  if (path === "sdk/wingos-sdk.js" && method === "GET") {
+    res.writeHead(200, {
+      "Content-Type": "application/javascript; charset=utf-8",
+      "Cache-Control": "public, max-age=300",
+      "X-Content-Type-Options": "nosniff",
+      "Access-Control-Allow-Origin": "*",
+    });
+    res.end(buildMonitoringSdkSource());
+    return;
+  }
+
+  // Publicly reachable SDK ingest endpoints authenticated strictly by per-project X-WingOS-Key
+  if ((path === "ingest/heartbeat" || path === "ingest/telemetry") && (method === "POST" || method === "OPTIONS")) {
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    res.setHeader("Access-Control-Allow-Methods", "POST,OPTIONS");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type,X-WingOS-Key");
+    if (method === "OPTIONS") {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    if (!ready) return fail("Service unavailable.", 503);
+    const projectKey = String(req.headers["x-wingos-key"] || "").trim();
+    if (!projectKey || projectKey.length < 16) return fail("Missing or invalid X-WingOS-Key.", 401);
+    try {
+      const db = await database();
+      const conn = await db.connections.verifyToken(projectKey);
+      if (!conn) return fail("Invalid or revoked project telemetry key.", 401);
+      if (!(await db.allow("ingest", conn.projectId, 120))) return many();
+      const payload = await readJsonBody(req, 16384);
+      if (path === "ingest/heartbeat") {
+        await db.connections.recordHeartbeat(conn.tokenHash, {
+          sdkVersion: scrub(payload?.sdkVersion || WINGOS_SDK_VERSION),
+          env: scrub(payload?.env || "production"),
+        });
+        return sendJson(res, { ok: true, status: "Connected", receivedAt: Date.now() });
+      }
+      const ev = {
+        kind: scrub(payload?.kind || "log").slice(0, 24),
+        route: scrub(payload?.route || "").slice(0, 240),
+        status: typeof payload?.status === "number" ? Math.round(payload.status) : null,
+        ms: typeof payload?.ms === "number" && payload.ms >= 0 ? Math.round(payload.ms) : null,
+        message: scrub(payload?.message || "").slice(0, 400),
+        sdkVersion: scrub(payload?.sdkVersion || WINGOS_SDK_VERSION),
+        env: scrub(payload?.env || "production"),
+        appVersion: scrub(payload?.appVersion || "1.0.0"),
+      };
+      await db.connections.recordEvent(conn.tokenHash, ev);
+      return sendJson(res, { ok: true, receivedAt: Date.now() });
+    } catch {
+      return fail("Could not record telemetry.", 400);
+    }
   }
 
   if (path === "session" && method === "GET" && !ready) {
@@ -326,8 +390,9 @@ const server = createServer(async (req, res) => {
 
     if (method === "GET" && path === "history") return sendJson(res,{reports:await db.history(owner)});
     if (method === "GET" && path === "agents") {
-      if (!(await allow("health",owner,10))) return many();
-      return sendJson(res,await agentHealth());
+      if (!(await allow("health", owner, 15))) return many();
+      const force = reqUrl.searchParams.get("force") === "1";
+      return sendJson(res, await agentHealth(force));
     }
     async function githubToken() {
       try {
@@ -544,6 +609,242 @@ const server = createServer(async (req, res) => {
         return sendJson(res, await fetchGitHubRepoRoutes(body?.repo, await githubToken()));
       } catch (e) {
         return fail(e.message || "Could not analyze GitHub repository.", 400);
+      }
+    }
+    if (path === "github/branches" && method === "GET") {
+      if (!(await allow("github-meta", owner, 25))) return many();
+      try {
+        return sendJson(res, await fetchGitHubBranches(reqUrl.searchParams.get("repo") || "", await githubToken()));
+      } catch (e) {
+        return fail(e.message || "Could not list repository branches.", 400);
+      }
+    }
+    if (path === "github/tree" && method === "POST") {
+      if (!(await allow("github-meta", owner, 25))) return many();
+      try {
+        return sendJson(res, await fetchGitHubTreeAll(body?.repo, body?.ref || "HEAD", await githubToken()));
+      } catch (e) {
+        return fail(e.message || "Could not fetch repository file tree.", 400);
+      }
+    }
+    if (path === "github/file" && method === "POST") {
+      if (!(await allow("github-file", owner, 60))) return many();
+      try {
+        return sendJson(res, await fetchGitHubFileContent(body?.repo, body?.path, body?.ref || "HEAD", await githubToken()));
+      } catch (e) {
+        return fail(e.message || "Could not read file content.", 400);
+      }
+    }
+
+    // Deep Website Inspector (Playwright + CDP + axe-core)
+    if (path === "inspect/deep" && method === "POST") {
+      if (!(await allow("deep-inspect", owner, 8))) return many();
+      try {
+        const result = await runDeepWebsiteInspection(target(body?.url));
+        if (body?.projectId && /^[a-f0-9-]{36}$/.test(String(body.projectId))) {
+          const owned = await db.projects.get(owner, body.projectId);
+          if (owned) {
+            await db.monitors.record(owner, owned.id, {
+              available: result.status >= 200 && result.status < 500,
+              httpStatus: result.status,
+              ttfbMs: result.performance?.ttfbMs ?? null,
+              lcpMs: result.performance?.lcpMs ?? null,
+              cls: result.performance?.cls ?? null,
+              seoScore: null,
+              errorCount: (result.console || []).filter((c) => c.kind === "error" || c.kind === "exception").length,
+              source: "deep-inspector",
+            }).catch(() => {});
+          }
+        }
+        return sendJson(res, result);
+      } catch (e) {
+        return fail(e.message || "Deep website inspection failed.", 502);
+      }
+    }
+
+    // Deep Technical SEO Inspector (cheerio + robots.txt + sitemap.xml + broken link probe)
+    if (path === "inspect/seo" && method === "POST") {
+      if (!(await allow("seo-inspect", owner, 15))) return many();
+      try {
+        const result = await runDeepSeoAnalysis(target(body?.url));
+        if (body?.projectId && /^[a-f0-9-]{36}$/.test(String(body.projectId))) {
+          const owned = await db.projects.get(owner, body.projectId);
+          if (owned) {
+            await db.monitors.record(owner, owned.id, {
+              available: result.status >= 200 && result.status < 500,
+              httpStatus: result.status,
+              ttfbMs: result.fetchMs,
+              lcpMs: null,
+              cls: null,
+              seoScore: result.score,
+              errorCount: result.issues.filter((i) => i.severity === "critical" || i.severity === "high").length,
+              source: "seo-inspector",
+            }).catch(() => {});
+          }
+        }
+        return sendJson(res, result);
+      } catch (e) {
+        return fail(e.message || "SEO analysis failed.", 400);
+      }
+    }
+
+    // Authorized Bounded Load Test (strictly capped: max 20 requests, max concurrency 5)
+    if (path === "inspect/load-test" && method === "POST") {
+      if (body?.authorized !== true) return fail("Explicit authorization is required to run a load test.", 400);
+      if (!(await allow("load-test", owner, 6))) return many();
+      const total = Math.max(2, Math.min(20, Number(body?.requests) || 10));
+      const concurrency = Math.max(1, Math.min(5, Number(body?.concurrency) || 3));
+      let safeUrl;
+      try {
+        safeUrl = apiTarget(body?.url);
+      } catch (e) {
+        return fail(e.message || "Invalid target URL.", 400);
+      }
+      const samples = [];
+      let idx = 0;
+      const runStart = performance.now();
+      await Promise.all(
+        Array.from({ length: concurrency }, async () => {
+          while (idx < total) {
+            const cur = ++idx;
+            try {
+              const r = await executeServerApiRequest({ url: safeUrl, method: "GET" });
+              samples.push({ n: cur, status: r.status, ms: r.ms, ok: r.status >= 200 && r.status < 400 });
+            } catch {
+              samples.push({ n: cur, status: 0, ms: 0, ok: false });
+            }
+          }
+        }),
+      );
+      const totalMs = Math.round(performance.now() - runStart);
+      const sorted = samples.map((s) => s.ms).sort((a, b) => a - b);
+      const avgMs = sorted.length ? Math.round(sorted.reduce((a, b) => a + b, 0) / sorted.length) : 0;
+      const p95Ms = sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))] : 0;
+      const okCount = samples.filter((s) => s.ok).length;
+      return sendJson(res, {
+        url: safeUrl,
+        requests: samples.length,
+        concurrency,
+        totalDurationMs: totalMs,
+        successRate: Math.round((okCount / samples.length) * 100),
+        avgMs,
+        p95Ms,
+        minMs: sorted[0] ?? 0,
+        maxMs: sorted.at(-1) ?? 0,
+        samples: samples.sort((a, b) => a.n - b.n),
+        executedAt: Date.now(),
+      });
+    }
+
+    // Dedicated AI Planner & AI Executor Endpoints
+    if (path === "ai/plan" && method === "POST") {
+      if (!providers.ai) return fail("AI Planner is not configured on the server.", 503);
+      if (!(await allow("ai-plan", owner, 20))) return many();
+      try {
+        return sendJson(res, await askAiPlanner(body || {}));
+      } catch (e) {
+        return fail(e.message || "AI Planner failed.", 502);
+      }
+    }
+    if (path === "ai/execute" && method === "POST") {
+      if (!providers.ai) return fail("AI Executor is not configured on the server.", 503);
+      if (!(await allow("ai-exec", owner, 20))) return many();
+      try {
+        return sendJson(res, await askAiExecutor(body || {}));
+      } catch (e) {
+        return fail(e.message || "AI Executor failed.", 502);
+      }
+    }
+
+    // Project Connection (Monitoring SDK), Telemetry & Real Historical Monitors
+    const connMatch = path.match(/^projects\/([a-f0-9-]{36})\/connection$/);
+    if (connMatch && method === "GET") {
+      const project = await db.projects.get(owner, connMatch[1]);
+      if (!project) return fail("Project not found.", 404);
+      const connection = await db.connections.get(owner, project.id);
+      return sendJson(res, {
+        connection,
+        sdkVersion: WINGOS_SDK_VERSION,
+        endpointOrigin: getRequestOrigin(req),
+      });
+    }
+    const tokenMatch = path.match(/^projects\/([a-f0-9-]{36})\/connection\/token$/);
+    if (tokenMatch && method === "POST") {
+      const project = await db.projects.get(owner, tokenMatch[1]);
+      if (!project) return fail("Project not found.", 404);
+      if (!(await allow("token-rotate", owner, 10))) return many();
+      const rawToken = `wos_${randomBytes(24).toString("hex")}`;
+      const connection = await db.connections.rotateToken(owner, project.id, rawToken);
+      return sendJson(res, {
+        token: rawToken, // Returned once upon rotation; only HMAC hash is stored in DB.
+        connection,
+        prompt: buildIntegrationPrompt({
+          framework: body?.framework || "nextjs",
+          projectName: project.name,
+          endpointOrigin: getRequestOrigin(req),
+          envType: project.envType,
+          hasToken: true,
+        }),
+      });
+    }
+    const promptMatch = path.match(/^projects\/([a-f0-9-]{36})\/connection\/prompt$/);
+    if (promptMatch && method === "POST") {
+      const project = await db.projects.get(owner, promptMatch[1]);
+      if (!project) return fail("Project not found.", 404);
+      const connection = await db.connections.get(owner, project.id);
+      return sendJson(res, {
+        prompt: buildIntegrationPrompt({
+          framework: body?.framework || "nextjs",
+          projectName: project.name,
+          endpointOrigin: getRequestOrigin(req),
+          envType: project.envType,
+          hasToken: connection.configured,
+        }),
+      });
+    }
+    const telMatch = path.match(/^projects\/([a-f0-9-]{36})\/telemetry$/);
+    if (telMatch && method === "GET") {
+      const project = await db.projects.get(owner, telMatch[1]);
+      if (!project) return fail("Project not found.", 404);
+      return sendJson(res, { events: await db.telemetry.list(owner, project.id, 80) });
+    }
+    const monMatch = path.match(/^projects\/([a-f0-9-]{36})\/monitors$/);
+    if (monMatch && method === "GET") {
+      const project = await db.projects.get(owner, monMatch[1]);
+      if (!project) return fail("Project not found.", 404);
+      return sendJson(res, { samples: await db.monitors.list(owner, project.id, 60) });
+    }
+    const monCheckMatch = path.match(/^projects\/([a-f0-9-]{36})\/monitors\/check$/);
+    if (monCheckMatch && method === "POST") {
+      const project = await db.projects.get(owner, monCheckMatch[1]);
+      if (!project) return fail("Project not found.", 404);
+      if (!project.url) return fail("Add a URL to this project before running an availability check.", 400);
+      if (!(await allow("monitor-check", owner, 25))) return many();
+      try {
+        const resCheck = await analyzeUrlServer(project.url);
+        const sample = await db.monitors.record(owner, project.id, {
+          available: resCheck.status >= 200 && resCheck.status < 500,
+          httpStatus: resCheck.status,
+          ttfbMs: resCheck.ttfbMs,
+          lcpMs: null,
+          cls: null,
+          seoScore: null,
+          errorCount: resCheck.status >= 400 ? 1 : 0,
+          source: "availability-check",
+        });
+        return sendJson(res, { sample });
+      } catch (e) {
+        const sample = await db.monitors.record(owner, project.id, {
+          available: false,
+          httpStatus: 0,
+          ttfbMs: null,
+          lcpMs: null,
+          cls: null,
+          seoScore: null,
+          errorCount: 1,
+          source: "availability-check",
+        });
+        return sendJson(res, { sample, error: e.message });
       }
     }
 

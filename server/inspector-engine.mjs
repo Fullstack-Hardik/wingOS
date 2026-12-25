@@ -1,0 +1,777 @@
+import { existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { local } from "./db.mjs";
+import { validateOutboundUrl, isPrivateOrReservedIP, isLoopbackHost } from "./net-guard.mjs";
+import { scrub } from "./inspect-utils.mjs";
+
+const require = createRequire(import.meta.url);
+
+// Bounded concurrency queue so heavy Playwright inspections never exhaust server RAM.
+let activeInspections = 0;
+const MAX_CONCURRENT_INSPECTIONS = local ? 2 : 1;
+const REDACTED_HEADER_RE = /^(authorization|cookie|set-cookie|proxy-authorization|x-api-key|x-auth-token|x-wingos-key)$/i;
+
+function sanitizeHeaders(headersObj = {}) {
+  const out = {};
+  for (const [k, v] of Object.entries(headersObj || {})) {
+    const key = String(k).trim();
+    if (!key) continue;
+    out[key] = REDACTED_HEADER_RE.test(key) ? "[redacted]" : scrub(String(v)).slice(0, 300);
+  }
+  return out;
+}
+
+function classifyResourceType(rawType = "", urlStr = "") {
+  const t = String(rawType || "").toLowerCase();
+  if (t === "websocket") return "WebSocket";
+  if (t === "fetch" || t === "xhr") return "Fetch/XHR";
+  if (t === "document") return "Document";
+  if (t === "stylesheet") return "CSS";
+  if (t === "script") return "JavaScript";
+  if (t === "image") return "Images";
+  if (t === "font") return "Fonts";
+  if (t === "media") return "Media";
+  if (/\.(js|mjs|cjs)(\?|$)/i.test(urlStr)) return "JavaScript";
+  if (/\.css(\?|$)/i.test(urlStr)) return "CSS";
+  if (/\.(png|jpe?g|gif|webp|avif|svg|ico)(\?|$)/i.test(urlStr)) return "Images";
+  if (/\.(woff2?|ttf|otf|eot)(\?|$)/i.test(urlStr)) return "Fonts";
+  return "Other";
+}
+
+function loadAxeSource() {
+  try {
+    const axePath = require.resolve("axe-core/axe.min.js");
+    return readFileSync(axePath, "utf8");
+  } catch {
+    return "";
+  }
+}
+
+async function launchInspectorBrowser() {
+  const remoteWs = process.env.BROWSER_WS_ENDPOINT?.trim() || "";
+  const { chromium } = await import("playwright");
+  if (remoteWs) {
+    return { browser: await chromium.connectOverCDP(remoteWs), mode: "remote-cdp" };
+  }
+  const bundled = chromium.executablePath();
+  if (bundled && existsSync(bundled)) {
+    return {
+      browser: await chromium.launch({ headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage"] }),
+      mode: "local-playwright",
+    };
+  }
+  const chromeCandidates = [
+    "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+    "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
+    "/usr/bin/google-chrome",
+    "/usr/bin/chromium",
+    "/usr/bin/chromium-browser",
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  ];
+  if (chromeCandidates.some((p) => existsSync(p))) {
+    return {
+      browser: await chromium.launch({ headless: true, channel: "chrome", args: ["--no-sandbox"] }),
+      mode: "local-chrome",
+    };
+  }
+  const edgeCandidates = [
+    "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
+    "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+  ];
+  if (edgeCandidates.some((p) => existsSync(p))) {
+    return {
+      browser: await chromium.launch({ headless: true, channel: "msedge", args: ["--no-sandbox"] }),
+      mode: "local-edge",
+    };
+  }
+  throw Error("No Chromium/Chrome browser available. Set BROWSER_WS_ENDPOINT or install Chrome.");
+}
+
+function isUrlBlockedForSubrequest(urlStr, allowLoopback) {
+  try {
+    const u = new URL(urlStr);
+    if (!["http:", "https:", "ws:", "wss:", "data:", "blob:"].includes(u.protocol)) return true;
+    if (["data:", "blob:"].includes(u.protocol)) return false;
+    const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    if (!host || host === "metadata.google.internal" || host.endsWith(".internal")) return true;
+    if (isLoopbackHost(host)) return !allowLoopback;
+    if (/^\d+\.\d+\.\d+\.\d+$/.test(host) || host.includes(":")) {
+      return isPrivateOrReservedIP(host);
+    }
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+export function getInspectionQueueStatus() {
+  return { active: activeInspections, maxConcurrent: MAX_CONCURRENT_INSPECTIONS };
+}
+
+/**
+ * Real server-side Chrome DevTools Protocol + Playwright + axe-core website inspector.
+ * Collects DOM tree, styles, network waterfall with timing phases, console events,
+ * application resources (redacted), lab performance metrics, unused JS/CSS estimates,
+ * responsive viewport check, and accessibility violations.
+ */
+export async function runDeepWebsiteInspection(rawUrl, options = {}) {
+  const safeUrl = await validateOutboundUrl(rawUrl, { allowLoopback: local });
+  if (activeInspections >= MAX_CONCURRENT_INSPECTIONS) {
+    throw Error("Browser worker is busy. Wait for the current inspection to finish and retry.");
+  }
+  activeInspections++;
+
+  let browser = null;
+  let context = null;
+  const startedAt = Date.now();
+  const networkMap = new Map();
+  const networkList = [];
+  const consoleEvents = [];
+  const redirects = [];
+
+  try {
+    const launched = await launchInspectorBrowser();
+    browser = launched.browser;
+    context = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+      userAgent: "WingOS-Inspector/2.0 ChromeDevTools",
+      ignoreHTTPSErrors: false,
+      serviceWorkers: "allow",
+    });
+
+    // Block private/metadata IPs on sub-requests too (SSRF protection).
+    await context.route("**/*", (route) => {
+      const reqUrl = route.request().url();
+      if (isUrlBlockedForSubrequest(reqUrl, local)) {
+        return route.abort("blockedbyclient");
+      }
+      return route.continue();
+    });
+
+    const page = await context.newPage();
+    page.setDefaultTimeout(20000);
+
+    // Attach Chrome DevTools Protocol session for real timings, WS, JS/CSS coverage.
+    const cdp = await context.newCDPSession(page);
+    await cdp.send("Network.enable");
+    await cdp.send("Page.enable");
+    await cdp.send("CSS.enable").catch(() => {});
+    await cdp.send("DOM.enable").catch(() => {});
+    await cdp.send("Profiler.enable").catch(() => {});
+    await cdp.send("Profiler.startPreciseCoverage", { callCount: false, detailed: false }).catch(() => {});
+    await cdp.send("CSS.startRuleUsageTracking").catch(() => {});
+
+    // Install real PerformanceObserver hooks before document scripts execute.
+    await page.addInitScript(() => {
+      window.__wingPerf = { lcp: null, cls: 0, fcp: null, longTasks: [], errors: [] };
+      try {
+        new PerformanceObserver((list) => {
+          const entries = list.getEntries();
+          if (entries.length) {
+            const last = entries[entries.length - 1];
+            window.__wingPerf.lcp = {
+              value: Math.round(last.startTime),
+              element: last.element ? last.element.tagName.toLowerCase() + (last.element.id ? "#" + last.element.id : "") : "",
+              url: last.url || "",
+              size: last.size || 0,
+            };
+          }
+        }).observe({ type: "largest-contentful-paint", buffered: true });
+      } catch {}
+      try {
+        new PerformanceObserver((list) => {
+          for (const entry of list.getEntries()) {
+            if (!entry.hadRecentInput) window.__wingPerf.cls += entry.value || 0;
+          }
+        }).observe({ type: "layout-shift", buffered: true });
+      } catch {}
+      try {
+        new PerformanceObserver((list) => {
+          for (const entry of list.getEntries()) {
+            if (entry.name === "first-contentful-paint") {
+              window.__wingPerf.fcp = Math.round(entry.startTime);
+            }
+          }
+        }).observe({ type: "paint", buffered: true });
+      } catch {}
+      try {
+        new PerformanceObserver((list) => {
+          for (const entry of list.getEntries()) {
+            window.__wingPerf.longTasks.push({
+              startTime: Math.round(entry.startTime),
+              duration: Math.round(entry.duration),
+              name: entry.name || "self",
+            });
+          }
+        }).observe({ type: "longtask", buffered: true });
+      } catch {}
+      window.addEventListener("unhandledrejection", (ev) => {
+        window.__wingPerf.errors.push({
+          kind: "rejection",
+          message: String(ev.reason?.message || ev.reason || "Unhandled promise rejection"),
+          stack: String(ev.reason?.stack || "").slice(0, 800),
+        });
+      });
+    });
+
+    const firstTimestampRef = { value: null };
+    const recordStartOffset = (ts) => {
+      if (firstTimestampRef.value === null && typeof ts === "number") firstTimestampRef.value = ts;
+      return firstTimestampRef.value === null ? 0 : Math.max(0, Math.round((ts - firstTimestampRef.value) * 1000));
+    };
+
+    cdp.on("Network.requestWillBeSent", (ev) => {
+      if (ev.redirectResponse) {
+        redirects.push({
+          from: scrub(ev.redirectResponse.url).slice(0, 400),
+          to: scrub(ev.request.url).slice(0, 400),
+          status: ev.redirectResponse.status,
+        });
+      }
+      const startOffsetMs = recordStartOffset(ev.timestamp);
+      const entry = {
+        id: ev.requestId,
+        url: scrub(ev.request.url).slice(0, 600),
+        method: ev.request.method || "GET",
+        resourceType: classifyResourceType(ev.type, ev.request.url),
+        rawType: ev.type || "Other",
+        status: 0,
+        mimeType: "",
+        startOffsetMs,
+        durationMs: null,
+        transferSize: 0,
+        failed: false,
+        failureReason: "",
+        corsError: false,
+        initiator: ev.initiator?.url ? scrub(ev.initiator.url).slice(0, 260) : ev.initiator?.type || "",
+        requestHeaders: sanitizeHeaders(ev.request.headers),
+        responseHeaders: {},
+        timings: { dnsMs: 0, connectMs: 0, sslMs: 0, ttfbMs: 0, downloadMs: 0 },
+        tsStart: ev.timestamp,
+      };
+      networkMap.set(ev.requestId, entry);
+      if (networkList.length < 300) networkList.push(entry);
+    });
+
+    cdp.on("Network.responseReceived", (ev) => {
+      const entry = networkMap.get(ev.requestId);
+      if (!entry) return;
+      entry.status = ev.response.status || 0;
+      entry.mimeType = ev.response.mimeType || "";
+      entry.resourceType = classifyResourceType(ev.type || entry.rawType, ev.response.url);
+      entry.responseHeaders = sanitizeHeaders(ev.response.headers);
+      const t = ev.response.timing;
+      if (t) {
+        entry.timings = {
+          dnsMs: t.dnsEnd >= 0 && t.dnsStart >= 0 ? Math.round(t.dnsEnd - t.dnsStart) : 0,
+          connectMs: t.connectEnd >= 0 && t.connectStart >= 0 ? Math.round(t.connectEnd - t.connectStart) : 0,
+          sslMs: t.sslEnd >= 0 && t.sslStart >= 0 ? Math.round(t.sslEnd - t.sslStart) : 0,
+          ttfbMs: t.receiveHeadersEnd >= 0 && t.sendEnd >= 0 ? Math.round(t.receiveHeadersEnd - t.sendEnd) : 0,
+          downloadMs: 0,
+        };
+      }
+      if (entry.status >= 400 && consoleEvents.length < 180) {
+        consoleEvents.push({
+          kind: "error",
+          source: "network",
+          message: `HTTP ${entry.status} loading ${entry.url}`,
+          url: entry.url,
+          line: null,
+          column: null,
+          stack: "",
+        });
+      }
+    });
+
+    cdp.on("Network.loadingFinished", (ev) => {
+      const entry = networkMap.get(ev.requestId);
+      if (!entry) return;
+      entry.transferSize = Math.max(0, Math.round(ev.encodedDataLength || 0));
+      const total = typeof ev.timestamp === "number" && typeof entry.tsStart === "number"
+        ? Math.max(0, Math.round((ev.timestamp - entry.tsStart) * 1000))
+        : null;
+      entry.durationMs = total;
+      if (total !== null) {
+        const spent = entry.timings.dnsMs + entry.timings.connectMs + entry.timings.ttfbMs;
+        entry.timings.downloadMs = Math.max(0, total - spent);
+      }
+    });
+
+    cdp.on("Network.loadingFailed", (ev) => {
+      const entry = networkMap.get(ev.requestId);
+      if (!entry) return;
+      entry.failed = true;
+      entry.failureReason = ev.errorText || ev.blockedReason || "Request failed";
+      entry.corsError = /cors|origin|access-control/i.test(`${ev.errorText || ""} ${ev.corsErrorStatus?.corsError || ""}`);
+      if (ev.corsErrorStatus?.corsError) {
+        entry.failureReason = `CORS: ${ev.corsErrorStatus.corsError}`;
+      }
+      if (consoleEvents.length < 180) {
+        consoleEvents.push({
+          kind: "error",
+          source: entry.corsError ? "cors" : "network",
+          message: `${entry.failureReason} — ${entry.url}`,
+          url: entry.url,
+          line: null,
+          column: null,
+          stack: "",
+        });
+      }
+    });
+
+    cdp.on("Network.webSocketCreated", (ev) => {
+      if (networkList.length < 300) {
+        networkList.push({
+          id: ev.requestId,
+          url: scrub(ev.url).slice(0, 500),
+          method: "WS",
+          resourceType: "WebSocket",
+          rawType: "WebSocket",
+          status: 101,
+          mimeType: "websocket",
+          startOffsetMs: recordStartOffset(Date.now() / 1000),
+          durationMs: 0,
+          transferSize: 0,
+          failed: false,
+          failureReason: "",
+          corsError: false,
+          initiator: ev.initiator?.url ? scrub(ev.initiator.url).slice(0, 260) : "",
+          requestHeaders: {},
+          responseHeaders: {},
+          timings: { dnsMs: 0, connectMs: 0, sslMs: 0, ttfbMs: 0, downloadMs: 0 },
+        });
+      }
+    });
+
+    page.on("console", (msg) => {
+      if (consoleEvents.length >= 180) return;
+      const loc = msg.location() || {};
+      const type = msg.type();
+      consoleEvents.push({
+        kind: type === "warning" ? "warn" : type === "error" ? "error" : "log",
+        source: "console",
+        message: scrub(msg.text()).slice(0, 800),
+        url: scrub(loc.url || "").slice(0, 400),
+        line: typeof loc.lineNumber === "number" ? loc.lineNumber + 1 : null,
+        column: typeof loc.columnNumber === "number" ? loc.columnNumber + 1 : null,
+        stack: "",
+      });
+    });
+
+    page.on("pageerror", (err) => {
+      if (consoleEvents.length >= 180) return;
+      consoleEvents.push({
+        kind: "exception",
+        source: "runtime",
+        message: scrub(err.message || String(err)).slice(0, 800),
+        url: "",
+        line: null,
+        column: null,
+        stack: scrub(err.stack || "").slice(0, 1000),
+      });
+    });
+
+    const navRes = await page.goto(safeUrl.href, {
+      waitUntil: "networkidle",
+      timeout: 22000,
+    }).catch(async (err) => {
+      // Fall back to domcontentloaded for streaming/polling sites that never settle networkidle.
+      if (/timeout/i.test(err.message || "")) {
+        return page.goto(safeUrl.href, { waitUntil: "domcontentloaded", timeout: 15000 });
+      }
+      throw err;
+    });
+
+    await page.waitForTimeout(800);
+
+    // Collect JS/CSS unused byte estimates from CDP coverage.
+    const jsCoverage = await cdp.send("Profiler.takePreciseCoverage").catch(() => ({ result: [] }));
+    const cssUsage = await cdp.send("CSS.stopRuleUsageTracking").catch(() => ({ ruleUsage: [] }));
+    await cdp.send("Profiler.stopPreciseCoverage").catch(() => {});
+
+    let jsUnusedBytes = 0;
+    let jsTotalBytes = 0;
+    const jsCoverageList = [];
+    for (const script of jsCoverage?.result || []) {
+      let total = 0;
+      let used = 0;
+      const maxEnd = new Map();
+      for (const fn of script.functions || []) {
+        for (const r of fn.ranges || []) {
+          if (r.endOffset > total) total = r.endOffset;
+          if (r.count > 0) {
+            for (let key = r.startOffset; key < r.endOffset; key += 100) {
+              maxEnd.set(key, true);
+            }
+          }
+        }
+      }
+      if (total > 0) {
+        used = Math.min(total, maxEnd.size * 100);
+        const unused = Math.max(0, total - used);
+        jsTotalBytes += total;
+        jsUnusedBytes += unused;
+        if (script.url) {
+          jsCoverageList.push({
+            url: scrub(script.url).slice(0, 260),
+            totalBytes: total,
+            unusedBytes: unused,
+            unusedPct: Math.round((unused / total) * 100),
+          });
+        }
+      }
+    }
+
+    let cssTotalRules = 0;
+    let cssUnusedRules = 0;
+    for (const r of cssUsage?.ruleUsage || []) {
+      cssTotalRules++;
+      if (!r.used) cssUnusedRules++;
+    }
+
+    // Collect DOM tree, element styles, images/links, storage keys, manifest, SW, and performance data.
+    const domAndPerf = await page.evaluate(async () => {
+      const MAX_NODES = 200;
+      let nodeCount = 0;
+      function buildTree(el, depth = 0) {
+        if (!el || el.nodeType !== 1 || nodeCount >= MAX_NODES || depth > 7) return null;
+        nodeCount++;
+        const rect = el.getBoundingClientRect();
+        const cs = window.getComputedStyle(el);
+        const attrs = {};
+        for (const a of Array.from(el.attributes || []).slice(0, 12)) {
+          if (/^(value|password)$/i.test(a.name)) attrs[a.name] = "[redacted]";
+          else attrs[a.name] = String(a.value).slice(0, 180);
+        }
+        const children = [];
+        for (const ch of Array.from(el.children || [])) {
+          const built = buildTree(ch, depth + 1);
+          if (built) children.push(built);
+          if (nodeCount >= MAX_NODES) break;
+        }
+        return {
+          id: `n-${nodeCount}`,
+          tag: el.tagName.toLowerCase(),
+          elId: el.id || "",
+          classes: typeof el.className === "string" ? el.className.trim().split(/\s+/).filter(Boolean).slice(0, 10) : [],
+          attrs,
+          inlineStyle: el.getAttribute("style") ? el.getAttribute("style").slice(0, 220) : "",
+          rect: {
+            width: Math.round(rect.width),
+            height: Math.round(rect.height),
+            top: Math.round(rect.top),
+            left: Math.round(rect.left),
+          },
+          computed: {
+            display: cs.display,
+            position: cs.position,
+            color: cs.color,
+            backgroundColor: cs.backgroundColor,
+            fontSize: cs.fontSize,
+            fontFamily: cs.fontFamily.slice(0, 80),
+            margin: cs.margin,
+            padding: cs.padding,
+          },
+          textPreview: el.children.length === 0 ? (el.textContent || "").trim().slice(0, 120) : "",
+          children,
+        };
+      }
+
+      const stylesheets = Array.from(document.styleSheets || []).slice(0, 25).map((ss) => {
+        let ruleCount = 0;
+        let sampleSelectors = [];
+        try {
+          const rules = Array.from(ss.cssRules || []);
+          ruleCount = rules.length;
+          sampleSelectors = rules.filter((r) => r.selectorText).slice(0, 8).map((r) => r.selectorText.slice(0, 80));
+        } catch {}
+        return {
+          href: ss.href || "(inline <style>)",
+          ruleCount,
+          crossOriginRestricted: ruleCount === 0 && Boolean(ss.href && !ss.href.startsWith(location.origin)),
+          sampleSelectors,
+        };
+      });
+
+      const images = Array.from(document.querySelectorAll("img")).slice(0, 80).map((img) => {
+        const rect = img.getBoundingClientRect();
+        return {
+          src: img.currentSrc || img.getAttribute("src") || "",
+          alt: img.getAttribute("alt"),
+          hasAlt: img.hasAttribute("alt"),
+          naturalWidth: img.naturalWidth,
+          naturalHeight: img.naturalHeight,
+          renderedWidth: Math.round(rect.width),
+          renderedHeight: Math.round(rect.height),
+          loading: img.getAttribute("loading") || "eager",
+          broken: img.complete && img.naturalWidth === 0,
+          oversized: img.naturalWidth > 0 && rect.width > 0 && img.naturalWidth > rect.width * 2,
+        };
+      });
+
+      const links = Array.from(document.querySelectorAll("a[href]")).slice(0, 100).map((a) => ({
+        href: a.getAttribute("href") || "",
+        resolved: a.href || "",
+        text: (a.textContent || "").trim().slice(0, 80),
+        internal: a.href?.startsWith(location.origin) || false,
+        rel: a.getAttribute("rel") || "",
+      }));
+
+      // Application resources: key names & counts ONLY (never expose private storage values!)
+      const localStorageKeys = [];
+      try {
+        for (let i = 0; i < Math.min(localStorage.length, 60); i++) {
+          const k = localStorage.key(i);
+          localStorageKeys.push({ key: k, sizeBytes: (localStorage.getItem(k) || "").length });
+        }
+      } catch {}
+      const sessionStorageKeys = [];
+      try {
+        for (let i = 0; i < Math.min(sessionStorage.length, 60); i++) {
+          const k = sessionStorage.key(i);
+          sessionStorageKeys.push({ key: k, sizeBytes: (sessionStorage.getItem(k) || "").length });
+        }
+      } catch {}
+
+      let serviceWorkers = [];
+      try {
+        if ("serviceWorker" in navigator) {
+          const regs = await navigator.serviceWorker.getRegistrations();
+          serviceWorkers = regs.map((r) => ({ scope: r.scope, active: Boolean(r.active), state: r.active?.state || "none" }));
+        }
+      } catch {}
+
+      let cacheNames = [];
+      try {
+        if ("caches" in window) cacheNames = await caches.keys();
+      } catch {}
+
+      const manifestHref = document.querySelector('link[rel="manifest"]')?.href || "";
+
+      // Real browser Performance APIs
+      const nav = performance.getEntriesByType("navigation")[0];
+      const resources = performance.getEntriesByType("resource").slice(0, 150).map((r) => ({
+        name: r.name,
+        initiatorType: r.initiatorType,
+        startTime: Math.round(r.startTime),
+        duration: Math.round(r.duration),
+        transferSize: Math.round(r.transferSize || 0),
+        encodedBodySize: Math.round(r.encodedBodySize || 0),
+        thirdParty: !r.name.startsWith(location.origin),
+      }));
+
+      const renderBlockingScripts = Array.from(document.querySelectorAll("script[src]"))
+        .filter((s) => !s.defer && !s.async && s.type !== "module")
+        .map((s) => s.src);
+
+      const desktopOverflow = document.documentElement.scrollWidth > window.innerWidth + 2;
+
+      return {
+        title: document.title || "",
+        finalUrl: location.href,
+        origin: location.origin,
+        domTree: buildTree(document.documentElement),
+        totalDomNodes: document.querySelectorAll("*").length,
+        stylesheets,
+        images,
+        links,
+        localStorageKeys,
+        sessionStorageKeys,
+        serviceWorkers,
+        cacheNames,
+        manifestHref,
+        desktopOverflow,
+        renderBlockingScripts,
+        perf: {
+          lcp: window.__wingPerf?.lcp || null,
+          cls: Math.round((window.__wingPerf?.cls || 0) * 1000) / 1000,
+          fcp: window.__wingPerf?.fcp ?? null,
+          ttfb: nav ? Math.round(nav.responseStart - nav.requestStart) : null,
+          domContentLoaded: nav ? Math.round(nav.domContentLoadedEventEnd) : null,
+          loadEvent: nav ? Math.round(nav.loadEventEnd) : null,
+          dns: nav ? Math.round(nav.domainLookupEnd - nav.domainLookupStart) : null,
+          connect: nav ? Math.round(nav.connectEnd - nav.connectStart) : null,
+          longTasks: window.__wingPerf?.longTasks || [],
+          tbt: (window.__wingPerf?.longTasks || []).reduce((sum, t) => sum + Math.max(0, t.duration - 50), 0),
+          extraErrors: window.__wingPerf?.errors || [],
+        },
+        resources,
+        htmlSource: document.documentElement.outerHTML.slice(0, 220000),
+      };
+    });
+
+    // Append any captured unhandledrejection errors
+    for (const err of domAndPerf.perf.extraErrors || []) {
+      consoleEvents.push({
+        kind: "rejection",
+        source: "runtime",
+        message: scrub(err.message).slice(0, 800),
+        url: domAndPerf.finalUrl,
+        line: null,
+        column: null,
+        stack: scrub(err.stack || "").slice(0, 900),
+      });
+    }
+
+    // Run axe-core real accessibility checks inside the live DOM.
+    let accessibility = { available: false, violations: [], passesCount: 0 };
+    const axeSource = loadAxeSource();
+    if (axeSource) {
+      try {
+        await page.addScriptTag({ content: axeSource });
+        const axeResult = await page.evaluate(async () => {
+          const res = await window.axe.run(document, { resultTypes: ["violations", "passes"] });
+          return {
+            violations: res.violations.slice(0, 25).map((v) => ({
+              id: v.id,
+              impact: v.impact || "moderate",
+              help: v.help,
+              description: v.description,
+              helpUrl: v.helpUrl,
+              nodesCount: v.nodes.length,
+              samples: v.nodes.slice(0, 3).map((n) => ({
+                target: (n.target || []).join(" "),
+                html: String(n.html || "").slice(0, 180),
+              })),
+            })),
+            passesCount: res.passes.length,
+          };
+        });
+        accessibility = { available: true, ...axeResult };
+      } catch (e) {
+        accessibility = { available: false, error: e.message, violations: [], passesCount: 0 };
+      }
+    }
+
+    // Mobile responsive check (390x844)
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForTimeout(250);
+    const mobileCheck = await page.evaluate(() => ({
+      width: window.innerWidth,
+      scrollWidth: document.documentElement.scrollWidth,
+      horizontalOverflow: document.documentElement.scrollWidth > window.innerWidth + 2,
+      hasViewportMeta: Boolean(document.querySelector('meta[name="viewport"]')),
+    }));
+
+    // Cookies metadata only (no raw cookie values!)
+    const rawCookies = await context.cookies().catch(() => []);
+    const cookies = rawCookies.slice(0, 60).map((c) => ({
+      name: c.name,
+      domain: c.domain,
+      path: c.path,
+      httpOnly: Boolean(c.httpOnly),
+      secure: Boolean(c.secure),
+      sameSite: c.sameSite || "Lax",
+      valueLength: (c.value || "").length,
+    }));
+
+    // Compute third-party impact summary
+    const thirdPartyResources = (domAndPerf.resources || []).filter((r) => r.thirdParty);
+    const thirdPartyBytes = thirdPartyResources.reduce((s, r) => s + (r.transferSize || 0), 0);
+    const totalTransferBytes = networkList.reduce((s, r) => s + (r.transferSize || 0), 0);
+
+    // Strip internal tsStart fields before returning
+    const cleanNetwork = networkList.map(({ tsStart, ...rest }) => rest);
+
+    return {
+      mode: launched.mode,
+      measurementType: "laboratory",
+      observedAt: Date.now(),
+      durationMs: Date.now() - startedAt,
+      url: safeUrl.href,
+      finalUrl: domAndPerf.finalUrl,
+      status: navRes?.status() || 0,
+      title: domAndPerf.title,
+      redirects,
+      responsive: {
+        desktop: { width: 1440, horizontalOverflow: domAndPerf.desktopOverflow },
+        mobile: mobileCheck,
+      },
+      dom: {
+        totalNodes: domAndPerf.totalDomNodes,
+        tree: domAndPerf.domTree,
+        truncated: domAndPerf.totalDomNodes > 200,
+      },
+      styles: {
+        stylesheets: domAndPerf.stylesheets,
+      },
+      images: {
+        total: domAndPerf.images.length,
+        broken: domAndPerf.images.filter((i) => i.broken),
+        missingAlt: domAndPerf.images.filter((i) => !i.hasAlt),
+        oversized: domAndPerf.images.filter((i) => i.oversized),
+        list: domAndPerf.images,
+      },
+      links: {
+        total: domAndPerf.links.length,
+        internal: domAndPerf.links.filter((l) => l.internal).length,
+        external: domAndPerf.links.filter((l) => !l.internal).length,
+        list: domAndPerf.links.slice(0, 60),
+      },
+      network: cleanNetwork,
+      console: consoleEvents,
+      resources: {
+        cookies,
+        localStorage: domAndPerf.localStorageKeys,
+        sessionStorage: domAndPerf.sessionStorageKeys,
+        serviceWorkers: domAndPerf.serviceWorkers,
+        caches: domAndPerf.cacheNames,
+        manifestHref: domAndPerf.manifestHref,
+      },
+      performance: {
+        measurementType: "laboratory",
+        lcpMs: domAndPerf.perf.lcp?.value ?? null,
+        lcpDetail: domAndPerf.perf.lcp || null,
+        cls: domAndPerf.perf.cls,
+        fcpMs: domAndPerf.perf.fcp,
+        ttfbMs: domAndPerf.perf.ttfb,
+        tbtMs: domAndPerf.perf.tbt,
+        domContentLoadedMs: domAndPerf.perf.domContentLoaded,
+        loadEventMs: domAndPerf.perf.loadEvent,
+        speedIndexEstimateMs: domAndPerf.perf.fcp && domAndPerf.perf.lcp?.value
+          ? Math.round((domAndPerf.perf.fcp + domAndPerf.perf.lcp.value) / 2)
+          : null,
+        inpMs: null, // Explicitly unavailable without real user interaction or CrUX field data.
+        longTasks: domAndPerf.perf.longTasks,
+        renderBlockingScripts: domAndPerf.renderBlockingScripts,
+        jsExecutionTimeMs: Math.round(
+          domAndPerf.perf.longTasks.reduce((s, t) => s + t.duration, 0),
+        ),
+        unusedJs: {
+          totalBytes: jsTotalBytes,
+          unusedBytes: jsUnusedBytes,
+          unusedPct: jsTotalBytes ? Math.round((jsUnusedBytes / jsTotalBytes) * 100) : null,
+          files: jsCoverageList.sort((a, b) => b.unusedBytes - a.unusedBytes).slice(0, 12),
+        },
+        unusedCss: {
+          totalRules: cssTotalRules,
+          unusedRules: cssUnusedRules,
+          unusedPct: cssTotalRules ? Math.round((cssUnusedRules / cssTotalRules) * 100) : null,
+        },
+        thirdParty: {
+          count: thirdPartyResources.length,
+          transferBytes: thirdPartyBytes,
+          topHosts: Object.entries(
+            thirdPartyResources.reduce((acc, r) => {
+              try {
+                const h = new URL(r.name).host;
+                acc[h] = (acc[h] || 0) + (r.transferSize || 0);
+              } catch {}
+              return acc;
+            }, {}),
+          )
+            .sort((a, b) => b[1] - a[1])
+            .slice(0, 8)
+            .map(([host, bytes]) => ({ host, bytes })),
+        },
+        totalTransferBytes,
+        resourceTimings: domAndPerf.resources.slice(0, 80),
+      },
+      accessibility,
+    };
+  } finally {
+    await context?.close().catch(() => {});
+    await browser?.close().catch(() => {});
+    activeInspections = Math.max(0, activeInspections - 1);
+  }
+}

@@ -1,7 +1,10 @@
 "use client";
 import { useState, useEffect, useRef } from "react";
 import {
-  ArrowRight,
+  LayoutDashboard,
+  Layers,
+  Compass,
+  Settings,
   Plus,
   Box,
   Trash2,
@@ -11,19 +14,38 @@ import {
   Search,
   FolderCode,
   FolderOpen,
+  ArrowRight,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Sun,
+  Moon,
+  LogOut,
+  MonitorPlay,
+  Newspaper,
+  Sparkles,
+  RefreshCw,
 } from "lucide-react";
-import { Backdrop } from "../../components/Brand";
-import { TopNav } from "../../components/TopNav";
-import { Agents, Plot } from "../../components/Diagnostics";
+import { Brand } from "../../components/Brand";
+import { Plot } from "../../components/Diagnostics";
+import { useTheme } from "../../components/ThemeProvider";
 import { api } from "../../lib/api.mjs";
 import { target } from "../../lib/inspect.mjs";
 import { fromFolder } from "../../lib/source.mjs";
-import { Spotlight } from "../../components/Spotlight";
 import Workspace from "../../components/Workspace";
 
 const dayKey = (d) => new Date(d).toDateString();
 
-export default function ProjectsPage() {
+const MAIN_NAV = [
+  { id: "overview", label: "Overview", icon: LayoutDashboard },
+  { id: "projects", label: "Projects", icon: Layers },
+  { id: "tools", label: "Other Tools", icon: Compass },
+  { id: "settings", label: "Settings", icon: Settings },
+];
+
+export default function WorkspaceHubPage() {
+  const { theme, toggleTheme } = useTheme();
+  const [nav, setNav] = useState("overview");
+  const [sidebarOpen, setSidebarOpen] = useState(true);
   const [data, setData] = useState(null);
   const [reports, setReports] = useState([]);
   const [active, setActive] = useState(null);
@@ -37,6 +59,13 @@ export default function ProjectsPage() {
   const [repos, setRepos] = useState(null);
   const [repoFilter, setRepoFilter] = useState("");
   const [mode, setMode] = useState("");
+
+  // Settings & Tools state
+  const [aiHealth, setAiHealth] = useState(null);
+  const [browserStatus, setBrowserStatus] = useState(null);
+  const [newsArticles, setNewsArticles] = useState([]);
+  const [newsBusy, setNewsBusy] = useState(false);
+
   const modal = useRef(null);
   const folderRef = useRef(null);
 
@@ -44,6 +73,15 @@ export default function ProjectsPage() {
     api("history")
       .then((x) => setReports(x.reports || []))
       .catch(() => {});
+
+  const refreshHealth = (force = false) => {
+    api(`agents${force ? "?force=1" : ""}`)
+      .then(setAiHealth)
+      .catch(() => setAiHealth({ planner: "Unavailable", executor: "Unavailable" }));
+    api("browser/status")
+      .then(setBrowserStatus)
+      .catch(() => setBrowserStatus({ available: false, label: "Unavailable" }));
+  };
 
   useEffect(() => {
     const params = new URLSearchParams(location.search);
@@ -74,6 +112,7 @@ export default function ProjectsPage() {
         }
       });
     loadHistory();
+    refreshHealth(false);
   }, []);
 
   useEffect(() => {
@@ -229,6 +268,18 @@ export default function ProjectsPage() {
     });
   }
 
+  async function loadNews() {
+    setNewsBusy(true);
+    try {
+      const res = await api("news?q=technology&limit=6");
+      setNewsArticles(res.articles || []);
+    } catch (e) {
+      setMsg(e.message);
+    } finally {
+      setNewsBusy(false);
+    }
+  }
+
   if (active && data) {
     return (
       <Workspace
@@ -264,277 +315,404 @@ export default function ProjectsPage() {
       value: reports.filter((r) => dayKey(r.created) === dayKey(d)).length,
     };
   });
-  const totalMetric = (key) =>
-    reports.reduce((n, r) => n + (Number(r.summary?.[key]) || 0), 0);
+  const totalMetric = (key) => reports.reduce((n, r) => n + (Number(r.summary?.[key]) || 0), 0);
 
   return (
-    <main className="projectList">
-      <Backdrop />
-      <TopNav active="studio" user={data?.user} right={data ? <Agents /> : null} />
-
-      <section className="projectPanel">
-        {msg && !modal.current?.open && (
-          <div className="alert" role="alert">
-            {msg}
-          </div>
-        )}
-
-        {!data ? (
-          <p className="dim">{msg ? "" : "Opening your WingOS Studio…"}</p>
-        ) : (
-          <>
-            <div className="row spread gap stack">
-              <div>
-                <div className="label">
-                  <Box size={15} /> WingOS Debug Studio
-                </div>
-                <h1>Projects</h1>
-              </div>
-              <div className="row gap wrap">
-                <button
-                  className="btn secondary"
-                  disabled={busy}
-                  onClick={() => folderRef.current?.click()}
-                >
-                  <FolderOpen size={17} /> Inspect folder
-                </button>
-                <button className="btn secondary" onClick={() => openModal("repo")}>
-                  <FolderCode size={17} /> Import repo
-                </button>
-                <button className="btn" onClick={() => openModal("new")}>
-                  <Plus size={17} /> Add project
-                </button>
-              </div>
+    <main className={"wsShell " + (sidebarOpen ? "" : "is-collapsed")}>
+      <header className="workHeader">
+        <button
+          type="button"
+          className="icon"
+          onClick={() => setSidebarOpen((o) => !o)}
+          aria-label="Toggle sidebar"
+        >
+          {sidebarOpen ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />}
+        </button>
+        <Brand />
+        <div className="row gap push">
+          {aiHealth && (
+            <div className="agentLine wideOnly">
+              <span>
+                <i data-state={aiHealth.planner} /> Planner <small>{aiHealth.planner}</small>
+              </span>
+              <span>
+                <i data-state={aiHealth.executor || aiHealth.manager} /> Executor{" "}
+                <small>{aiHealth.executor || aiHealth.manager}</small>
+              </span>
             </div>
+          )}
+          <button type="button" className="icon" onClick={toggleTheme} aria-label="Toggle theme">
+            {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
+          </button>
+          {data?.user && (
+            <div className="userChip">
+              {data.user.image ? (
+                <img src={data.user.image} alt="" className="avatar" />
+              ) : (
+                <span className="avatarFallback">
+                  {(data.user.name || data.user.email || "U")[0].toUpperCase()}
+                </span>
+              )}
+              <span className="userMeta wideOnly">
+                <strong>{data.user.name || "Developer"}</strong>
+                <small>{data.user.email}</small>
+              </span>
+            </div>
+          )}
+        </div>
+      </header>
 
-            <form
-              className="urlLine"
-              onSubmit={(e) => {
-                e.preventDefault();
-                openModal("url");
-              }}
+      <div className="wsBody">
+        <aside className="wsSidebar" aria-label="Main navigation">
+          {MAIN_NAV.map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              type="button"
+              className={"wsNavItem " + (nav === id ? "active" : "")}
+              onClick={() => setNav(id)}
             >
-              <Globe size={18} />
-              <input
-                aria-label="Website URL"
-                value={urlInput}
-                onChange={(e) => setUrlInput(e.target.value)}
-                maxLength={1800}
-                placeholder="Quick inspect: enter an HTTPS or localhost URL…"
-                required
-              />
-              <button disabled={busy}>
-                Analyze <ArrowRight size={15} />
-              </button>
-            </form>
+              <Icon size={16} />
+              <span className="wsNavLabel">{label}</span>
+            </button>
+          ))}
+        </aside>
 
-            {projects.length > 0 && (
-              <>
-                <div className="projectFilters row spread gap stack">
-                  <div className="searchBox">
-                    <Search size={15} className="dim" />
-                    <input
-                      placeholder="Search projects, URLs, or repos…"
-                      value={filterText}
-                      onChange={(e) => setFilterText(e.target.value)}
-                    />
-                  </div>
-                  <div className="row gap wrap">
-                    {["all", "local", "staging", "production"].map((env) => (
-                      <button
-                        key={env}
-                        className={"pillBtn " + (envFilter === env ? "active" : "")}
-                        onClick={() => setEnvFilter(env)}
-                      >
-                        {env === "all" ? "All" : env}
+        <section className="wsContent flow">
+          {msg && !modal.current?.open && (
+            <div className="alert" role="alert">{msg}</div>
+          )}
+
+          {!data ? (
+            <div className="surface pad dim">Loading your WingOS workspace…</div>
+          ) : (
+            <>
+              {/* OVERVIEW */}
+              {nav === "overview" && (
+                <div className="flow">
+                  <div className="row spread wrap gap">
+                    <div>
+                      <h1>Overview</h1>
+                      <p className="hint" style={{ marginTop: 2 }}>
+                        Select a project to inspect DOM, network waterfall, Core Web Vitals, SEO, source code, and SDK monitoring.
+                      </p>
+                    </div>
+                    <div className="row gap">
+                      <button type="button" className="btn small secondary" onClick={() => folderRef.current?.click()}>
+                        <FolderOpen size={15} /> Inspect Folder
                       </button>
+                      <button type="button" className="btn small" onClick={() => openModal("new")}>
+                        <Plus size={15} /> New Project
+                      </button>
+                    </div>
+                  </div>
+
+                  <form
+                    className="urlLine"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      openModal("url");
+                    }}
+                  >
+                    <Globe size={18} />
+                    <input
+                      aria-label="Website URL"
+                      value={urlInput}
+                      onChange={(e) => setUrlInput(e.target.value)}
+                      maxLength={1800}
+                      placeholder="Quick inspect: enter an HTTPS or localhost URL…"
+                      required
+                    />
+                    <button type="submit" disabled={busy}>
+                      Analyze <ArrowRight size={15} />
+                    </button>
+                  </form>
+
+                  <div className="steps">
+                    {[
+                      ["Projects", projects.length],
+                      ["Saved Reports", reports.length],
+                      ["Recorded Requests", totalMetric("requests")],
+                      ["Failed Requests", totalMetric("failed")],
+                    ].map(([k, v]) => (
+                      <div key={k}>
+                        <small>{k}</small>
+                        <strong>{v}</strong>
+                      </div>
+                    ))}
+                  </div>
+
+                  {reports.length > 0 && (
+                    <div className="plotPair">
+                      <Plot
+                        title="Saved reports"
+                        unit="7 days"
+                        rows={days}
+                        empty={!days.some((d) => d.value) ? "No reports saved this week." : ""}
+                      />
+                      <Plot
+                        title="Request failures"
+                        unit="latest reports"
+                        rows={reports.slice(0, 8).reverse().map((r, i) => ({
+                          label: i + 1,
+                          detail: r.label,
+                          value: Number(r.summary?.failed) || 0,
+                          bad: true,
+                        }))}
+                        empty=""
+                      />
+                    </div>
+                  )}
+
+                  <div className="row spread">
+                    <h2>Recent Projects</h2>
+                    <button type="button" className="textLink" onClick={() => setNav("projects")}>
+                      View all ({projects.length}) <ArrowRight size={14} />
+                    </button>
+                  </div>
+
+                  {projects.length ? (
+                    <div className="libraryGrid">
+                      {projects.slice(0, 4).map((p) => (
+                        <article key={p.id}>
+                          <button type="button" className="openProject" onClick={() => enterProject(p)}>
+                            <div className="row gap">
+                              <Box className="orange" size={20} />
+                              <span className={"envBadge " + (p.envType || "local")}>{p.envType || "local"}</span>
+                            </div>
+                            <h3>{p.name}</h3>
+                            {p.url && <p className="mono dim">{p.url}</p>}
+                            {p.repo && <p className="mono dim" style={{ fontSize: 11 }}>{p.repo}</p>}
+                            <span className="textLink">Open workspace <ArrowRight size={14} /></span>
+                          </button>
+                        </article>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="empty">
+                      <Globe size={34} className="orange" />
+                      <h2>Create your first project</h2>
+                      <p>Attach a URL, GitHub repository, or local folder to run real inspections.</p>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* PROJECTS */}
+              {nav === "projects" && (
+                <div className="flow">
+                  <div className="row spread wrap gap">
+                    <h1>Projects</h1>
+                    <div className="row gap wrap">
+                      <button type="button" className="btn small secondary" onClick={() => folderRef.current?.click()}>
+                        <FolderOpen size={15} /> Inspect Folder
+                      </button>
+                      <button type="button" className="btn small secondary" onClick={() => openModal("repo")}>
+                        <FolderCode size={15} /> Import Repo
+                      </button>
+                      <button type="button" className="btn small" onClick={() => openModal("new")}>
+                        <Plus size={15} /> Add Project
+                      </button>
+                    </div>
+                  </div>
+
+                  {projects.length > 0 && (
+                    <>
+                      <div className="projectFilters row spread gap wrap">
+                        <div className="searchBox">
+                          <Search size={15} className="dim" />
+                          <input
+                            placeholder="Search projects, URLs, or repos…"
+                            value={filterText}
+                            onChange={(e) => setFilterText(e.target.value)}
+                          />
+                        </div>
+                        <div className="row gap wrap">
+                          {["all", "local", "staging", "production"].map((env) => (
+                            <button
+                              key={env}
+                              type="button"
+                              className={"pillBtn " + (envFilter === env ? "active" : "")}
+                              onClick={() => setEnvFilter(env)}
+                            >
+                              {env === "all" ? "All" : env}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      {searchMeta && (
+                        <div className="row spread wrap gap mono dim" style={{ fontSize: 11 }}>
+                          <span>
+                            {filtered.length} project{filtered.length === 1 ? "" : "s"}
+                            {searchMeta.reports?.length ? ` · ${searchMeta.reports.length} matching report(s)` : ""}
+                          </span>
+                          <span>
+                            {typeof searchMeta.timingMs === "number" ? `${searchMeta.timingMs} ms` : ""}
+                            {searchMeta.usesIndex ? " · Indexed query" : ""}
+                          </span>
+                        </div>
+                      )}
+                    </>
+                  )}
+
+                  <div className="libraryGrid">
+                    {filtered.map((p) => (
+                      <article key={p.id}>
+                        <button type="button" className="openProject" onClick={() => enterProject(p)}>
+                          <div className="row gap">
+                            <Box className="orange" size={20} />
+                            <span className={"envBadge " + (p.envType || "local")}>{p.envType || "local"}</span>
+                          </div>
+                          <h3>{p.name}</h3>
+                          {p.url && <p className="mono dim">{p.url}</p>}
+                          {p.repo && <p className="mono dim" style={{ fontSize: 11 }}>{p.repo}</p>}
+                          <span className="textLink">Open workspace <ArrowRight size={14} /></span>
+                        </button>
+                        <div className="cardActions">
+                          <button type="button" className="icon" aria-label={`Edit ${p.name}`} onClick={() => openModal("edit", p)}>
+                            <Pencil size={14} />
+                          </button>
+                          <button type="button" className="icon" aria-label={`Delete ${p.name}`} onClick={() => remove(p)}>
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+                      </article>
                     ))}
                   </div>
                 </div>
-                {searchMeta && (
-                  <div className="row spread wrap gap mono dim" style={{ fontSize: 11, marginTop: 8 }}>
-                    <span>
-                      {filtered.length} matching project{filtered.length === 1 ? "" : "s"}
-                      {searchMeta.reports?.length
-                        ? ` · ${searchMeta.reports.length} matching report${searchMeta.reports.length === 1 ? "" : "s"}`
-                        : ""}
-                    </span>
-                    <span>
-                      {typeof searchMeta.timingMs === "number" ? `${searchMeta.timingMs} ms` : ""}
-                      {searchMeta.usesIndex ? " · Indexed query" : ""}
-                    </span>
+              )}
+
+              {/* OTHER TOOLS */}
+              {nav === "tools" && (
+                <div className="flow">
+                  <div>
+                    <h1>Other Tools</h1>
+                    <p className="hint">Independent utility branches separated from the main project debugging dashboard.</p>
                   </div>
-                )}
-              </>
-            )}
+                  <div className="branchCards">
+                    <a href="/browser" className="surface branchCard">
+                      <Compass size={26} className="orange" />
+                      <h3>Fullscreen Browser</h3>
+                      <p>Google Programmable Search paired with live Chromium streaming (no iframe for websites), suggestions, history, and AI chat.</p>
+                      <span className="textLink">Open Browser <ArrowRight size={15} /></span>
+                    </a>
+                    <a href="/youtube" className="surface branchCard">
+                      <MonitorPlay size={26} className="orange" />
+                      <h3>YouTube Hub</h3>
+                      <p>Search embeddable tutorials and videos, watch in theater mode, manage a persistent watch queue, and run configured downloads.</p>
+                      <span className="textLink">Open YouTube Hub <ArrowRight size={15} /></span>
+                    </a>
+                  </div>
 
-            {!projects.length ? (
-              <div className="empty">
-                <Globe size={38} className="orange" />
-                <h2>Start with a URL, GitHub repo, or local folder</h2>
-                <p>Inspect a running app or map routes in code. You can attach multiple sources to one project.</p>
-              </div>
-            ) : !filtered.length ? (
-              <p className="hint" style={{ marginTop: 24 }}>
-                No projects match your current filter.
-              </p>
-            ) : (
-              <div className="libraryGrid">
-                {filtered.map((p) => (
-                  <article key={p.id}>
-                    <Spotlight size={320} />
-                    <button className="openProject" onClick={() => enterProject(p)}>
-                      <div className="row gap">
-                        <Box className="orange" size={22} />
-                        <span className={"envBadge " + (p.envType || "local")}>
-                          {p.envType || "local"}
-                        </span>
-                      </div>
-                      <h3>{p.name}</h3>
-                      {p.url && <p className="mono dim">{p.url}</p>}
-                      {p.repo && <p className="mono dim" style={{ fontSize: 11 }}>{p.repo}</p>}
-                      <span className="textLink">
-                        Open studio <ArrowRight size={15} />
-                      </span>
-                    </button>
-                    <div className="cardActions">
-                      <button
-                        className="icon"
-                        aria-label={`Edit ${p.name}`}
-                        onClick={() => openModal("edit", p)}
-                      >
-                        <Pencil size={15} />
-                      </button>
-                      <button
-                        className="icon"
-                        aria-label={`Delete ${p.name}`}
-                        onClick={() => remove(p)}
-                      >
-                        <Trash2 size={15} />
+                  <section className="surface pad flow">
+                    <div className="row spread">
+                      <h3 className="row gap"><Newspaper size={16} className="orange" /> Tech &amp; World News Feed</h3>
+                      <button type="button" className="btn small secondary" disabled={newsBusy || !data.providers?.news} onClick={loadNews}>
+                        {newsBusy ? "Loading…" : "Fetch Latest News"}
                       </button>
                     </div>
-                  </article>
-                ))}
-              </div>
-            )}
-
-            {reports.length > 0 && (
-              <details className="flow" style={{ marginTop: 28 }}>
-                <summary className="label" style={{ cursor: "pointer" }}>
-                  Recent Workspace Activity ({reports.length} saved reports · {totalMetric("failed")} failed reqs)
-                </summary>
-                <div className="steps" style={{ marginTop: 14 }}>
-                  {[
-                    ["Projects", projects.length],
-                    ["Reports", reports.length],
-                    ["Recorded requests", totalMetric("requests")],
-                    ["Failed requests", totalMetric("failed")],
-                  ].map(([k, v]) => (
-                    <div key={k}>
-                      <small>{k}</small>
-                      <strong>{v}</strong>
-                    </div>
-                  ))}
-                </div>
-                <div className="plotPair">
-                  <Plot
-                    title="Saved reports"
-                    unit="7 days"
-                    rows={days}
-                    empty={!days.some((d) => d.value) ? "No reports saved this week." : ""}
-                  />
-                  <Plot
-                    title="Request failures"
-                    unit="latest reports"
-                    rows={reports
-                      .slice(0, 8)
-                      .reverse()
-                      .map((r, i) => ({
-                        label: i + 1,
-                        detail: r.label,
-                        value: Number(r.summary?.failed) || 0,
-                        bad: true,
-                      }))}
-                    empty=""
-                  />
-                </div>
-                <div className="sheet">
-                  {reports.slice(0, 12).map((r) => {
-                    const parent = projects.find((p) => p.id === r.projectId);
-                    return (
-                      <div key={r.id}>
-                        <button
-                          className="itemName"
-                          disabled={!parent}
-                          onClick={() => enterProject(parent, "Overview", r.id)}
-                        >
-                          <strong>{r.label}</strong>
-                          <small>
-                            {parent?.name || "Deleted"} · {new Date(r.created).toLocaleString()}
-                          </small>
-                        </button>
-                        <span className="mono dim">{r.summary?.failed || 0} failed</span>
-                        <ArrowRight size={15} />
+                    {newsArticles.length > 0 ? (
+                      <div className="newsMiniList">
+                        {newsArticles.map((a, i) => (
+                          <a key={i} href={a.link} target="_blank" rel="noreferrer" className="newsMiniItem">
+                            <strong>{a.title}</strong>
+                            <span className="mono dim">{a.source}</span>
+                          </a>
+                        ))}
                       </div>
-                    );
-                  })}
+                    ) : (
+                      <p className="hint">Fetch live headlines on demand (server-side proxy; no keys exposed).</p>
+                    )}
+                  </section>
                 </div>
-              </details>
-            )}
-          </>
-        )}
-      </section>
+              )}
 
-      <input
-        hidden
-        ref={folderRef}
-        type="file"
-        multiple
-        webkitdirectory=""
-        onChange={importLocalFolder}
-      />
+              {/* SETTINGS */}
+              {nav === "settings" && (
+                <div className="flow">
+                  <h1>Settings</h1>
+                  <div className="twoColCharts">
+                    <section className="surface pad flow">
+                      <h3>Appearance</h3>
+                      <p className="hint">Switch between dark developer workspace and clean light mode.</p>
+                      <button type="button" className="btn small secondary" onClick={toggleTheme} style={{ width: "fit-content" }}>
+                        {theme === "dark" ? <Sun size={14} /> : <Moon size={14} />}
+                        Switch to {theme === "dark" ? "Light" : "Dark"} Theme
+                      </button>
+                    </section>
+
+                    <section className="surface pad flow">
+                      <h3>Account</h3>
+                      <p className="mono">{data.user?.name} ({data.user?.email})</p>
+                      <button
+                        type="button"
+                        className="btn small secondary"
+                        style={{ width: "fit-content" }}
+                        onClick={async () => {
+                          await api("auth/sign-out", {});
+                          location.replace("/");
+                        }}
+                      >
+                        <LogOut size={14} /> Sign Out
+                      </button>
+                    </section>
+                  </div>
+
+                  <section className="surface pad flow">
+                    <div className="row spread wrap gap">
+                      <h3 className="row gap"><Sparkles size={16} className="orange" /> AI Planner &amp; Executor Health</h3>
+                      <button type="button" className="btn small secondary" onClick={() => refreshHealth(true)}>
+                        <RefreshCw size={13} /> Re-check Live Health
+                      </button>
+                    </div>
+                    <div className="kvGrid mono">
+                      <div>
+                        <span>AI Planner</span>
+                        <strong>{aiHealth?.planner || "Checking…"}</strong>
+                        <small className="dim">{aiHealth?.details?.planner?.model || ""} {aiHealth?.details?.planner?.reason || ""}</small>
+                      </div>
+                      <div>
+                        <span>AI Executor</span>
+                        <strong>{aiHealth?.executor || aiHealth?.manager || "Checking…"}</strong>
+                        <small className="dim">{aiHealth?.details?.executor?.model || ""} {aiHealth?.details?.executor?.reason || ""}</small>
+                      </div>
+                      <div>
+                        <span>Browser Worker (CDP)</span>
+                        <strong>{browserStatus?.available ? "Available" : "Unavailable"}</strong>
+                        <small className="dim">{browserStatus?.label || ""}</small>
+                      </div>
+                    </div>
+                  </section>
+                </div>
+              )}
+            </>
+          )}
+        </section>
+      </div>
+
+      <input hidden ref={folderRef} type="file" multiple webkitdirectory="" onChange={importLocalFolder} />
 
       <dialog
         className="newProject"
         ref={modal}
-        onClose={() => {
-          setMsg("");
-          setMode("");
-        }}
-        aria-label={mode === "repo" ? "Import repository" : editing ? "Edit project" : "Project dialog"}
+        onClose={() => { setMsg(""); setMode(""); }}
+        aria-label={mode === "repo" ? "Import repository" : "Project dialog"}
       >
         <div className="row spread">
           <h2>
             {mode === "repo"
-              ? editing
-                ? `Import into ${editing.name}`
-                : "Import repository"
-              : mode === "url"
-                ? "Analyze URL"
-                : editing
-                  ? "Edit project"
-                  : "New project"}
+              ? editing ? `Import into ${editing.name}` : "Import repository"
+              : mode === "url" ? "Analyze URL" : editing ? "Edit project" : "New project"}
           </h2>
-          <button
-            className="icon"
-            aria-label="Close"
-            onClick={() => modal.current?.close()}
-          >
+          <button type="button" className="icon" aria-label="Close" onClick={() => modal.current?.close()}>
             <X />
           </button>
         </div>
 
         {mode === "repo" && (
           <>
-            <p>Select one of your connected GitHub repositories or paste a public slug.</p>
-            {!repos && busy && <p className="hint">Checking GitHub connection…</p>}
+            <p>Select a connected GitHub repository or paste a repository slug.</p>
             {repos && !repos.connected && (
-              <button
-                type="button"
-                className="btn full secondary"
-                disabled={busy}
-                onClick={() => connectGitHub()}
-              >
+              <button type="button" className="btn full secondary" disabled={busy} onClick={() => connectGitHub()}>
                 Connect GitHub
               </button>
             )}
@@ -543,25 +721,13 @@ export default function ProjectsPage() {
                 {!repos.privateAccess && (
                   <details>
                     <summary>Include private repositories</summary>
-                    <p className="hint">
-                      GitHub OAuth grants repo access for reading private code. Prefer Inspect folder to keep code local.
-                    </p>
-                    <button
-                      type="button"
-                      className="btn small secondary"
-                      disabled={busy}
-                      onClick={() => connectGitHub(true)}
-                    >
+                    <p className="hint">GitHub OAuth grants repo access for reading private code. Use Inspect Folder to keep code local.</p>
+                    <button type="button" className="btn small secondary" disabled={busy} onClick={() => connectGitHub(true)}>
                       Review permissions on GitHub
                     </button>
                   </details>
                 )}
-                <input
-                  type="search"
-                  placeholder="Filter loaded repositories"
-                  value={repoFilter}
-                  onChange={(e) => setRepoFilter(e.target.value)}
-                />
+                <input type="search" placeholder="Filter repositories" value={repoFilter} onChange={(e) => setRepoFilter(e.target.value)} />
                 <div className="repoList">
                   {(repos.repos || [])
                     .filter((r) => r.name.toLowerCase().includes(repoFilter.trim().toLowerCase()))
@@ -571,26 +737,12 @@ export default function ProjectsPage() {
                         key={r.name}
                         onClick={() => {
                           const f = modal.current?.querySelector("form");
-                          if (f?.elements?.repo) {
-                            f.elements.repo.value = r.name;
-                            f.elements.repo.focus();
-                          }
+                          if (f?.elements?.repo) { f.elements.repo.value = r.name; f.elements.repo.focus(); }
                         }}
                       >
-                        {r.name} · {r.branch}
-                        {r.private ? " · Private" : ""}
+                        {r.name} · {r.branch}{r.private ? " · Private" : ""}
                       </button>
                     ))}
-                  {!repos.repos?.length && <p className="hint" style={{ padding: 10 }}>No accessible repositories found.</p>}
-                  {repos.more && (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => runTask(() => listRepos((repos.page || 1) + 1))}
-                    >
-                      Load more
-                    </button>
-                  )}
                 </div>
               </>
             )}
@@ -600,34 +752,15 @@ export default function ProjectsPage() {
         <form key={mode + (editing?.id || "") + urlInput} onSubmit={saveProject}>
           <label hidden={mode === "url"}>
             GitHub repository {mode !== "repo" && "(optional)"}
-            <input
-              name="repo"
-              required={mode === "repo"}
-              maxLength={160}
-              defaultValue={editing?.repo || ""}
-              placeholder="owner/repository"
-            />
+            <input name="repo" required={mode === "repo"} maxLength={160} defaultValue={editing?.repo || ""} placeholder="owner/repository" />
           </label>
           <label>
             Website or localhost URL {mode !== "url" && "(optional)"}
-            <input
-              name="url"
-              required={mode === "url"}
-              maxLength={1800}
-              defaultValue={editing?.url ?? (mode === "url" ? urlInput : "")}
-              placeholder="http://localhost:5173 or https://example.com"
-            />
+            <input name="url" required={mode === "url"} maxLength={1800} defaultValue={editing?.url ?? (mode === "url" ? urlInput : "")} placeholder="http://localhost:5173 or https://example.com" />
           </label>
           <label>
             Project name
-            <input
-              autoFocus={mode === "new"}
-              name="name"
-              required={mode === "new"}
-              maxLength={64}
-              defaultValue={editing?.name || ""}
-              placeholder="Acme API"
-            />
+            <input autoFocus={mode === "new"} name="name" required={mode === "new"} maxLength={64} defaultValue={editing?.name || ""} placeholder="Acme App" />
           </label>
           <label>
             Environment
@@ -639,31 +772,16 @@ export default function ProjectsPage() {
           </label>
           <label>
             Description (optional)
-            <input
-              name="description"
-              maxLength={240}
-              defaultValue={editing?.description || ""}
-              placeholder="Main storefront frontend & checkout API"
-            />
+            <input name="description" maxLength={240} defaultValue={editing?.description || ""} placeholder="Short description" />
           </label>
           {!editing && (
             <label className="check">
               <input name="allowed" type="checkbox" required /> I own this app or have permission to inspect it.
             </label>
           )}
-          {msg && (
-            <div className="alert" role="alert">
-              {msg}
-            </div>
-          )}
-          <button className="btn full" disabled={busy}>
-            {mode === "new"
-              ? "Create project"
-              : mode === "repo"
-                ? "Import and analyze"
-                : editing
-                  ? "Save changes"
-                  : "Create and analyze"}
+          {msg && <div className="alert" role="alert">{msg}</div>}
+          <button type="submit" className="btn full" disabled={busy}>
+            {mode === "new" ? "Create project" : mode === "repo" ? "Import and analyze" : editing ? "Save changes" : "Create and analyze"}
           </button>
         </form>
       </dialog>

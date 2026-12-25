@@ -358,30 +358,50 @@ export async function fetchGitHubRepoRoutes(value, token) {
  * Groq Dual-Agent AI Pipeline: Planner -> Writer (NO Gemini!).
  * Optionally grounds responses in fresh Real-Time World/Tech news via RapidAPI.
  */
-async function callGroq(apiKey, model, system, userContent) {
-  const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-    method: "POST",
-    signal: AbortSignal.timeout(25000),
-    headers: {
-      Authorization: "Bearer " + apiKey,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      model,
-      messages: [
-        { role: "system", content: system },
-        { role: "user", content: userContent },
-      ],
-      max_tokens: 900,
-      temperature: 0.3,
-    }),
-  });
-  if (!res.ok) {
-    throw Error(`Groq request failed (HTTP ${res.status}). Check server configuration.`);
+async function callGroq(apiKey, model, system, userContent, { maxTokens = 1600, timeoutMs = 28000 } = {}) {
+  const candidates = [model, "openai/gpt-oss-20b"].filter(Boolean);
+  let lastError = null;
+  for (let i = 0; i < candidates.length; i++) {
+    const candidate = candidates[i];
+    if (i > 0 && candidate === candidates[0]) continue;
+    try {
+      const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+        method: "POST",
+        signal: AbortSignal.timeout(timeoutMs),
+        headers: {
+          Authorization: "Bearer " + apiKey,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          model: candidate,
+          messages: [
+            { role: "system", content: system },
+            { role: "user", content: userContent },
+          ],
+          max_tokens: maxTokens,
+          temperature: 0.25,
+        }),
+      });
+      if (res.status === 429 || res.status === 404 || res.status >= 500) {
+        lastError = Error(`Groq ${candidate} returned HTTP ${res.status}.`);
+        continue;
+      }
+      if (!res.ok) {
+        throw Error(`Groq request failed (HTTP ${res.status}). Check server configuration.`);
+      }
+      const json = await res.json();
+      const text = (json.choices?.[0]?.message?.content || "").trim();
+      if (!text) {
+        lastError = Error(`Groq ${candidate} returned an empty response.`);
+        continue;
+      }
+      return { text, modelUsed: candidate, fallbackUsed: i > 0 };
+    } catch (err) {
+      lastError = err;
+      if (i === candidates.length - 1) throw err;
+    }
   }
-  const text = (await res.json()).choices?.[0]?.message?.content?.trim();
-  if (!text) throw Error("Groq returned an empty response.");
-  return text;
+  throw lastError || Error("Groq AI request failed.");
 }
 
 export async function askGroqDualAgent({ question, summary, statusGroups, checks, includeNews = false, newsQuery = "" }) {
@@ -426,22 +446,62 @@ export async function askGroqDualAgent({ question, summary, statusGroups, checks
   const writerSystem =
     "You are WingOS Manager, a senior production engineer. Using the telemetry and Planner's analysis, prioritize reported failures and SEO checks, distinguish symptoms from suspected causes and write a clear, actionable final answer with up to 4 concrete verification steps for the developer's own app. A zero HTTP status means unreadable response (CORS/network/redirect), not a proven outage. Respond in the same language as the user's question (English, Hindi, or Hinglish).";
 
-  const plan = await callGroq(plannerKey, plannerModel, plannerSystem, evidencePayload);
-  const answer = await callGroq(
+  const planRes = await callGroq(plannerKey, plannerModel, plannerSystem, evidencePayload);
+  const answerRes = await callGroq(
     writerKey,
     writerModel,
     writerSystem,
-    JSON.stringify({ question, summary, statusGroups, checks, plannerPlan: plan, news: newsContext }),
+    JSON.stringify({ question, summary, statusGroups, checks, plannerPlan: planRes.text, news: newsContext }),
   );
 
   return {
     provider: "groq-dual-agent",
-    plannerModel,
-    writerModel,
-    plan,
-    answer,
+    plannerModel: planRes.modelUsed,
+    writerModel: answerRes.modelUsed,
+    fallbackUsed: planRes.fallbackUsed || answerRes.fallbackUsed,
+    plan: planRes.text,
+    answer: answerRes.text,
     newsUsed: newsContext?.headlines?.length || 0,
   };
+}
+
+export async function askAiPlanner({ project, telemetrySummary, findings = [], missingInfo = [] }) {
+  const plannerKey = env.GROQ_PLANNER_API_KEY?.trim() || env.GROQ_WRITER_API_KEY?.trim();
+  if (!plannerKey) throw Error("AI Planner API key is not configured on the server.");
+  const plannerModel = env.GROQ_PLANNER_MODEL?.trim() || "openai/gpt-oss-120b";
+  const system =
+    "You are WingOS AI Planner. Without inventing any data or pretending to have run tools, inspect the project context and actual telemetry summary. Return a concise, structured inspection plan (max 180 words): 1) Confirmed Priority Checks, 2) Missing Telemetry Needed, 3) Recommended Verification Sequence.";
+  const payload = JSON.stringify({
+    project: { name: project?.name, envType: project?.envType, hasUrl: Boolean(project?.url), hasRepo: Boolean(project?.repo) },
+    telemetrySummary,
+    topFindings: findings.slice(0, 10).map((f) => ({ title: f.title, severity: f.severity, category: f.category, confidence: f.confidence })),
+    missingInfo,
+  });
+  const res = await callGroq(plannerKey, plannerModel, system, payload, { maxTokens: 1400 });
+  return { plan: res.text, model: res.modelUsed, fallbackUsed: res.fallbackUsed, createdAt: Date.now() };
+}
+
+export async function askAiExecutor({ project, plan, findings = [], sourceContext = [], question = "" }) {
+  const writerKey = env.GROQ_WRITER_API_KEY?.trim() || env.GROQ_PLANNER_API_KEY?.trim();
+  if (!writerKey) throw Error("AI Executor API key is not configured on the server.");
+  const writerModel = env.GROQ_WRITER_MODEL?.trim() || "qwen/qwen3.8-27b";
+  const system =
+    "You are WingOS AI Executor. Correlate ONLY the provided real findings and verified source references. Never invent files, line numbers, or unrun tool results. Output concise, practical engineering steps: Top Root Causes, Actionable Fixes, Expected Benefit, and Verification Steps. Reply in the same language as the user's question (English, Hindi, or Hinglish).";
+  const payload = JSON.stringify({
+    question: question || "Analyze the current project findings and explain what to fix first and how to verify it.",
+    project: { name: project?.name, envType: project?.envType },
+    plan: String(plan || "").slice(0, 1200),
+    findings: findings.slice(0, 12).map((f) => ({
+      title: f.title,
+      severity: f.severity,
+      evidence: String(f.evidence || "").slice(0, 260),
+      sourceRef: f.sourceRef || null,
+      suggestedFix: f.suggestedFix,
+    })),
+    sourceContext: sourceContext.slice(0, 10),
+  });
+  const res = await callGroq(writerKey, writerModel, system, payload, { maxTokens: 1600 });
+  return { answer: res.text, model: res.modelUsed, fallbackUsed: res.fallbackUsed, createdAt: Date.now() };
 }
 
 /**
@@ -620,23 +680,142 @@ export async function getYouTubeDownloadLinks(id) {
 }
 
 let health;
-export async function agentHealth() {
-  if (!health || health.until < Date.now()) {
+export async function agentHealth(force = false) {
+  if (force || !health || health.until < Date.now()) {
     const check = async (key, model) => {
-      if (!key) return "Not configured";
+      if (!key) return { status: "Not configured", model, reason: "Missing API key on server." };
       try {
-        const r = await fetch("https://api.groq.com/openai/v1/models/"+encodeURIComponent(model), {
-          headers:{Authorization:"Bearer "+key},redirect:"error",signal:AbortSignal.timeout(5000)
+        // Query /openai/v1/models because Groq returns 404 when "/" inside model IDs is percent-encoded (%2F).
+        const r = await fetch("https://api.groq.com/openai/v1/models", {
+          headers: { Authorization: "Bearer " + key },
+          redirect: "error",
+          signal: AbortSignal.timeout(7000),
         });
-        if (r.status===429) return "Rate limited";
-        return r.ok && (await r.json()).active !== false ? "Available" : "Unavailable";
-      } catch { return "Unavailable"; }
+        if (r.status === 401 || r.status === 403) {
+          return { status: "Unavailable", model, reason: `Provider rejected key (HTTP ${r.status}).` };
+        }
+        if (r.status === 429) {
+          return { status: "Rate limited", model, reason: "Rate limit hit on provider." };
+        }
+        if (!r.ok) {
+          return { status: "Unavailable", model, reason: `Provider returned HTTP ${r.status}.` };
+        }
+        const data = await r.json();
+        const availableIds = new Set((data.data || []).filter((m) => m.active !== false).map((m) => m.id));
+        if (availableIds.has(model)) {
+          return { status: "Available", model, fallbackModel: availableIds.has("openai/gpt-oss-20b") ? "openai/gpt-oss-20b" : "" };
+        }
+        if (availableIds.has("openai/gpt-oss-20b")) {
+          return { status: "Available", model: "openai/gpt-oss-20b", reason: `Primary ${model} unavailable; using fallback.` };
+        }
+        return { status: "Unavailable", model, reason: `Model ${model} not found in provider catalog.` };
+      } catch (e) {
+        return { status: "Unavailable", model, reason: e.name === "TimeoutError" ? "Provider timed out." : "Network error reaching provider." };
+      }
     };
-    const a=env.GROQ_PLANNER_API_KEY?.trim(), b=env.GROQ_WRITER_API_KEY?.trim();
-    health={until:Date.now()+60000,result:Promise.all([
-      check(a||b,env.GROQ_PLANNER_MODEL?.trim() || "openai/gpt-oss-120b"),
-      check(b||a,env.GROQ_WRITER_MODEL?.trim() || "qwen/qwen3.8-27b")
-    ]).then(([planner,manager])=>({planner,manager,checked:Date.now()}))};
+    const a = env.GROQ_PLANNER_API_KEY?.trim();
+    const b = env.GROQ_WRITER_API_KEY?.trim();
+    const pm = env.GROQ_PLANNER_MODEL?.trim() || "openai/gpt-oss-120b";
+    const wm = env.GROQ_WRITER_MODEL?.trim() || "qwen/qwen3.8-27b";
+    health = {
+      until: Date.now() + 60000,
+      result: Promise.all([check(a || b, pm), check(b || a, wm)]).then(([p, m]) => ({
+        planner: p.status,
+        manager: m.status,
+        executor: m.status,
+        details: { planner: p, executor: m },
+        checked: Date.now(),
+      })),
+    };
   }
   return health.result;
+}
+
+const SECRET_FILE_RE = /(?:^|\/)(\.env($|\.)|.*\.pem$|.*\.key$|.*\.p12$|id_rsa|credentials\.json$|secrets?\.json$)/i;
+
+export async function fetchGitHubBranches(value, token) {
+  const slug = repoSlug(value);
+  const headers = { Accept: "application/vnd.github+json", "User-Agent": "WingOS/2.0" };
+  if (token) headers.Authorization = "Bearer " + token;
+  const res = await fetch(`https://api.github.com/repos/${slug}/branches?per_page=30`, {
+    headers,
+    redirect: "error",
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!res.ok) throw Error(`Could not list branches (HTTP ${res.status}).`);
+  const list = await res.json();
+  return {
+    repo: slug,
+    branches: list.map((b) => ({ name: b.name, sha: b.commit?.sha || "" })),
+  };
+}
+
+export async function fetchGitHubTreeAll(value, ref = "HEAD", token = null) {
+  const slug = repoSlug(value);
+  const safeRef = /^[\w./-]{1,120}$/.test(String(ref || "")) ? String(ref) : "HEAD";
+  const headers = { Accept: "application/vnd.github+json", "User-Agent": "WingOS/2.0" };
+  if (token) headers.Authorization = "Bearer " + token;
+  const res = await fetch(`https://api.github.com/repos/${slug}/git/trees/${encodeURIComponent(safeRef)}?recursive=1`, {
+    headers,
+    redirect: "error",
+    signal: AbortSignal.timeout(12000),
+  });
+  if (!res.ok) {
+    throw Error(
+      res.status === 404
+        ? "Repository or branch not found. Check your GitHub connection."
+        : `GitHub API returned HTTP ${res.status}.`,
+    );
+  }
+  const tree = await res.json();
+  const allBlobs = (tree.tree || [])
+    .filter((item) => item.type === "blob" && !/node_modules\/|\.next\/|dist\/|build\/|\.git\//i.test(item.path))
+    .slice(0, 260)
+    .map((item) => ({
+      path: scrub(item.path),
+      size: Number(item.size) || 0,
+      sha: item.sha,
+      sensitive: SECRET_FILE_RE.test(item.path),
+    }));
+  return {
+    repo: slug,
+    ref: safeRef,
+    commit: tree.sha || "",
+    truncated: Boolean(tree.truncated) || (tree.tree || []).length > 260,
+    files: allBlobs,
+  };
+}
+
+export async function fetchGitHubFileContent(value, filePath, ref = "HEAD", token = null) {
+  const slug = repoSlug(value);
+  const cleanPath = String(filePath || "").replace(/^\/+/, "");
+  if (!cleanPath || cleanPath.includes("..") || SECRET_FILE_RE.test(cleanPath)) {
+    throw Error("Access to sensitive or invalid file paths is blocked.");
+  }
+  const safeRef = /^[\w./-]{1,120}$/.test(String(ref || "")) ? String(ref) : "HEAD";
+  const encodedPath = cleanPath.split("/").map(encodeURIComponent).join("/");
+  const headers = { Accept: "application/vnd.github+json", "User-Agent": "WingOS/2.0" };
+  if (token) headers.Authorization = "Bearer " + token;
+  const res = await fetch(
+    `https://api.github.com/repos/${slug}/contents/${encodedPath}?ref=${encodeURIComponent(safeRef)}`,
+    { headers, redirect: "error", signal: AbortSignal.timeout(10000) },
+  );
+  if (!res.ok) throw Error(`Could not load file (HTTP ${res.status}).`);
+  const data = await res.json();
+  if (data.type !== "file" || typeof data.content !== "string") {
+    throw Error("Selected entry is not a readable text file.");
+  }
+  if ((data.size || 0) > 150000) {
+    throw Error("File exceeds 150 KB read-only viewer limit.");
+  }
+  const content = Buffer.from(data.content, "base64").toString("utf8");
+  return {
+    repo: slug,
+    ref: safeRef,
+    path: cleanPath,
+    sha: data.sha || "",
+    size: data.size || content.length,
+    htmlUrl: data.html_url || `https://github.com/${slug}/blob/${safeRef}/${encodedPath}`,
+    content,
+  };
 }

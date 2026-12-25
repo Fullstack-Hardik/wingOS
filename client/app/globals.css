@@ -3077,3 +3077,457 @@ summary {
     display: none;
   }
 }
+
+/* === WingOS v2 Upgrade: Collapsible Workspace, DOM Tree, CodeMirror 6, Full Repo Mindmap, Charts === */
+.wsShell {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+  background: var(--bg);
+  color: var(--ink);
+}
+.wsBody {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 224px minmax(0, 1fr);
+  min-height: 0;
+}
+.wsShell.is-collapsed .wsBody {
+  grid-template-columns: 60px minmax(0, 1fr);
+}
+.wsSidebar {
+  background: var(--tile);
+  border-right: 1px solid var(--line);
+  padding: 14px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  position: sticky;
+  top: 68px;
+  height: calc(100dvh - 68px);
+  overflow-y: auto;
+}
+.wsNavItem {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  color: var(--dim);
+  font-size: 13.5px;
+  font-weight: 470;
+  text-align: left;
+  white-space: nowrap;
+  transition: background 0.14s, color 0.14s;
+}
+.wsNavItem:hover {
+  background: rgba(240, 140, 94, 0.08);
+  color: var(--ink);
+}
+.wsNavItem.active {
+  background: rgba(240, 140, 94, 0.14);
+  color: var(--copper);
+  font-weight: 540;
+}
+.wsShell.is-collapsed .wsNavLabel,
+.wsShell.is-collapsed .badgeCount {
+  display: none;
+}
+.wsContent {
+  padding: 28px clamp(18px, 3.2vw, 44px) 64px;
+  max-width: 1420px;
+  width: 100%;
+  min-width: 0;
+}
+.wsContent h1 {
+  font-size: 26px;
+  letter-spacing: -0.04em;
+}
+.wsContent h2 {
+  font-size: 18px;
+  letter-spacing: -0.025em;
+}
+
+/* Overview 9-Question Answer Grid */
+.answerGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+.answerTile {
+  padding: 15px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-left: 3px solid var(--line);
+}
+.answerTile span {
+  font-size: 11.5px;
+  color: var(--dim);
+}
+.answerTile strong {
+  font-size: 14px;
+  line-height: 1.35;
+}
+.answerTile.tone-good { border-left-color: #34d399; }
+.answerTile.tone-warn { border-left-color: #f59e0b; }
+.answerTile.tone-bad { border-left-color: #ef4444; }
+
+/* AI Suggestions & Repair Prompts */
+.aiSuggestionsBox {
+  margin-top: 8px;
+}
+.aiOutputBox {
+  border: 1px solid var(--line);
+  background: var(--bg);
+  border-radius: 9px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.outcomeBody {
+  padding: 0 14px 14px;
+  border-top: 1px solid var(--line);
+}
+
+/* Performance 7-Point Cards */
+.metricGuideGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 14px;
+}
+
+/* Chart Card Metadata */
+.chartMetaGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+}
+.chartMetaGrid span {
+  font: 10px var(--mono);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--dim);
+}
+.chartMetaGrid p {
+  margin: 3px 0 0;
+  font-size: 12px;
+}
+.wfLegend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 11px;
+  color: var(--dim);
+}
+.wfLegend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.wfLegend i {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+}
+
+/* DOM Tree Inspector */
+.domSplit {
+  display: grid;
+  grid-template-columns: minmax(280px, 1.15fr) minmax(280px, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+.domTreePane {
+  max-height: 520px;
+  overflow: auto;
+  padding: 8px 0;
+}
+.domRow {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  font-size: 11.5px;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.domRow:hover { background: rgba(240, 140, 94, 0.08); }
+.domRow.selected { background: rgba(240, 140, 94, 0.16); }
+.domText {
+  margin-left: 6px;
+  font-size: 11px;
+}
+
+/* CodeMirror 6 Source Viewer */
+.cmWorkspace {
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr);
+  min-height: 560px;
+  overflow: hidden;
+}
+.cmSidebar {
+  border-right: 1px solid var(--line);
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.cmSearchWrap {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+}
+.cmSearchWrap input {
+  border: 0 !important;
+  background: transparent !important;
+  padding: 4px 0 !important;
+  font-size: 12px;
+}
+.cmFileList {
+  flex: 1;
+  overflow-y: auto;
+  max-height: 520px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.cmFileItem {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  text-align: left;
+  color: var(--dim);
+}
+.cmFileItem span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cmFileItem:hover:not(:disabled) {
+  background: rgba(240, 140, 94, 0.08);
+  color: var(--ink);
+}
+.cmFileItem.active {
+  background: rgba(240, 140, 94, 0.16);
+  color: var(--copper);
+}
+.cmMain {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.cmTabs {
+  display: flex;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+  min-height: 36px;
+}
+.cmTab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border-right: 1px solid var(--line);
+  font-size: 11.5px;
+  color: var(--dim);
+}
+.cmTab.active {
+  background: var(--tile);
+  color: var(--copper);
+}
+.cmToolbar {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.cmMatchBar {
+  padding: 5px 12px;
+  font-size: 11px;
+  background: rgba(240, 140, 94, 0.1);
+  border-bottom: 1px solid var(--line);
+}
+.cmEmpty {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 40px 20px;
+  color: var(--dim);
+  text-align: center;
+  font-size: 13px;
+}
+.cmEditorWrap {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+}
+.cm-wing-error-line {
+  background: rgba(239, 68, 68, 0.16) !important;
+  border-left: 3px solid #ef4444;
+}
+
+/* Full Repository Mindmap (React Flow Custom Nodes) */
+.mmContainer {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.mmGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+.mmGrid.has-inspector {
+  grid-template-columns: minmax(0, 1fr) 340px;
+}
+.mmCanvas {
+  height: 620px;
+}
+.mmNode {
+  background: var(--tile);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-left-width: 4px;
+  border-radius: 10px;
+  padding: 10px 12px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.16);
+}
+.mmOverview {
+  width: 220px;
+  border-left-color: var(--copper);
+  border-color: rgba(240, 140, 94, 0.45);
+}
+.mmCategory {
+  width: 210px;
+}
+.mmFile {
+  width: 256px;
+}
+.mmFile.is-selected {
+  border-color: var(--copper);
+  box-shadow: 0 0 0 2px rgba(240, 140, 94, 0.35);
+}
+.mmFile.is-related {
+  border-color: #60a5fa;
+}
+.mmNodeHead {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+}
+.mmNodeHead strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mmNodePath {
+  font-size: 10px;
+  color: var(--dim);
+  margin: 3px 0 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mmNodeSub {
+  font-size: 11px;
+  color: var(--dim);
+  margin-top: 4px;
+}
+.mmNodeDesc {
+  font-size: 11px;
+  color: var(--dim);
+  line-height: 1.38;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.mmMetrics,
+.mmBadges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 7px;
+  font: 10px var(--mono);
+  color: var(--dim);
+}
+.mmMetrics b {
+  color: var(--ink);
+}
+.mmInspector {
+  max-height: 620px;
+  overflow-y: auto;
+}
+.mmDetailBlock {
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.mmDetailBlock p {
+  font-size: 12.5px;
+  margin-top: 4px;
+}
+.mmLinkList {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+}
+.mmLinkBtn {
+  text-align: left;
+  font-size: 11px;
+  padding: 4px 7px;
+  border-radius: 5px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.mmLinkBtn:hover {
+  border-color: var(--copper);
+  color: var(--copper);
+}
+
+:root[data-theme="light"] .mmNode {
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.06);
+}
+
+@media (max-width: 960px) {
+  .wsBody,
+  .wsShell.is-collapsed .wsBody {
+    grid-template-columns: 1fr;
+  }
+  .wsSidebar {
+    position: static;
+    height: auto;
+    flex-direction: row;
+    overflow-x: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .domSplit,
+  .cmWorkspace,
+  .mmGrid.has-inspector {
+    grid-template-columns: 1fr;
+  }
+  .cmSidebar {
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+    max-height: 200px;
+  }
+}

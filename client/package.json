@@ -12,10 +12,17 @@
     "start:local": "next start -H localhost -p 3000"
   },
   "dependencies": {
+    "@codemirror/lang-css": "^6.3.1",
+    "@codemirror/lang-html": "^6.4.12",
+    "@codemirror/lang-javascript": "^6.2.5",
+    "@codemirror/lang-json": "^6.0.2",
+    "@codemirror/lang-markdown": "^6.5.3",
+    "@codemirror/lang-python": "^6.2.1",
     "@fontsource-variable/geist": "5.3.1",
     "@fontsource-variable/geist-mono": "5.3.1",
     "@fontsource/instrument-serif": "5.3.1",
     "@tanstack/react-table": "^8.21.3",
+    "@uiw/react-codemirror": "^4.25.15",
     "@xyflow/react": "^13.1.0",
     "cmdk": "^1.1.1",
     "d3": "^7.9.2",
@@ -25,6 +32,7 @@
     "motion": "15.0.3",
     "next": "16.5.3",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "recharts": "^3.11.3"
   }
 }

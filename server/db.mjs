@@ -1,4 +1,4 @@
-import { randomBytes, createHmac } from "node:crypto";
+import { randomBytes, randomUUID, createHmac } from "node:crypto";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { isIP } from "node:net";
@@ -235,6 +235,9 @@ async function openMongo(secret) {
   const projectsCol = mdb.collection("wing_projects");
   const reportsCol = mdb.collection("wing_reports");
   const limitsCol = mdb.collection("wing_limits");
+  const connectionsCol = mdb.collection("wing_connections");
+  const telemetryCol = mdb.collection("wing_telemetry");
+  const monitorsCol = mdb.collection("wing_monitors");
 
   await Promise.all([
     mdb.collection("user").createIndex({ email: 1 }, { unique: true }),
@@ -246,6 +249,10 @@ async function openMongo(secret) {
     projectsCol.createIndex({ id: 1 }, { unique: true }),
     reportsCol.createIndex({ owner: 1, projectId: 1, created: -1 }),
     reportsCol.createIndex({ owner: 1, created: -1 }),
+    connectionsCol.createIndex({ owner: 1, projectId: 1 }, { unique: true }),
+    connectionsCol.createIndex({ tokenHash: 1 }, { unique: true }),
+    telemetryCol.createIndex({ owner: 1, projectId: 1, created: -1 }),
+    monitorsCol.createIndex({ owner: 1, projectId: 1, created: -1 }),
     reportsCol.createIndex({ id: 1 }, { unique: true }),
     limitsCol.createIndex({ id: 1 }, { unique: true }),
   ]).catch(async error => {
@@ -397,6 +404,86 @@ async function openMongo(secret) {
         }));
       return { projects, reports, usesIndex: true };
     },
+    connections: {
+      async get(owner, projectId) {
+        const doc = await connectionsCol.findOne({ owner, projectId }, { projection: { _id: 0, tokenHash: 0 } });
+        return formatConnection(doc);
+      },
+      async rotateToken(owner, projectId, rawToken) {
+        const tokenHash = createHmac("sha256", secret).update(rawToken).digest("hex");
+        const prefix = rawToken.slice(0, 12);
+        const now = Date.now();
+        await connectionsCol.updateOne(
+          { owner, projectId },
+          {
+            $set: { owner, projectId, tokenHash, tokenPrefix: prefix, updated: now, lastSignal: 0, lastHeartbeat: 0, eventCount: 0, sdkVersion: "", env: "production" },
+            $setOnInsert: { created: now },
+          },
+          { upsert: true },
+        );
+        return formatConnection({ owner, projectId, tokenPrefix: prefix, lastSignal: 0, lastHeartbeat: 0, eventCount: 0, sdkVersion: "", env: "production" });
+      },
+      async verifyToken(rawToken) {
+        if (!rawToken || rawToken.length < 16) return null;
+        const tokenHash = createHmac("sha256", secret).update(rawToken).digest("hex");
+        return connectionsCol.findOne({ tokenHash }, { projection: { _id: 0 } });
+      },
+      async recordHeartbeat(tokenHash, meta = {}) {
+        const now = Date.now();
+        await connectionsCol.updateOne(
+          { tokenHash },
+          {
+            $set: {
+              lastHeartbeat: now,
+              lastSignal: now,
+              sdkVersion: String(meta.sdkVersion || "").slice(0, 32),
+              env: String(meta.env || "production").slice(0, 32),
+              updated: now,
+            },
+          },
+        );
+      },
+      async recordEvent(tokenHash, event) {
+        const now = Date.now();
+        const conn = await connectionsCol.findOneAndUpdate(
+          { tokenHash },
+          {
+            $set: { lastSignal: now, sdkVersion: String(event.sdkVersion || "").slice(0, 32), env: String(event.env || "production").slice(0, 32), updated: now },
+            $inc: { eventCount: 1 },
+          },
+          { returnDocument: "after" },
+        );
+        if (!conn) return false;
+        await telemetryCol.insertOne({
+          owner: conn.owner,
+          projectId: conn.projectId,
+          kind: String(event.kind || "log").slice(0, 24),
+          route: String(event.route || "").slice(0, 240),
+          status: typeof event.status === "number" ? event.status : null,
+          ms: typeof event.ms === "number" ? event.ms : null,
+          message: String(event.message || "").slice(0, 400),
+          appVersion: String(event.appVersion || "").slice(0, 32),
+          created: now,
+        });
+        return true;
+      },
+    },
+    telemetry: {
+      async list(owner, projectId, limit = 80) {
+        return telemetryCol.find({ owner, projectId }, { projection: { _id: 0 } }).sort({ created: -1 }).limit(limit).toArray();
+      },
+    },
+    monitors: {
+      async list(owner, projectId, limit = 60) {
+        return monitorsCol.find({ owner, projectId }, { projection: { _id: 0 } }).sort({ created: -1 }).limit(limit).toArray();
+      },
+      async record(owner, projectId, sample) {
+        const doc = { owner, projectId, ...sample, created: Date.now() };
+        await monitorsCol.insertOne(doc);
+        const { _id, ...clean } = doc;
+        return clean;
+      },
+    },
     close: () => client.close(),
   };
 }
@@ -447,6 +534,11 @@ async function openSql(migrate, secret) {
       'CREATE TABLE IF NOT EXISTS wing_reports (id TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE, project_id TEXT NOT NULL REFERENCES wing_projects(id) ON DELETE CASCADE, label TEXT NOT NULL, summary_json TEXT NOT NULL, payload_json TEXT NOT NULL, created BIGINT NOT NULL)',
       "CREATE INDEX IF NOT EXISTS wing_reports_idx ON wing_reports(owner,project_id,created)",
       "CREATE INDEX IF NOT EXISTS wing_reports_owner_created ON wing_reports(owner,created DESC)",
+      'CREATE TABLE IF NOT EXISTS wing_connections (owner TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE, project_id TEXT NOT NULL REFERENCES wing_projects(id) ON DELETE CASCADE, token_hash TEXT NOT NULL UNIQUE, token_prefix TEXT NOT NULL, sdk_version TEXT DEFAULT \'\', env TEXT DEFAULT \'production\', last_signal BIGINT DEFAULT 0, last_heartbeat BIGINT DEFAULT 0, event_count INTEGER DEFAULT 0, created BIGINT NOT NULL, updated BIGINT NOT NULL, PRIMARY KEY (owner, project_id))',
+      'CREATE TABLE IF NOT EXISTS wing_telemetry (id TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE, project_id TEXT NOT NULL REFERENCES wing_projects(id) ON DELETE CASCADE, kind TEXT NOT NULL, route TEXT DEFAULT \'\', status INTEGER, ms INTEGER, message TEXT DEFAULT \'\', app_version TEXT DEFAULT \'\', created BIGINT NOT NULL)',
+      "CREATE INDEX IF NOT EXISTS wing_telemetry_idx ON wing_telemetry(owner,project_id,created DESC)",
+      'CREATE TABLE IF NOT EXISTS wing_monitors (id TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE, project_id TEXT NOT NULL REFERENCES wing_projects(id) ON DELETE CASCADE, available INTEGER NOT NULL, http_status INTEGER, ttfb_ms INTEGER, lcp_ms INTEGER, cls REAL, seo_score INTEGER, error_count INTEGER DEFAULT 0, source TEXT DEFAULT \'check\', created BIGINT NOT NULL)',
+      "CREATE INDEX IF NOT EXISTS wing_monitors_idx ON wing_monitors(owner,project_id,created DESC)",
     ]) {
       await execSql(sql);
     }
@@ -649,6 +741,138 @@ async function openSql(migrate, secret) {
         queryPlan: plan,
       };
     },
+    connections: {
+      async get(owner, projectId) {
+        const [r] = await query(
+          "SELECT owner,project_id,token_prefix,sdk_version,env,last_signal,last_heartbeat,event_count,updated FROM wing_connections WHERE owner=$1 AND project_id=$2",
+          [owner, projectId],
+        );
+        return formatConnection(
+          r
+            ? {
+                owner: r.owner,
+                projectId: r.project_id,
+                tokenPrefix: r.token_prefix,
+                sdkVersion: r.sdk_version,
+                env: r.env,
+                lastSignal: Number(r.last_signal) || 0,
+                lastHeartbeat: Number(r.last_heartbeat) || 0,
+                eventCount: Number(r.event_count) || 0,
+                updated: Number(r.updated) || 0,
+              }
+            : null,
+        );
+      },
+      async rotateToken(owner, projectId, rawToken) {
+        const tokenHash = createHmac("sha256", secret).update(rawToken).digest("hex");
+        const prefix = rawToken.slice(0, 12);
+        const now = Date.now();
+        await query(
+          "INSERT INTO wing_connections(owner,project_id,token_hash,token_prefix,sdk_version,env,last_signal,last_heartbeat,event_count,created,updated) VALUES ($1,$2,$3,$4,'','production',0,0,0,$5,$5) ON CONFLICT(owner,project_id) DO UPDATE SET token_hash=$3,token_prefix=$4,last_signal=0,last_heartbeat=0,event_count=0,sdk_version='',updated=$5",
+          [owner, projectId, tokenHash, prefix, now],
+        );
+        return formatConnection({ owner, projectId, tokenPrefix: prefix, sdkVersion: "", env: "production", lastSignal: 0, lastHeartbeat: 0, eventCount: 0, updated: now });
+      },
+      async verifyToken(rawToken) {
+        if (!rawToken || rawToken.length < 16) return null;
+        const tokenHash = createHmac("sha256", secret).update(rawToken).digest("hex");
+        const [r] = await query(
+          "SELECT owner,project_id,token_hash FROM wing_connections WHERE token_hash=$1",
+          [tokenHash],
+        );
+        return r ? { owner: r.owner, projectId: r.project_id, tokenHash: r.token_hash } : null;
+      },
+      async recordHeartbeat(tokenHash, meta = {}) {
+        const now = Date.now();
+        await query(
+          "UPDATE wing_connections SET last_heartbeat=$1,last_signal=$1,sdk_version=$2,env=$3,updated=$1 WHERE token_hash=$4",
+          [now, String(meta.sdkVersion || "").slice(0, 32), String(meta.env || "production").slice(0, 32), tokenHash],
+        );
+      },
+      async recordEvent(tokenHash, event) {
+        const now = Date.now();
+        const [conn] = await query(
+          "UPDATE wing_connections SET last_signal=$1,sdk_version=$2,env=$3,event_count=event_count+1,updated=$1 WHERE token_hash=$4 RETURNING owner,project_id",
+          [now, String(event.sdkVersion || "").slice(0, 32), String(event.env || "production").slice(0, 32), tokenHash],
+        );
+        if (!conn) return false;
+        await query(
+          "INSERT INTO wing_telemetry(id,owner,project_id,kind,route,status,ms,message,app_version,created) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+          [
+            crypto.randomUUID(),
+            conn.owner,
+            conn.project_id,
+            String(event.kind || "log").slice(0, 24),
+            String(event.route || "").slice(0, 240),
+            typeof event.status === "number" ? event.status : null,
+            typeof event.ms === "number" ? Math.round(event.ms) : null,
+            String(event.message || "").slice(0, 400),
+            String(event.appVersion || "").slice(0, 32),
+            now,
+          ],
+        );
+        return true;
+      },
+    },
+    telemetry: {
+      async list(owner, projectId, limit = 80) {
+        const rows = await query(
+          "SELECT kind,route,status,ms,message,app_version,created FROM wing_telemetry WHERE owner=$1 AND project_id=$2 ORDER BY created DESC LIMIT $3",
+          [owner, projectId, Math.max(1, Math.min(200, Number(limit) || 80))],
+        );
+        return rows.map((r) => ({
+          kind: r.kind,
+          route: r.route,
+          status: r.status == null ? null : Number(r.status),
+          ms: r.ms == null ? null : Number(r.ms),
+          message: r.message,
+          appVersion: r.app_version,
+          created: Number(r.created),
+        }));
+      },
+    },
+    monitors: {
+      async list(owner, projectId, limit = 60) {
+        const rows = await query(
+          "SELECT id,available,http_status,ttfb_ms,lcp_ms,cls,seo_score,error_count,source,created FROM wing_monitors WHERE owner=$1 AND project_id=$2 ORDER BY created DESC LIMIT $3",
+          [owner, projectId, Math.max(1, Math.min(200, Number(limit) || 60))],
+        );
+        return rows.map((r) => ({
+          id: r.id,
+          available: Boolean(r.available),
+          httpStatus: r.http_status == null ? null : Number(r.http_status),
+          ttfbMs: r.ttfb_ms == null ? null : Number(r.ttfb_ms),
+          lcpMs: r.lcp_ms == null ? null : Number(r.lcp_ms),
+          cls: r.cls == null ? null : Number(r.cls),
+          seoScore: r.seo_score == null ? null : Number(r.seo_score),
+          errorCount: Number(r.error_count) || 0,
+          source: r.source,
+          created: Number(r.created),
+        }));
+      },
+      async record(owner, projectId, sample) {
+        const id = crypto.randomUUID();
+        const created = Date.now();
+        await query(
+          "INSERT INTO wing_monitors(id,owner,project_id,available,http_status,ttfb_ms,lcp_ms,cls,seo_score,error_count,source,created) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",
+          [
+            id,
+            owner,
+            projectId,
+            sample.available ? 1 : 0,
+            sample.httpStatus ?? null,
+            sample.ttfbMs ?? null,
+            sample.lcpMs ?? null,
+            sample.cls ?? null,
+            sample.seoScore ?? null,
+            sample.errorCount ?? 0,
+            String(sample.source || "check").slice(0, 32),
+            created,
+          ],
+        );
+        return { id, ...sample, created };
+      },
+    },
     close: () => (isPostgres ? db.end() : db.close()),
   };
 }
@@ -660,6 +884,41 @@ async function open(migrate) {
   const secret = env.BETTER_AUTH_SECRET || devSecret();
   if (dbMode === "mongodb") return openMongo(secret);
   return openSql(migrate, secret);
+}
+
+function formatConnection(c) {
+  if (!c || !c.tokenPrefix) {
+    return {
+      configured: false,
+      status: "Not Connected",
+      tokenPrefix: "",
+      sdkVersion: "",
+      env: "production",
+      lastSignal: 0,
+      lastHeartbeat: 0,
+      eventCount: 0,
+    };
+  }
+  const now = Date.now();
+  const lastSignal = Number(c.lastSignal) || 0;
+  const lastHeartbeat = Number(c.lastHeartbeat) || 0;
+  const eventCount = Number(c.eventCount) || 0;
+  let status = "Awaiting First Signal";
+  if (lastSignal > 0) {
+    if (now - lastSignal <= 3 * 60 * 1000 && eventCount > 0) status = "Receiving Telemetry";
+    else if (now - Math.max(lastHeartbeat, lastSignal) <= 5 * 60 * 1000) status = "Connected";
+    else status = "Connection Lost";
+  }
+  return {
+    configured: true,
+    status,
+    tokenPrefix: c.tokenPrefix,
+    sdkVersion: c.sdkVersion || "",
+    env: c.env || "production",
+    lastSignal,
+    lastHeartbeat,
+    eventCount,
+  };
 }
 
 export function clientIP(request) {
