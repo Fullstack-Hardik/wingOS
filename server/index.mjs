@@ -895,6 +895,7 @@ const server = createServer(async (req, res) => {
         const result = await runFullWebsiteAudit(safeHref, {
           owner,
           force: Boolean(body?.force),
+          formFactor: body?.formFactor === "mobile" ? "mobile" : "desktop",
           includeDeep: body?.includeDeep === true,
           includeLighthouse: body?.includeLighthouse === true,
           onStage: (st) => updateJobStage(job.id, st, "RUNNING"),

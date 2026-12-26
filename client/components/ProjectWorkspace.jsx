@@ -343,19 +343,14 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
     return () => clearTimeout(timer);
   }, [notice]);
 
-  const runPerformanceAudit = (force = true) =>
-    runTask("Running Lighthouse Performance Audit", "Running self-hosted Lighthouse", async () => {
-      if (!project.url) throw Error("Add a URL to run Performance Audit.");
-      const res = await auditJob("performance", {
-        url: project.url,
-        projectId: project.localOnly ? undefined : project.id,
-        force,
-        formFactor: device,
-      }, updateStage);
-      setLhAudit(res.audit);
-      if (res.audit.runtimeError) throw Error("The browser could not measure this page. Check its URL and availability.");
-      setNotice(`Lighthouse complete${res.audit.reusedCache ? " (reused cache)" : ""} — Performance ${res.audit.scores?.performance ?? "—"}, LCP ${res.audit.metrics?.lcpMs ?? "—"} ms.`);
-    });
+  const runMetrics = () => runTask("Running analysis", "Checking HTTP, SEO and TLS", async () => {
+    if (!project.url) throw Error("Add a project URL first.");
+    const result = await auditJob("full", {
+      url: project.url, projectId: project.localOnly ? undefined : project.id,
+      includeLighthouse: true, includeDeep: false, formFactor: device, force: true,
+    }, updateStage);
+    applyFull(result);
+  });
 
   function applyFull(res) {
       setPage(res.page || null);
@@ -363,7 +358,9 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
       setSeo(res.seo || null);
       setCheckStates(res.checks || null);
       // HTTP audit must never erase or relabel separately captured browser lab evidence.
-      if (res.lighthouse) setLhAudit(res.lighthouse);
+      if (res.lighthouse || res.checks?.some(c => c.id === "lighthouse" && c.state === "failed")) {
+        setLhAudit(res.lighthouse || null);
+      }
       if (res.deep) { setDeep(res.deep); setEvents(res.deep.console || []); }
       if (res.errors?.length) setError(res.errors.map(item => item.source + ": " + item.message).join(" · "));
       setLifecycle({ status: res.status || "COMPLETED", stage: res.errors?.length ? "Some checks unavailable" : "Measured evidence ready" });
@@ -715,8 +712,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
 
           {section === "performance" && (
             <MetricsLab audit={lhAudit} device={device} setDevice={setDevice}
-              disabled={!!busy || !project.url} runLab={runPerformanceAudit}
-              runHttp={runFullAudit} deep={deep} capture={() => runLiveBrowserCapture({device})}
+              disabled={!!busy || !project.url} busy={!!busy} runAnalysis={runMetrics}
               page={page} seo={seo} security={audits.security} ssl={sslInfo} />
           )}
 
@@ -907,11 +903,11 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
               </div>
             </div>
           )}
-          <footer className="wingNext no-print">
+          {section !== "performance" && <footer className="wingNext no-print">
             <WingAiIcon size={24} />
             <div><b>Next step</b><p className="hint">{findings[0]?.suggestedFix || "Run a full audit or import evidence before asking Wing AI for fixes."}</p></div>
             <button className="btn small secondary" onClick={() => setWingAiOpen(true)}>Review with AI</button>
-          </footer>
+          </footer>}
         </section>
       </div>
 

@@ -93,10 +93,10 @@ export function SeoEvidence({seo,page}) {
     <div className="auditPanelHead"><div><h3>Technical SEO & HTML</h3><p>Cheerio and Parse5 · server-rendered HTML, not Google indexing status</p></div><Code2 size={19}/></div>
     {seo||page?.html?<><div className="seoEvidenceGrid">
       {[["Title",seo?.meta?.title||page?.html?.title],["Meta description",seo?.meta?.description||page?.html?.descriptionText],["Canonical",seo?.meta?.canonical||page?.html?.canonical],["H1 headings",seo?.headings?.h1Count??page?.html?.h1],["Missing alt",seo?.images?.missingAltCount??page?.html?.missingAlt],["Internal links",seo?.links?.internalCount],["robots.txt",seo?.crawlFiles?.robotsTxt?.status || undefined],["sitemap.xml",seo?.crawlFiles?.sitemapXml?.status || undefined],["Sampled broken links",seo?.links?.sampledBroken?.length]].map(([name,value])=><div key={name}><small>{name}</small><strong>{value===null||value===undefined||value===""?"Not found / measured":String(value)}</strong></div>)}</div>
-    {seo?.issues?.length>0&&<div className="auditLedger">{seo.issues.map(issue=><details key={issue.id}>
-      <summary><CircleAlert size={15} className="orange"/> {issue.title} · {issue.severity}</summary>
+    {seo?.issues?.length>0&&<div className="auditLedger">{seo.issues.map(issue=><article key={issue.id}>
+      <strong><CircleAlert size={15} className="orange"/> {issue.title} · {issue.severity}</strong>
       <p>{issue.evidence}</p><p>{issue.explanation}</p>
       {issue.fix && <p><strong>Suggested fix</strong> {issue.fix}</p>}
-    </details>)}</div>}</>:<p className="auditEmpty">Run website analysis to inspect actual HTML and crawl files.</p>}
+    </article>)}</div>}</>:<p className="auditEmpty">Run analysis to inspect actual HTML and crawl files.</p>}
   </section>;
 }

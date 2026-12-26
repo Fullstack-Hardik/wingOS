@@ -157,6 +157,19 @@ function parseLhr(lhr, url, durationMs) {
   };
 
   return {
+    activity: {
+      requests: (audits["network-requests"]?.details?.items || []).map(item => ({
+        url: scrub(String(item.url || "").split(/[?#]/)[0]).slice(0, 240),
+        resourceType: item.resourceType,
+        status: item.statusCode,
+        transferSize: item.transferSize,
+        durationMs: Number.isFinite(item.networkEndTime) && Number.isFinite(item.networkRequestTime)
+          ? Math.round(item.networkEndTime - item.networkRequestTime) : null,
+      })).sort((a,b) => (b.durationMs ?? -1) - (a.durationMs ?? -1)).slice(0,10),
+      longTasks: (audits["long-tasks"]?.details?.items || [])
+        .filter(t => Number.isFinite(t.duration) && Number.isFinite(t.startTime))
+        .slice(0,50).map(({startTime,duration}) => ({startTime,duration})),
+    },
     engine: "lighthouse",
     engineVersion: lhr.lighthouseVersion || "unknown",
     measurementType: "laboratory",
@@ -270,7 +283,7 @@ export async function runLighthouseAudit(rawUrl, { owner = "anon", force = false
  * Reuses latest compatible Lighthouse audit when available, combines with cheerio technical SEO,
  * SSL check, security headers, and optionally live Playwright/axe-core DOM evidence.
  */
-export async function runFullWebsiteAudit(rawUrl, { owner = "anon", force = false, includeDeep = false, includeLighthouse = false, onStage = null } = {}) {
+export async function runFullWebsiteAudit(rawUrl, { owner = "anon", force = false, includeDeep = false, includeLighthouse = false, formFactor = 'desktop', onStage = null } = {}) {
   const safe = await validateOutboundUrl(rawUrl, { allowLoopback: local });
   const errors = [];
   const started = Date.now();
@@ -292,8 +305,8 @@ export async function runFullWebsiteAudit(rawUrl, { owner = "anon", force = fals
   let lh = null;
   let deep = null;
   if (includeLighthouse) {
-    onStage?.("Running optional Lighthouse lab audit");
-    lh = await capture("Lighthouse", () => runLighthouseAudit(safe.href, { owner, force, onStage }));
+    onStage?.("Measuring performance, accessibility, best practices and SEO");
+    lh = await capture("Lighthouse", () => runLighthouseAudit(safe.href, { owner, force, formFactor, onStage }));
     if (lh?.runtimeError) errors.push({ source: "Lighthouse", message: "Page measurement incomplete." });
   }
   if (includeDeep) {
