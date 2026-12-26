@@ -614,28 +614,48 @@ const server = createServer(async (req, res) => {
       if (!(await allow("repos",owner,20))) return many();
       const token = await githubToken();
       if (!token) return sendJson(res,{connected:false});
+      const fetchAll = reqUrl.searchParams.get("all") === "1";
       const page = z.coerce.number().int().min(1).max(100).safeParse(reqUrl.searchParams.get("page") || 1);
       if (!page.success) return fail("Invalid page.");
-      const response = await fetch("https://api.github.com/user/repos?affiliation=owner,collaborator,organization_member&sort=updated&per_page=100&page="+page.data,{
-        headers:{Authorization:"Bearer "+token,Accept:"application/vnd.github+json","User-Agent":"WingOS"},
-        redirect:"error",signal:AbortSignal.timeout(10000)
-      });
-      if (response.status===401) return sendJson(res,{connected:false});
-      if (!response.ok) return fail("GitHub could not list repositories. Try a public URL or folder.",502);
-      const rows=await response.json();
-      return sendJson(res,{connected:true,privateAccess:response.headers.get("x-oauth-scopes")?.split(",").some(x=>x.trim()==="repo")||rows.some(r=>r.private),more:rows.length===100,repos:rows
-        .map(r=>({
-          name:r.full_name,
-          shortName:r.name,
-          owner:r.owner?.login || "",
-          description:r.description ? String(r.description).slice(0,140) : "",
-          private:!!r.private,
-          language:r.language || "",
-          branch:r.default_branch || "main",
-          stars:Number(r.stargazers_count)||0,
-          updatedAt:r.pushed_at || r.updated_at || null,
-          url:r.html_url || "",
-        }))});
+      const maxPages = fetchAll ? 5 : 1;
+      const seen = new Set();
+      const collected = [];
+      let privateAccess = false;
+      let hasMore = false;
+      for (let p = page.data; p < page.data + maxPages; p++) {
+        const response = await fetch("https://api.github.com/user/repos?affiliation=owner,collaborator,organization_member&sort=updated&per_page=100&page="+p,{
+          headers:{Authorization:"Bearer "+token,Accept:"application/vnd.github+json","User-Agent":"WingOS"},
+          redirect:"error",signal:AbortSignal.timeout(10000)
+        });
+        if (response.status===401) return sendJson(res,{connected:false});
+        if (!response.ok) {
+          if (collected.length) break;
+          return fail("GitHub could not list repositories. Try a public URL or folder.",502);
+        }
+        const rows=await response.json();
+        if (response.headers.get("x-oauth-scopes")?.split(",").some(x=>x.trim()==="repo") || rows.some(r=>r.private)) {
+          privateAccess = true;
+        }
+        for (const r of rows) {
+          if (!r?.full_name || seen.has(r.full_name)) continue;
+          seen.add(r.full_name);
+          collected.push({
+            name:r.full_name,
+            shortName:r.name,
+            owner:r.owner?.login || "",
+            description:r.description ? String(r.description).slice(0,140) : "",
+            private:!!r.private,
+            language:r.language || "",
+            branch:r.default_branch || "main",
+            stars:Number(r.stargazers_count)||0,
+            updatedAt:r.pushed_at || r.updated_at || null,
+            url:r.html_url || "",
+          });
+        }
+        hasMore = rows.length === 100;
+        if (!hasMore) break;
+      }
+      return sendJson(res,{connected:true,privateAccess,more:hasMore,repos:collected});
     }
     // Projects CRUD
     if (path === "projects" && method === "GET") {

@@ -201,15 +201,26 @@ export default function WorkspaceHubPage() {
     loadHistory();
   }
 
-  async function listRepos(page = 1) {
+  async function listRepos(page = 1, all = true) {
     setReposLoading(true);
     try {
-      const x = await api("github/repos?page=" + page);
-      setRepos((old) => ({
-        ...x,
-        page,
-        repos: [...(page === 1 ? [] : old?.repos || []), ...(x.repos || [])],
-      }));
+      const qs = all ? "all=1&page=" + page : "page=" + page;
+      const x = await api("github/repos?" + qs);
+      setRepos((old) => {
+        const merged = [...(page === 1 ? [] : old?.repos || []), ...(x.repos || [])];
+        const unique = [];
+        const seen = new Set();
+        for (const r of merged) {
+          if (!r?.name || seen.has(r.name)) continue;
+          seen.add(r.name);
+          unique.push(r);
+        }
+        return {
+          ...x,
+          page,
+          repos: unique,
+        };
+      });
     } finally {
       setReposLoading(false);
     }
@@ -222,9 +233,10 @@ export default function WorkspaceHubPage() {
     setEditing(p);
     setMode(nextMode);
     setMsg("");
-    setRepos(null);
     modal.current?.showModal();
-    if (nextMode === "repo") runTask(() => listRepos(1));
+    if (nextMode !== "url") {
+      listRepos(1, true).catch(() => {});
+    }
   }
 
   function connectGitHub(privateAccess = false) {
@@ -1088,12 +1100,21 @@ export default function WorkspaceHubPage() {
         </div>
 
         <div className="projectModalBody">
-          {mode === "repo" && (
+          {mode !== "url" && (
             <div className="repoPickerSection">
+              <div className="repoPickerHeader">
+                <span>GitHub repositories</span>
+                {repos?.connected && (
+                  <small className="dim">
+                    {(repos.repos || []).length} loaded
+                  </small>
+                )}
+              </div>
+
               {reposLoading && !repos && (
                 <div className="repoLoadingRow">
                   <Loader2 size={15} className="spin orange" />
-                  <span>Fetching your GitHub repositories…</span>
+                  <span>Loading your GitHub repositories…</span>
                 </div>
               )}
 
@@ -1101,7 +1122,7 @@ export default function WorkspaceHubPage() {
                 <TintedAlertBanner
                   tone="info"
                   title="GitHub not connected"
-                  description="Link your GitHub account to view and import your repositories."
+                  description="Link your GitHub account to choose from all your owner/project repositories."
                   actionLabel="Connect GitHub"
                   onAction={() => connectGitHub()}
                 />
@@ -1122,7 +1143,7 @@ export default function WorkspaceHubPage() {
                     <Search size={14} className="dim" />
                     <input
                       type="search"
-                      placeholder={`Filter ${(repos.repos || []).length} repositories…`}
+                      placeholder={`Search ${(repos.repos || []).length} repositories (owner/project)…`}
                       value={repoFilter}
                       onChange={(e) => setRepoFilter(e.target.value)}
                     />
@@ -1132,12 +1153,13 @@ export default function WorkspaceHubPage() {
                       </button>
                     )}
                   </div>
-                  <div className="repoListClean">
+                  <div className="repoListClean" role="listbox" aria-label="GitHub repositories">
                     {(() => {
                       const q = repoFilter.trim().toLowerCase();
                       const filteredRepos = (repos.repos || []).filter(
                         (r) =>
                           r.name.toLowerCase().includes(q) ||
+                          (r.owner || "").toLowerCase().includes(q) ||
                           (r.language || "").toLowerCase().includes(q) ||
                           (r.description || "").toLowerCase().includes(q),
                       );
@@ -1155,6 +1177,8 @@ export default function WorkspaceHubPage() {
                         return (
                           <button
                             type="button"
+                            role="option"
+                            aria-selected={isSelected}
                             key={r.name}
                             className={"repoCardItem " + (isSelected ? "is-selected" : "")}
                             onClick={() => {
@@ -1196,7 +1220,7 @@ export default function WorkspaceHubPage() {
                       type="button"
                       className="btn small secondary full"
                       disabled={reposLoading}
-                      onClick={() => runTask(() => listRepos((repos.page || 1) + 1))}
+                      onClick={() => listRepos((repos.page || 1) + 1, false).catch(() => {})}
                     >
                       {reposLoading ? "Loading more…" : "Load more repositories"}
                     </button>
@@ -1208,15 +1232,25 @@ export default function WorkspaceHubPage() {
 
           <form key={mode + (editing?.id || "") + urlInput} onSubmit={saveProject} className="projectFormGrid">
             <label hidden={mode === "url"} className="formSpan2">
-              <span>GitHub repository {mode !== "repo" && <em>(optional)</em>}</span>
+              <span>GitHub repository (owner/project) {mode !== "repo" && <em>(optional)</em>}</span>
               <input
                 name="repo"
+                list="wingos-github-repos"
                 required={mode === "repo"}
                 maxLength={160}
                 defaultValue={selectedRepo || editing?.repo || ""}
-                placeholder="owner/repository"
+                placeholder="owner/project"
                 onChange={(e) => setSelectedRepo(e.target.value)}
               />
+              {repos?.connected && (
+                <datalist id="wingos-github-repos">
+                  {(repos.repos || []).map((r) => (
+                    <option key={r.name} value={r.name}>
+                      {r.name} ({r.branch}{r.private ? " · Private" : ""})
+                    </option>
+                  ))}
+                </datalist>
+              )}
             </label>
             <label className="formSpan2">
               <span>Website or localhost URL {mode !== "url" && <em>(optional)</em>}</span>
