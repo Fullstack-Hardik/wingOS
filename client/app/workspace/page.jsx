@@ -474,6 +474,12 @@ export default function WorkspaceHubPage() {
                               <span className={"envBadge " + (p.envType || "local")}>{p.envType || "local"}</span>
                             </div>
                             <h3>{p.name}</h3>
+                          {p.updated && <small>Updated {new Date(p.updated).toLocaleString()}</small>}
+                          <span className="wingActivity">{days.map(d => {
+                            const count = reports.filter(r => r.projectId === p.id && dayKey(r.created) === d.detail).length;
+                            return <i key={d.detail} data-active={count > 0} title={d.detail + " · " + count + " saved reports"} />;
+                          })}</span>
+                          <small>Saved report activity · last 7 days</small>
                             {p.url && <p className="mono dim">{p.url}</p>}
                             {p.repo && <p className="mono dim" style={{ fontSize: 11 }}>{p.repo}</p>}
                             <span className="textLink">Open workspace <ArrowRight size={14} /></span>
@@ -557,6 +563,12 @@ export default function WorkspaceHubPage() {
                             <span className={"envBadge " + (p.envType || "local")}>{p.envType || "local"}</span>
                           </div>
                           <h3>{p.name}</h3>
+                          {p.updated && <small>Updated {new Date(p.updated).toLocaleString()}</small>}
+                          <span className="wingActivity">{days.map(d => {
+                            const count = reports.filter(r => r.projectId === p.id && dayKey(r.created) === d.detail).length;
+                            return <i key={d.detail} data-active={count > 0} title={d.detail + " · " + count + " saved reports"} />;
+                          })}</span>
+                          <small>Saved report activity · last 7 days</small>
                           {p.url && <p className="mono dim">{p.url}</p>}
                           {p.repo && <p className="mono dim" style={{ fontSize: 11 }}>{p.repo}</p>}
                           <span className="textLink">Open workspace <ArrowRight size={14} /></span>

@@ -50,6 +50,8 @@ export default function WebsiteDevTools({
   onCapture,
   onClearConsole,
   onClearNetwork,
+  onScanNetwork,
+  networkScan,
   onAddManualConsole,
   onImportHar,
   onOpenSource,
@@ -58,11 +60,10 @@ export default function WebsiteDevTools({
   const [device, setDevice] = useState("desktop");
   const [throttle, setThrottle] = useState("none");
   const [disableCache, setDisableCache] = useState(false);
-  const [keepLog, setKeepLog] = useState(false);
   const [selectedNode, setSelectedNode] = useState(null);
 
   const runCapture = (opts = {}) =>
-    onCapture?.({ device, throttle, disableCache, preserve: Boolean(opts.preserve ?? keepLog) });
+    onCapture?.({ device, throttle, disableCache, preserve: Boolean(opts.preserve) });
 
   const consoleErrCount = events.filter((c) => c.level === "error" || ["error", "exception", "rejection"].includes(c.kind)).length;
 
@@ -85,7 +86,7 @@ export default function WebsiteDevTools({
           ))}
         </div>
 
-        <div className="row gap wrap">
+        {tab !== "network" && <div className="row gap wrap">
           <select value={device} onChange={(e) => setDevice(e.target.value)} aria-label="Device profile" style={{ width: 112, padding: "4px 7px", fontSize: 11.5 }}>
             <option value="desktop">Desktop</option>
             <option value="mobile">Mobile</option>
@@ -100,11 +101,15 @@ export default function WebsiteDevTools({
             Disable cache
           </label>
           <button type="button" className="btn small" disabled={!project.url || busy} onClick={() => runCapture()}>
-            <RefreshCw size={12} /> Capture (CDP)
+            <RefreshCw size={12} /> {busy ? "Working…" : "Capture page"}
           </button>
-        </div>
+        </div>}
       </div>
 
+      {tab !== "network" && <div className="wingDetails">
+        {deep ? <span>Captured {new Date(deep.observedAt).toLocaleString()} · {network.length} requests · {events.length} console messages · {deep.dom?.totalNodes} elements</span>
+          : "HTTP records are available without a browser. Import HAR or logs for real telemetry, or try optional browser capture."}
+      </div>}
       {/* ELEMENTS */}
       {tab === "elements" && (
         deep?.dom?.tree ? (
@@ -132,7 +137,7 @@ export default function WebsiteDevTools({
             </div>
           </div>
         ) : (
-          <div className="flatEmpty">Click <strong>Capture (CDP)</strong> to inspect the live rendered DOM tree and computed styles.</div>
+          page?.html ? <div className="auditPanel"><h3>Static HTML inventory · Parse5</h3><p className="hint">Source HTML only. Rendered DOM and computed styles require optional browser capture.</p><div className="seoEvidenceGrid">{[["Title",page.html.title],["H1",page.html.h1],["Images",page.html.images],["Missing alt",page.html.missingAlt],["Scripts",page.html.scripts],["Links",page.html.links]].map(([label,value])=><div key={label}><small>{label}</small><strong>{value??"Not measured"}</strong></div>)}</div></div> : <div className="flatEmpty">Run website analysis for static HTML or optional browser capture for rendered DOM.</div>
         )
       )}
 
@@ -153,17 +158,12 @@ export default function WebsiteDevTools({
         <div className="flow">
           <NetworkPanel
             requests={network}
-            perf={deep?.performance || null}
             projectName={project.name}
             busy={busy}
             canCapture={Boolean(project.url)}
-            keepLog={keepLog}
-            onKeepLogChange={setKeepLog}
-            disableCache={disableCache}
-            onDisableCacheChange={setDisableCache}
-            throttle={throttle}
-            onThrottleChange={setThrottle}
-            onCapture={() => runCapture()}
+            onCapture={opts => onCapture?.(opts)}
+            onScan={onScanNetwork}
+            scan={networkScan}
             onClear={onClearNetwork}
             onImportHar={onImportHar}
           />
@@ -217,7 +217,7 @@ export default function WebsiteDevTools({
               </div>
             </div>
           ) : (
-            <div className="flatEmpty">Click <strong>Capture (CDP)</strong> to inspect loaded stylesheets and script coverage.</div>
+            page?.html ? <div className="twoColCharts"><div><h4>Declared stylesheets</h4>{page.html.stylesheets?.map((url,i)=><div key={i} className="flatListRow mono">{url}</div>)}</div><div><h4>Declared scripts</h4>{page.html.externalScripts?.map((script,i)=><div key={i} className="flatListRow mono">{script.src}</div>)}</div></div> : <div className="flatEmpty">Run website analysis for declared public assets. Runtime coverage requires optional browser capture.</div>
           )}
         </div>
       )}
@@ -235,11 +235,11 @@ export default function WebsiteDevTools({
               <div><small>INP (Field)</small><strong className="dim">N/A</strong></div>
             </div>
             <p className="hint" style={{ margin: 0 }}>
-              Laboratory timings captured via CDP ({device}, throttle: {throttle}, cache {disableCache ? "disabled" : "enabled"}). Use <strong>Performance &amp; Lighthouse</strong> for full Lighthouse audits.
+              Laboratory timings captured via CDP ({device}, throttle: {throttle}, cache {disableCache ? "disabled" : "enabled"}). Use <strong>Performance &amp; SEO</strong> for full Lighthouse audits.
             </p>
           </div>
         ) : (
-          <div className="flatEmpty">Click <strong>Capture (CDP)</strong> to measure live navigation and paint timings.</div>
+          page ? <div className="auditPanel"><h3>HTTP response timings</h3><p className="hint">Measured server-side request, not browser rendering.</p><div className="seoEvidenceGrid">{[["TTFB (ms)",page.ttfbMs],["Total HTTP (ms)",page.ms],["HTML bytes",page.bytes]].map(([label,value])=><div key={label}><small>{label}</small><strong>{value??"Not measured"}</strong></div>)}</div></div> : <div className="flatEmpty">Run website analysis to measure HTTP timing; browser capture is optional.</div>
         )
       )}
 
@@ -266,7 +266,7 @@ export default function WebsiteDevTools({
             </div>
           </div>
         ) : (
-          <div className="flatEmpty">Click <strong>Capture (CDP)</strong> to inspect redacted storage keys, cookie flags, and service workers.</div>
+          <div className="flatEmpty">Click <strong>{busy ? "Working…" : "Capture page"}</strong> to inspect redacted storage keys, cookie flags, and service workers.</div>
         )
       )}
 

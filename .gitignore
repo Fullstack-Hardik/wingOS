@@ -16,3 +16,7 @@ server/.wingos/
 reports/
 playwright-report/
 test-results/
+
+# Runtime reports stay ignored; this directory contains application source.
+!server/modules/traffic-testing/reports/
+!server/modules/traffic-testing/reports/traffic-report.mjs

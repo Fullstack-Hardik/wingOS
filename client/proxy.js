@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { backendOrigin } from "./lib/backend-url.mjs";
 
 export async function proxy(request) {
   const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
@@ -10,7 +11,7 @@ export async function proxy(request) {
   const isYouTube = path.startsWith("/youtube");
   const isBrowser = path.startsWith("/browser");
   if (isWorkspace || isProfile || path === "/tools") {
-    const base = (process.env.API_URL || process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:4000").replace(/\/+$/, "");
+    const base = backendOrigin();
     let active = false;
     if (request.headers.has("cookie")) {
       try {

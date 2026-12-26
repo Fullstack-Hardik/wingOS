@@ -252,9 +252,10 @@ test(
       [],
     );
 
+    let proof = "";
     const fixture = createServer((req, res) => {
       res.setHeader("Content-Type", "text/plain");
-      res.end(req.method);
+      res.end(req.url === "/.well-known/wingos-verify.txt" ? proof : req.method);
     }).listen(0, "127.0.0.1");
     await once(fixture, "listening");
     t.after(() => fixture.close());
@@ -266,6 +267,26 @@ test(
       assert.equal(result.body, method);
     }
 
+    const url = "http://127.0.0.1:" + fixture.address().port;
+    const verify = data => request("traffic/verify-target", { url, projectId: created.id, method: "http", ...data }, first);
+    const issued = await (await verify({ action: "generate" })).json();
+    const token = issued.target.token;
+    assert.equal((await verify({ token: "wingos-verify=stale" })).status, 409);
+    proof = token + "-suffix";
+    assert.equal((await verify({ token })).status, 403);
+    proof = token + "\n";
+    assert.equal((await (await verify({ token })).json()).target.verified, true);
+
+    for (const kind of ["performance", "full"]) {
+      const queued = await request("audit/" + kind, { url: "file:///invalid", background: true }, first);
+      assert.equal(queued.status, 400);
+      const blocked = await request("audit/" + kind, { url: "https://192.168.1.1", background: true }, first);
+      assert.equal(blocked.status, 202);
+      const path = "inspect/jobs/" + (await blocked.json()).id;
+      assert.equal((await request(path, undefined, second)).status, 404);
+      const result = await (await request(path, undefined, first)).json();
+      assert.equal(result.state, "failed");
+    }
     assert.ok((await request("auth/sign-out", {}, first)).ok);
     assert.equal((await request("projects", undefined, first)).status, 401);
     assert.equal((await request("search?q=Service", undefined, first, "GET")).status, 401);

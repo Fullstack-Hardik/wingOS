@@ -221,6 +221,15 @@ export default function CodeViewer({
           </div>
         </div>
 
+        {activeFile?.content && <details className="wingDetails">
+          <summary>File overview · {activeFile.content.split("\n").length} lines</summary>
+          <div>{activeFile.path.split("/").join(" → ")}</div>
+          <p>{/\.css$/.test(activeFile.path) ? "Styles and layout rules" :
+            /package\.json$/.test(activeFile.path) ? "Package metadata, dependencies and scripts" :
+            /\.md$/.test(activeFile.path) ? "Markdown documentation" :
+            /\.[jt]sx$/.test(activeFile.path) ? "Source with JSX markup" : "Read-only source"}</p>
+          <p>Named declarations · {Array.from(activeFile.content.matchAll(/^(?:export (?:default )?)?(?:async )?(?:function|class|def|const) (\w+)/gm), m => m[1]).slice(0, 12).join(", ") || "None detected"}</p>
+        </details>}
         {codeMatches.length > 0 && (
           <div className="cmMatchBar mono">
             {codeMatches.length} match{codeMatches.length === 1 ? "" : "es"}:{" "}

@@ -10,6 +10,9 @@ import {
   FolderCode,
   Sparkles,
   ShieldCheck,
+  CheckCircle2,
+  CircleAlert,
+  Gauge,
   Send,
   ChevronRight,
   Compass,
@@ -40,7 +43,7 @@ const features = [
   [
     SquareTerminal,
     "Console & Runtime Errors",
-    "Capture runtime errors, warnings, and unhandled rejections from development builds or paste stack traces for instant triage.",
+    "Import real runtime errors and warnings from your own app, or use optional browser capture.",
   ],
   [
     FolderCode,
@@ -57,12 +60,14 @@ const features = [
 export default function HomePage() {
   const [menu, setMenu] = useState(false);
   const [logged, setLogged] = useState(false);
+  const [platformStatus,setPlatformStatus] = useState("checking");
   const { theme, toggleTheme } = useTheme();
 
   useEffect(() => {
     api("session")
       .then((data) => setLogged(Boolean(data.active)))
       .catch(() => {});
+    api("config").then(d=>setPlatformStatus(d.ready?"ready":"unavailable")).catch(()=>setPlatformStatus("unavailable"));
   }, []);
 
   const studioUrl = logged ? "/workspace" : "/login?mode=signup";
@@ -133,6 +138,11 @@ export default function HomePage() {
         </div>
       </section>
 
+      <section className="auditCapabilities" aria-label="Analysis capabilities">
+        <div className="auditCapability"><Gauge size={22} className="orange"/><strong>HTTP-first analysis</strong><small>Status, response time, HTML metadata, redirects and TLS. No browser download required.</small></div>
+        <div className="auditCapability"><FolderCode size={22} className="orange"/><strong>Source evidence</strong><small>Dependency inventory, static routes and repository architecture. Optional HAR and runtime capture.</small></div>
+        <div className="auditCapability">{platformStatus==="ready"?<CheckCircle2 size={22} className="green"/>:platformStatus==="unavailable"?<CircleAlert size={22} className="orange"/>:<span className="auditDot"/>}<strong>{platformStatus==="ready"?"Backend reachable":platformStatus==="unavailable"?"Backend not ready":"Checking backend"}</strong><small>Live configuration check. Project-specific measurements appear after an audit.</small></div>
+      </section>
       <section className="block" id="features">
         <div className="label">
           <Sparkles size={15} /> Core Platform

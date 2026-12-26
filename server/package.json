@@ -7,6 +7,7 @@
     "node": ">=22.16.0"
   },
   "scripts": {
+    "prebuild": "node --test tests/local-imports.test.mjs tests/traffic-report.test.mjs",
     "build": "node service.mjs build",
     "dev": "node --watch --env-file-if-exists=.env index.mjs",
     "start": "node --env-file-if-exists=.env service.mjs",

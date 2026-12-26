@@ -62,6 +62,7 @@ export default function ProjectConnectionView({ project }) {
   }, [loadState, refreshPrompt, framework]);
 
   async function generateToken() {
+    if (c.configured && !window.confirm("Replace the current key? Existing senders will stop reporting until you update them.")) return;
     setBusy("token");
     setError("");
     try {
@@ -102,7 +103,7 @@ export default function ProjectConnectionView({ project }) {
           <div>
             <h3 className="row gap"><PlugZap size={16} className="orange" /> Monitoring SDK Connection</h3>
             <p className="hint" style={{ marginTop: 4 }}>
-              Connecting an authorized app unlocks real runtime errors, API latency, request counts, and heartbeat health beyond public URL inspection. No passwords, cookies, tokens, or form values are ever collected.
+              Connecting an authorized app unlocks real runtime errors, API latency, request counts, and heartbeat health beyond public URL inspection.
             </p>
           </div>
           <div className="row gap">
@@ -115,6 +116,13 @@ export default function ProjectConnectionView({ project }) {
           </div>
         </div>
 
+        <details className="wingDetails" open={!c.configured}>
+          <summary>How does the SDK work? What happens when I rotate the key?</summary>
+          <p>1. Generate a project key and store it on your server. Keep it out of public source files.</p>
+          <p>2. Your app → authenticated heartbeat → WingOS. A heartbeat means the integration can reach WingOS.</p>
+          <p>3. Instrumented requests and errors → events below. Only code that sends events appears here. Review messages for personal data.</p>
+          <p>Rotate if the key was exposed. Replace the old key on each sender, restart and check the last signal time.</p>
+        </details>
         <div className="kvGrid mono">
           <div><span>Connection Status</span><strong>{c.status}</strong></div>
           <div><span>Token Prefix</span><strong>{c.tokenPrefix ? `${c.tokenPrefix}…` : "Not generated"}</strong></div>

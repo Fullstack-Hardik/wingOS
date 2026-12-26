@@ -76,7 +76,8 @@ export async function testRedisReachable() {
       const pong = await client.ping();
       const ok = pong === "PONG";
       rt.redisReachable = ok;
-      rt.queueMode = ok ? "bullmq-redis" : "in-process";
+      // Redis reachability does not mean a distributed worker exists.
+      rt.queueMode = "in-process";
       rt.redisChecked = true;
       return ok;
     } finally {

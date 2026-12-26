@@ -1,16 +1,12 @@
 import * as cheerio from "cheerio";
 import { local } from "./db.mjs";
 import { validateOutboundUrl } from "./net-guard.mjs";
+import { fetchPublicDocument } from "./http-probe.mjs";
 import { scrub } from "./inspect-utils.mjs";
 
 async function safeFetchText(rawUrl, maxBytes = 200000, timeoutMs = 8000) {
   const safe = await validateOutboundUrl(rawUrl, { allowLoopback: local });
-  const res = await fetch(safe.href, {
-    method: "GET",
-    redirect: "manual",
-    headers: { "User-Agent": "WingOS-SEO-Inspector/2.0" },
-    signal: AbortSignal.timeout(timeoutMs),
-  });
+  const { response: res, url: finalUrl } = await fetchPublicDocument(safe.href, { allowLoopback: local, timeoutMs, headers: { "User-Agent": "WingOS-SEO-Inspector/2.0" } });
   let text = "";
   if (res.body && res.status >= 200 && res.status < 300) {
     const reader = res.body.getReader();
@@ -31,7 +27,7 @@ async function safeFetchText(rawUrl, maxBytes = 200000, timeoutMs = 8000) {
     await res.body.cancel().catch(() => {});
   }
   return {
-    url: safe.href,
+    url: finalUrl,
     status: res.status,
     contentType: res.headers.get("content-type") || "",
     location: res.headers.get("location") || "",
@@ -53,7 +49,8 @@ export async function runDeepSeoAnalysis(rawUrl) {
   const fetchMs = Math.round(performance.now() - start);
   if (main.status < 200 || main.status >= 300) throw Error(`Target returned HTTP ${main.status}; use the final working page URL before running SEO.`);
   if (!main.contentType.toLowerCase().includes("html")) throw Error("SEO analysis requires an HTML page, not an API response or file.");
-  const origin = safe.origin;
+  const final = new URL(main.url);
+  const origin = final.origin;
 
   // Check robots.txt and sitemap.xml in parallel.
   const [robotsRes, sitemapRes] = await Promise.all([
@@ -134,14 +131,14 @@ export async function runDeepSeoAnalysis(rawUrl) {
     const rawHref = ($(el).attr("href") || "").trim();
     if (!rawHref || rawHref.startsWith("#") || rawHref.startsWith("mailto:") || rawHref.startsWith("tel:")) return;
     try {
-      const abs = new URL(rawHref, safe.href);
+      const abs = new URL(rawHref, final.href);
       if (abs.origin === origin) internalLinks.add(abs.origin + abs.pathname);
       else if (["http:", "https:"].includes(abs.protocol)) externalLinks.add(abs.href);
     } catch {}
   });
 
   const brokenLinks = [];
-  const sampleInternal = [...internalLinks].filter((l) => l !== safe.origin + safe.pathname).slice(0, 8);
+  const sampleInternal = [...internalLinks].filter((l) => l !== final.origin + final.pathname).slice(0, 8);
   await Promise.all(
     sampleInternal.map(async (linkUrl) => {
       try {

@@ -24,7 +24,7 @@ if (process.argv[2] === "build") {
         HOME: process.env.HOME,
       },
     });
-    if (!process.env.BROWSER_WS_ENDPOINT?.trim()) {
+    if (process.env.PLAYWRIGHT_INSTALL_BROWSER === "true" && !process.env.BROWSER_WS_ENDPOINT?.trim()) {
       execFileSync(process.platform === "win32" ? "npm.cmd" : "npm", ["exec", "--workspace=server", "--", "playwright", "install", "chromium"], {
         cwd: root, stdio: "inherit", env: process.env,
       });

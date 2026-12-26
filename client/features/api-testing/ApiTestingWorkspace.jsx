@@ -15,9 +15,14 @@ import { api } from "../../lib/api.mjs";
 import { apiTarget } from "../../lib/inspect.mjs";
 
 const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
-const STORE_COL = "wingos_api_collections_v1";
-const STORE_HIST = "wingos_api_history_v1";
-const STORE_ENV = "wingos_api_env_v1";
+
+const descriptions = {
+  GET: "Read a resource without changing it.", POST: "Submit data or create a record.",
+  PUT: "Replace an existing record.", PATCH: "Update selected fields.",
+  DELETE: "Remove a resource. Check the address before sending.",
+  HEAD: "Read response headers only.", OPTIONS: "Ask which operations the server supports."
+};
+
 
 function loadJson(key, fallback) {
   try {
@@ -42,7 +47,10 @@ function evalPath(obj, pathStr) {
     .reduce((cur, seg) => (cur != null && typeof cur === "object" ? cur[seg] : undefined), obj);
 }
 
-export default function ApiTestingWorkspace({ projectUrl = "", onRecordNetwork = null, providers = {} }) {
+export default function ApiTestingWorkspace({ projectUrl = "", onRecordNetwork = null, projectId, routes = [] }) {
+  const STORE_COL = "wingos_api_collections_v2:" + projectId;
+  const STORE_ENV = "wingos_api_env_v2:" + projectId;
+  const STORE_HIST = "wingos_api_history_v2:" + projectId;
   const [method, setMethod] = useState("GET");
   const [url, setUrl] = useState(projectUrl || "");
   const [mode, setMode] = useState("server"); // "server" | "browser"
@@ -55,7 +63,7 @@ export default function ApiTestingWorkspace({ projectUrl = "", onRecordNetwork =
   const [authToken, setAuthToken] = useState("");
   const [authKeyName, setAuthKeyName] = useState("X-Api-Key");
   const [bodyType, setBodyType] = useState("json"); // json | form | raw
-  const [bodyText, setBodyText] = useState('{\n  "ping": true\n}');
+  const [bodyText, setBodyText] = useState("");
   const [assertions, setAssertions] = useState([
     { id: "a1", type: "status_equals", target: "200" },
     { id: "a2", type: "time_lt", target: "2000" },
@@ -71,14 +79,10 @@ export default function ApiTestingWorkspace({ projectUrl = "", onRecordNetwork =
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
-  // Optional Postman RapidAPI proxy (honestly shows 401/error if upstream requires Postman X-Api-Key)
-  const [pmPath, setPmPath] = useState("/me");
-  const [pmResult, setPmResult] = useState(null);
-
   useEffect(() => {
     setEnvVars(
       loadJson(STORE_ENV, [
-        { key: "BASE_URL", value: projectUrl ? projectUrl.replace(/\/+$/, "") : "https://api.example.com", enabled: true },
+        { key: "BASE_URL", value: projectUrl ? projectUrl.replace(/\/+$/, "") : "", enabled: true },
       ]),
     );
     setCollections(loadJson(STORE_COL, []));
@@ -88,6 +92,17 @@ export default function ApiTestingWorkspace({ projectUrl = "", onRecordNetwork =
   useEffect(() => {
     if (projectUrl && !url) setUrl(projectUrl);
   }, [projectUrl, url]);
+
+  function resetRequest() {
+    setParams([]);
+    setHeaders([]);
+    setAuthType("none");
+    setAuthToken("");
+    setBodyText("");
+    setReply(null);
+    setError("");
+    setAssertResults([]);
+  }
 
   const persist = (k, val) => {
     try {
@@ -203,7 +218,7 @@ export default function ApiTestingWorkspace({ projectUrl = "", onRecordNetwork =
       const histItem = {
         id: crypto.randomUUID(),
         method,
-        url,
+        url: cleanUrl.split(/[?#]/)[0],
         status: enriched.status,
         ms: enriched.ms,
         at: Date.now(),
@@ -225,7 +240,7 @@ export default function ApiTestingWorkspace({ projectUrl = "", onRecordNetwork =
       method,
       url,
       params,
-      headers,
+      headers: headers.filter(h => !/authorization|cookie|key|secret|token/i.test(h.key)),
       bodyType,
       bodyText,
       assertions,
@@ -299,15 +314,15 @@ export default function ApiTestingWorkspace({ projectUrl = "", onRecordNetwork =
         <div>
           <h1>API Testing Workspace</h1>
           <p className="hint" style={{ marginTop: 2 }}>
-            Postman-style single HTTP endpoint runner. Individual API requests are <strong>not</strong> counted as website visitors or browser traffic sessions.
+            {mode === "server" ? "WingOS sends the request from its server. Use this for a hosted API." : "Your browser sends the request directly. The API must allow your browser origin (CORS)."}
           </p>
         </div>
         <div className="modeToggle">
           <button type="button" className={mode === "server" ? "active" : ""} onClick={() => setMode("server")}>
-            Server Proxy (no CORS)
+            Send from WingOS
           </button>
           <button type="button" className={mode === "browser" ? "active" : ""} onClick={() => setMode("browser")}>
-            Browser Direct
+            Send from my browser
           </button>
         </div>
       </div>
@@ -347,21 +362,22 @@ export default function ApiTestingWorkspace({ projectUrl = "", onRecordNetwork =
 
           <div className="row gap" style={{ paddingTop: 10, borderTop: "1px solid var(--line)" }}>
             <Clock size={14} className="orange" />
-            <strong style={{ fontSize: 12 }}>History ({history.length})</strong>
+            <strong>History ({history.length})</strong>
+            <button className="textLink" onClick={()=>{setHistory([]);persist(STORE_HIST,[])}}>Clear</button>
           </div>
           {history.length === 0 ? (
             <p className="hint" style={{ fontSize: 11, margin: 0 }}>Recent HTTP calls appear here.</p>
           ) : (
-            history.slice(0, 12).map((h) => (
+            history.map((h) => (
               <button
                 key={h.id}
                 type="button"
-                className="histItem mono"
-                onClick={() => { setMethod(h.method); setUrl(h.url); }}
+                className="histItem mono" title={h.url}
+                onClick={() => { setMethod(h.method); setUrl(h.url); resetRequest(); }}
               >
                 <span className={h.status >= 400 || !h.status ? "orange" : "green"}>{h.status || "ERR"}</span>{" "}
                 <strong>{h.method}</strong>{" "}
-                <span className="dim">{h.url.replace(/^https?:\/\//, "").slice(0, 20)}</span>
+                <span className="dim">{h.url.replace(/^https?:\/\//, "").slice(0, 36)}</span><br/><small>{new Date(h.at).toLocaleString()} · {h.ms} ms</small>
               </button>
             ))
           )}
@@ -369,6 +385,12 @@ export default function ApiTestingWorkspace({ projectUrl = "", onRecordNetwork =
 
         {/* Main Request + Response Builder */}
         <div className="flow">
+          <details className="wingDetails">
+            <summary>Routes found in source · {routes.length}</summary>
+            {!routes.length && <p>Import a folder or repository to list routes. A URL alone cannot reveal every endpoint.</p>}
+            {routes.map((r,i) => <button type="button" key={i} className="flatListRow mono" disabled={!METHODS.includes(r.method)} onClick={()=>{setMethod(r.method);setUrl(r.path);resetRequest()}}>{r.method} {r.path}</button>)}
+          </details>
+          <p className="hint"><b>{method}</b> · {descriptions[method]} Headers describe the request. Body contains the data you send. History excludes query values and bodies.</p>
           <form onSubmit={sendRequest} className="surface pad flow">
             <div className="row gap requestBar">
               <select value={method} onChange={(e) => setMethod(e.target.value)} aria-label="HTTP method">
@@ -555,40 +577,7 @@ export default function ApiTestingWorkspace({ projectUrl = "", onRecordNetwork =
             </div>
           )}
 
-          {/* Optional Postman RapidAPI proxy diagnostic */}
-          <details className="surface pad">
-            <summary className="mono" style={{ fontSize: 12, cursor: "pointer" }}>
-              Optional: RapidAPI Postman Hub Proxy ({providers.postman ? "Configured" : "Unavailable"})
-            </summary>
-            <div className="flow" style={{ marginTop: 10 }}>
-              <p className="hint" style={{ margin: 0 }}>
-                Note: <code>postman6.p.rapidapi.com</code> may return HTTP 401 if an upstream Postman <code>X-Api-Key</code> is required. WingOS&apos;s built-in API Testing runner above needs no external key.
-              </p>
-              <div className="row gap requestBar">
-                <input value={pmPath} onChange={(e) => setPmPath(e.target.value)} placeholder="/me" />
-                <button
-                  type="button"
-                  className="btn small secondary"
-                  disabled={!providers.postman || busy}
-                  onClick={async () => {
-                    setBusy(true);
-                    try {
-                      setPmResult(await api("postman/rapid", { path: pmPath, method: "GET" }));
-                    } catch (e) {
-                      setPmResult({ ok: false, errorMessage: e.message });
-                    } finally {
-                      setBusy(false);
-                    }
-                  }}
-                >
-                  Test Proxy
-                </button>
-              </div>
-              {pmResult && (
-                <pre className="response">{JSON.stringify(pmResult, null, 2)}</pre>
-              )}
-            </div>
-          </details>
+
         </div>
       </div>
     </div>

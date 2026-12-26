@@ -272,11 +272,11 @@ export function MonitorHistoryCharts({ samples = [] }) {
         .reverse()
         .map((s) => ({
           time: new Date(s.created).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-          availability: s.available ? 100 : 0,
-          ttfbMs: s.ttfbMs,
+          availability: s.httpStatus >= 200 && s.httpStatus < 400 ? 100 : 0,
+          ttfbMs: ["http-audit", "availability-check", "deep-inspector", "full-audit"].includes(s.source) ? s.ttfbMs : null,
           lcpMs: s.lcpMs,
           seoScore: s.seoScore,
-          errors: s.errorCount || 0,
+          errors: s.source === "deep-inspector" ? s.errorCount ?? null : null,
         })),
     [samples],
   );
@@ -294,7 +294,7 @@ export function MonitorHistoryCharts({ samples = [] }) {
   return (
     <div className="twoColCharts">
       <div className="surface pad flow">
-        <h4>Website Availability &amp; Error Frequency</h4>
+        <h4>Observed HTTP availability &amp; captured console errors</h4>
         <div style={{ width: "100%", height: 220 }}>
           <ResponsiveContainer width="100%" height="100%">
             <AreaChart data={ordered}>
@@ -303,8 +303,8 @@ export function MonitorHistoryCharts({ samples = [] }) {
               <YAxis tick={{ fill: "var(--dim)", fontSize: 10 }} />
               <Tooltip contentStyle={{ background: "var(--tile)", border: "1px solid var(--line)", color: "var(--ink)" }} />
               <Legend />
-              <Area type="stepAfter" dataKey="availability" name="Up (%)" stroke="#34d399" fill="rgba(52,211,153,0.18)" />
-              <Line type="monotone" dataKey="errors" name="Errors" stroke="#ef4444" />
+              <Area type="stepAfter" dataKey="availability" name="HTTP success (100 = yes)" stroke="#34d399" fill="rgba(52,211,153,0.18)" />
+              <Line type="monotone" dataKey="errors" name="Browser console errors" stroke="#ef4444" />
             </AreaChart>
           </ResponsiveContainer>
         </div>
@@ -320,8 +320,8 @@ export function MonitorHistoryCharts({ samples = [] }) {
               <YAxis unit=" ms" tick={{ fill: "var(--dim)", fontSize: 10 }} />
               <Tooltip contentStyle={{ background: "var(--tile)", border: "1px solid var(--line)", color: "var(--ink)" }} />
               <Legend />
-              <Line type="monotone" dataKey="ttfbMs" name="TTFB (ms)" stroke="#60a5fa" connectNulls />
-              <Line type="monotone" dataKey="lcpMs" name="LCP (ms)" stroke="#f08c5e" connectNulls />
+              <Line type="monotone" dataKey="ttfbMs" name="TTFB (ms)" stroke="#60a5fa" />
+              <Line type="monotone" dataKey="lcpMs" name="LCP (ms)" stroke="#f08c5e" />
             </LineChart>
           </ResponsiveContainer>
         </div>

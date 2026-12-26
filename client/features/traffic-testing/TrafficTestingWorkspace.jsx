@@ -48,9 +48,16 @@ export default function TrafficTestingWorkspace({ project }) {
 
   // Verification form
   const [verifyUrl, setVerifyUrl] = useState(project?.url || "");
-  const [verifyMethod, setVerifyMethod] = useState(
-    project?.url && /localhost|127\.0\.0\.1/.test(project.url) ? "local" : "http",
-  );
+  const [verifyMethod, setVerifyMethod] = useState("http");
+  const [localRunner, setLocalRunner] = useState(false);
+  const [published, setPublished] = useState(false);
+  function resetProof() {
+    setPublished(false);
+    setPendingToken("");
+    setVerifyInstructions(null);
+    setError("");
+    setNotice("");
+  }
   const [pendingToken, setPendingToken] = useState("");
   const [verifyInstructions, setVerifyInstructions] = useState(null);
 
@@ -89,6 +96,7 @@ export default function TrafficTestingWorkspace({ project }) {
         api(`traffic/tests?projectId=${project.id}`),
       ]);
       setCapacity(cap);
+      setLocalRunner(vt.localRunnerAvailable === true);
       setVerifiedTargets(vt.targets || []);
       setTests(tl.tests || []);
     } catch (e) {
@@ -133,6 +141,12 @@ export default function TrafficTestingWorkspace({ project }) {
     };
   }
 
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(""), 5000);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
   async function generateToken() {
     setError("");
     setNotice("");
@@ -144,9 +158,11 @@ export default function TrafficTestingWorkspace({ project }) {
         method: verifyMethod,
         action: "generate",
       });
+      setPublished(false);
+      setVerifiedTargets(prev => prev.filter(t => t.origin !== res.target.origin));
       setPendingToken(res.target.token);
       setVerifyInstructions(res.instructions);
-      setNotice("Verification token generated. Complete the verification check below.");
+      setNotice("Publish the value shown below, then check ownership.");
     } catch (e) {
       setError(e.message);
     } finally {
@@ -166,6 +182,7 @@ export default function TrafficTestingWorkspace({ project }) {
         token: pendingToken || undefined,
         action: "verify",
       });
+      resetProof();
       setNotice(`Verified origin ${res.target.origin} via ${res.target.method}.`);
       setTargetUrl(res.target.url);
       loadAll();
@@ -276,6 +293,9 @@ export default function TrafficTestingWorkspace({ project }) {
     );
   }
 
+  let selectedOrigin;
+  try { selectedOrigin = new URL(targetUrl).origin; } catch {}
+  const canStart = verifiedTargets.some(v => v.verified && v.origin === selectedOrigin);
   const verifiedCount = verifiedTargets.filter((v) => v.verified).length;
   const maxConc = capacity?.limits?.maxConcurrency || 4;
   const maxSess = capacity?.limits?.maxPlannedSessions || 20;
@@ -284,7 +304,7 @@ export default function TrafficTestingWorkspace({ project }) {
     <div className="flow">
       <div className="row spread wrap gap">
         <div>
-          <h1>Virtual Browser Traffic Testing</h1>
+          <h1>Traffic testing</h1>
           <p className="hint" style={{ marginTop: 2 }}>
             Runs real isolated Playwright/Chromium browser contexts. Virtual sessions do <strong>not</strong> represent unique human visitors, unique IPs, or ad impressions.
           </p>
@@ -295,28 +315,15 @@ export default function TrafficTestingWorkspace({ project }) {
       </div>
 
       {error && <div className="alert" role="alert">{error}</div>}
-      {notice && !error && <div className="busyBar" role="status">{notice}</div>}
+      {notice && !error && <div className="wingToast" role="status">{notice}</div>}
 
       {/* Worker Capacity Banner */}
       {capacity && (
-        <div className="surface pad kvGrid mono">
-          <div>
-            <span>Queue Mode</span>
-            <strong>{capacity.queueMode === "bullmq-redis" ? "BullMQ + Redis" : "In-Process (bounded)"}</strong>
-          </div>
-          <div>
-            <span>Worker Limits</span>
-            <strong>Max {capacity.limits.maxConcurrency} conc · {capacity.limits.maxPlannedSessions} sessions · {capacity.limits.maxDurationSec}s</strong>
-          </div>
-          <div>
-            <span>k6 Hybrid Binary</span>
-            <strong>{capacity.k6?.available ? capacity.k6.version : "Unavailable"}</strong>
-          </div>
-          <div>
-            <span className="row gap"><Cpu size={11} /> Worker Host</span>
-            <strong>{capacity.resources.cpuCores} cores · {capacity.resources.workerRamMb} MB RSS</strong>
-          </div>
-        </div>
+        <details className="wingDetails">
+          <summary>Test limits · {maxConc} browsers at once · {maxSess} visits · {capacity.limits.maxDurationSec}s maximum</summary>
+          <p>Each visit opens a browser session. Simultaneous visits share server memory. Extra visits wait until a slot opens.</p>
+          <p>{capacity.queueMode === "bullmq-redis" ? "A separate queue schedules tests." : "Tests share the app server. Start with one browser."}</p>
+        </details>
       )}
 
       {aiPlan?.plan && (
@@ -326,30 +333,29 @@ export default function TrafficTestingWorkspace({ project }) {
         </div>
       )}
 
-      {/* 1. Target Ownership Verification */}
-      <section className="surface pad flow">
+      {/* 1. Confirm you own the site */}
+      <details className="wingDetails" open={!canStart}><summary>{canStart ? "Site verified · change site" : "Connect a site you own"}</summary>
         <div className="row spread wrap gap">
-          <h3 className="row gap"><ShieldCheck size={16} className="orange" /> 1. Target Ownership Verification ({verifiedCount} verified)</h3>
+          <h3 className="row gap"><ShieldCheck size={16} className="orange" /> 1. Confirm you own the site ({verifiedCount} verified)</h3>
         </div>
+        <p className="hint">Choose file or DNS and follow the one-time setup instructions. This prevents anyone else from sending test traffic to your site. For a local server, run WingOS locally.</p>
         <div className="row gap wrap requestBar">
-          <select value={verifyMethod} onChange={(e) => setVerifyMethod(e.target.value)} style={{ maxWidth: 180 }}>
+          <select value={verifyMethod} disabled={!!busy} onChange={(e) => { resetProof(); setVerifyMethod(e.target.value); }} style={{ maxWidth: 180 }}>
             <option value="http">HTTP /.well-known</option>
             <option value="dns">DNS TXT Record</option>
-            <option value="local">Local Runner (localhost)</option>
+            {localRunner && <option value="local">Localhost only</option>}
           </select>
-          <input value={verifyUrl} onChange={(e) => setVerifyUrl(e.target.value)} placeholder="https://your-site.com or http://localhost:5173" />
-          {verifyMethod !== "local" && (
-            <button type="button" className="btn small secondary" disabled={Boolean(busy)} onClick={generateToken}>
-              Generate Token
-            </button>
-          )}
-          <button type="button" className="btn small" disabled={Boolean(busy)} onClick={verifyOwnership}>
-            {busy === "verify" ? <Loader2 size={13} className="spin" /> : "Verify Target"}
+          <input value={verifyUrl} disabled={!!busy} onChange={(e) => { resetProof(); setVerifyUrl(e.target.value); }} placeholder="https://your-site.com or http://localhost:5173" />
+          <button type="button" className="btn small"
+            disabled={!!busy || !verifyUrl || (!!pendingToken && !published)}
+            onClick={verifyMethod === "local" || pendingToken ? verifyOwnership : generateToken}>
+            {busy ? "Checking…" : verifyMethod === "local" || pendingToken ? "Check ownership" : "Set up this site"}
           </button>
         </div>
         {verifyInstructions && (
           <div className="aiOutputBox mono" style={{ fontSize: 11 }}>
-            <div><strong>Token:</strong> {pendingToken}</div>
+            <button type="button" className="btn small secondary" onClick={() => navigator.clipboard.writeText(pendingToken).then(() => setNotice("Proof copied.")).catch(() => setError("Copy the value manually."))}>Copy value</button>
+            <label className="miniCheck"><input type="checkbox" checked={published} onChange={e=>setPublished(e.target.checked)} /> I published this exact value. Check it now.</label>
             <div>{verifyInstructions[verifyMethod]}</div>
           </div>
         )}
@@ -359,7 +365,7 @@ export default function TrafficTestingWorkspace({ project }) {
               <button
                 key={v.id}
                 type="button"
-                className={"pillBtn " + (targetUrl.startsWith(v.origin) ? "active" : "")}
+                className={"pillBtn " + (selectedOrigin === v.origin ? "active" : "")}
                 onClick={() => setTargetUrl(v.url)}
               >
                 <CheckCircle2 size={11} className="green" /> {v.origin} ({v.method})
@@ -367,11 +373,11 @@ export default function TrafficTestingWorkspace({ project }) {
             ))}
           </div>
         )}
-      </section>
+      </details>
 
       {/* 2. Test Configuration */}
       <form onSubmit={createAndStart} className="surface pad flow">
-        <h3>2. Configure Real Browser Traffic Test</h3>
+        <h3>Simulate browser visits</h3>
         <div className="twoColForm">
           <label>Test Name<input value={name} onChange={(e) => setName(e.target.value)} required /></label>
           <label>Verified Target URL<input value={targetUrl} onChange={(e) => setTargetUrl(e.target.value)} placeholder="Verify above first…" required /></label>
@@ -395,6 +401,8 @@ export default function TrafficTestingWorkspace({ project }) {
           <label>Concurrent Browsers (max {maxConc})<input type="number" min={1} max={maxConc} value={concurrency} onChange={(e) => setConcurrency(e.target.value)} /></label>
           <label>Planned Sessions (max {maxSess})<input type="number" min={1} max={maxSess} value={plannedSessions} onChange={(e) => setPlannedSessions(e.target.value)} /></label>
           <label>Duration Sec<input type="number" min={5} max={capacity?.limits?.maxDurationSec || 120} value={durationSec} onChange={(e) => setDurationSec(e.target.value)} /></label>
+        </div>
+        <details className="wingDetails"><summary>Advanced timing and browser settings</summary><div className="kvGrid">
           <label>Ramp-up Sec<input type="number" min={0} max={60} value={rampUpSec} onChange={(e) => setRampUpSec(e.target.value)} /></label>
           <label>Nav Timeout (ms)<input type="number" min={3000} max={30000} step={500} value={navTimeoutMs} onChange={(e) => setNavTimeoutMs(e.target.value)} /></label>
           <label>Auto-stop Error %<input type="number" min={5} max={100} value={maxErrorRatePct} onChange={(e) => setMaxErrorRatePct(e.target.value)} /></label>
@@ -443,8 +451,10 @@ export default function TrafficTestingWorkspace({ project }) {
           <label className="miniCheck"><input type="checkbox" checked={captureScreenshots} onChange={(e) => setCaptureScreenshots(e.target.checked)} /> Capture sample screenshot</label>
         </div>
 
+        </details>
         <div className="row gap">
-          <button type="submit" className="btn small" disabled={Boolean(busy) || verifiedCount === 0}>
+          {!canStart && <span className="hint">Select a verified address above to start.</span>}
+          <button type="submit" className="btn small" disabled={Boolean(busy) || !canStart}>
             {busy === "start" ? <Loader2 size={13} className="spin" /> : <Play size={13} />} Start Browser Test
           </button>
           {selectedTest && ["QUEUED", "RUNNING"].includes(live?.status || selectedTest.status) && (
@@ -461,6 +471,10 @@ export default function TrafficTestingWorkspace({ project }) {
           <div className="row spread wrap gap">
             <h3>Live Monitoring — <span className="orange">{live.status}</span></h3>
             <span className="mono dim" style={{ fontSize: 11 }}>{live.engine} ({live.engineVersion}) · {live.elapsedSec}s elapsed</span>
+          </div>
+          <div className="wingMeters">
+            <label>Visits completed · {live.completedSessions}/{live.plannedSessions}<progress value={live.completedSessions} max={live.plannedSessions || 1} /></label>
+            <label>HTTP errors · {live.httpErrorRatePct}%<progress value={live.httpErrorRatePct} max={100} /></label>
           </div>
           <div className="kvGrid mono">
             <div><span>Active Browser Sessions</span><strong>{live.activeSessions}</strong></div>

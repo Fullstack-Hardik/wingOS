@@ -108,6 +108,17 @@ export function computeAudits(page, network = [], events = []) {
       { id: "perm", label: "Permissions-Policy", pass: Boolean(s.permissionsPolicy), detail: s.permissionsPolicy ? "Present" : "Missing", severity: "low" },
       { id: "powered", label: "No X-Powered-By tech leak", pass: !s.poweredBy, detail: s.poweredBy ? `Exposes: ${s.poweredBy}` : "Hidden", severity: "low" },
     ];
+    if (!isHttps) checks.splice(checks.findIndex(c => c.id === "hsts"), 1);
+    checks.push({
+      id: "transport", label: "HTTPS transport", pass: isHttps,
+      detail: isHttps ? "Encrypted request" : "Plain HTTP", severity: "high"
+    });
+    if (s.corsOrigin) checks.push({
+      id: "cors", label: "CORS response origin",
+      pass: s.corsOrigin !== "*",
+      detail: s.corsOrigin === "*" ? "Public access declared. Confirm this response is public." : s.corsOrigin,
+      severity: "info"
+    });
     const pts = checks.filter((c) => c.pass).length;
     security = {
       score: Math.round((pts / checks.length) * 100),

@@ -21,9 +21,12 @@ function getCache() {
   return globalThis.wingLighthouseCache;
 }
 
-function findChromePath() {
+async function findChromePath() {
+  // Render installs Chromium in PLAYWRIGHT_BROWSERS_PATH, outside system PATH.
+  const bundled = await import("playwright").then(({ chromium }) => chromium.executablePath()).catch(() => null);
   const candidates = [
     process.env.CHROME_PATH?.trim(),
+    bundled,
     "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
     "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
     "/usr/bin/google-chrome",
@@ -47,6 +50,7 @@ function mapAuditItem(a, category) {
   const items = Array.isArray(details.items) ? details.items.slice(0, 6) : [];
   const sampleItems = items.map((it) => {
     const out = {};
+    if (!it) return out;
     if (it.url) out.url = scrub(String(it.url)).slice(0, 260);
     if (it.node?.selector) out.selector = String(it.node.selector).slice(0, 180);
     if (it.node?.snippet) out.snippet = scrub(String(it.node.snippet)).slice(0, 180);
@@ -207,7 +211,8 @@ export async function runLighthouseAudit(rawUrl, { owner = "anon", force = false
       import("lighthouse"),
       import("chrome-launcher"),
     ]);
-    const chromePath = findChromePath();
+    const chromePath = await findChromePath();
+    if (!chromePath) throw Error("Browser testing is unavailable on this worker. Run a full audit for HTTP and SEO results.");
     chrome = await launchChrome({
       chromePath,
       chromeFlags: [
@@ -241,6 +246,7 @@ export async function runLighthouseAudit(rawUrl, { owner = "anon", force = false
     if (!runnerResult?.lhr) throw Error("Lighthouse did not return a report.");
     const parsed = parseLhr(runnerResult.lhr, safe.href, Date.now() - started);
     if (!parsed.runtimeError) {
+      if (cache.size >= 24) cache.delete(cache.keys().next().value);
       cache.set(cacheKey, parsed);
     }
     return { ...parsed, reusedCache: false };
@@ -257,53 +263,49 @@ export async function runLighthouseAudit(rawUrl, { owner = "anon", force = false
  * Reuses latest compatible Lighthouse audit when available, combines with cheerio technical SEO,
  * SSL check, security headers, and optionally live Playwright/axe-core DOM evidence.
  */
-export async function runFullWebsiteAudit(rawUrl, { owner = "anon", force = false, includeDeep = true, onStage = null } = {}) {
+export async function runFullWebsiteAudit(rawUrl, { owner = "anon", force = false, includeDeep = false, includeLighthouse = false, onStage = null } = {}) {
   const safe = await validateOutboundUrl(rawUrl, { allowLoopback: local });
   const errors = [];
+  const started = Date.now();
+  const capture = async (source, fn) => {
+    try { return await fn(); }
+    catch (e) { errors.push({ source, message: scrub(String(e.message || "Check failed")).slice(0, 250) }); return null; }
+  };
 
-  onStage?.("Checking HTTP headers & SSL certificate");
-  const [pageInfo, ssl] = await Promise.all([
-    analyzeUrlServer(safe.href).catch((e) => {
-      errors.push({ source: "HTTP/Headers", message: e.message });
-      return null;
-    }),
-    inspectSslCertificate(safe.href).catch((e) => {
-      errors.push({ source: "SSL/TLS", message: e.message });
-      return null;
-    }),
+  // Independent, bounded HTTP checks. Neither a browser nor an external API is required.
+  onStage?.("Measuring HTTP response, technical SEO and TLS");
+  const [pageInfo, ssl, seo] = await Promise.all([
+    capture("HTTP / Parse5", () => analyzeUrlServer(safe.href)),
+    capture("TLS certificate", () => inspectSslCertificate(safe.href)),
+    capture("Technical SEO / Cheerio", () => runDeepSeoAnalysis(safe.href)),
   ]);
+  if (ssl?.error) errors.push({ source: "TLS certificate", message: ssl.error });
 
-  onStage?.("Checking SEO metadata");
-  const seo = await runDeepSeoAnalysis(safe.href).catch((e) => {
-    errors.push({ source: "SEO (cheerio)", message: e.message });
-    return null;
-  });
-
-  onStage?.("Running Lighthouse");
-  const lh = await runLighthouseAudit(safe.href, { owner, force, onStage }).catch((e) => {
-    errors.push({ source: "Lighthouse", message: e.message });
-    return null;
-  });
-
+  // Real rendered metrics are opt-in and never substituted with HTML scores.
+  let lh = null;
   let deep = null;
-  if (includeDeep) {
-    onStage?.("Capturing live DOM, Console & Network (Playwright + axe-core)");
-    deep = await runDeepWebsiteInspection(safe.href, { onStage }).catch((e) => {
-      errors.push({ source: "Playwright / axe-core", message: e.message });
-      return null;
-    });
+  if (includeLighthouse) {
+    onStage?.("Running optional Lighthouse lab audit");
+    lh = await capture("Lighthouse", () => runLighthouseAudit(safe.href, { owner, force, onStage }));
+    if (lh?.runtimeError) errors.push({ source: "Lighthouse", message: "Page measurement incomplete." });
   }
-
-  onStage?.("Generating report");
+  if (includeDeep) {
+    onStage?.("Capturing optional browser evidence");
+    deep = await capture("Playwright / axe-core", () => runDeepWebsiteInspection(safe.href, { onStage }));
+    if (deep && !deep.accessibility?.available) errors.push({ source: "axe-core", message: "Accessibility engine unavailable." });
+  }
+  const checks = [
+    { id: "http", label: "HTTP & metadata", state: pageInfo ? "measured" : "failed" },
+    { id: "seo", label: "Technical SEO", state: seo ? "measured" : "failed" },
+    { id: "tls", label: "TLS certificate", state: ssl?.applicable === false ? "not-applicable" : ssl && !ssl.error ? "measured" : "failed" },
+    { id: "lighthouse", label: "Browser lab metrics", state: !includeLighthouse ? "optional" : lh && !lh.runtimeError ? "measured" : "failed" },
+    { id: "browser", label: "Browser network & accessibility", state: !includeDeep ? "optional" : deep ? "measured" : "failed" },
+  ];
+  onStage?.("Preparing evidence report");
   return {
-    url: safe.href,
-    completedAt: Date.now(),
-    status: errors.length === 0 ? "COMPLETED" : lh || seo || deep ? "PARTIALLY COMPLETED" : "FAILED",
-    errors,
-    page: pageInfo,
-    ssl,
-    seo,
-    lighthouse: lh,
-    deep,
+    url: safe.href, completedAt: Date.now(), durationMs: Date.now() - started,
+    mode: includeDeep || includeLighthouse ? "extended" : "http",
+    status: errors.length === 0 ? "COMPLETED" : pageInfo || seo || ssl || lh || deep ? "PARTIALLY COMPLETED" : "FAILED",
+    checks, errors, page: pageInfo, ssl, seo, lighthouse: lh, deep,
   };
 }

@@ -6,31 +6,24 @@ import { matchRoute } from "./inspect.mjs";
 const SEVERITY_ORDER = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
 
 export function makeRepairPrompt({ project, title, severity, affectedUrl, evidence, sourceRef, suggestedFix, category }) {
-  const srcLine = sourceRef?.file
-    ? `- Verified / Candidate File: \`${sourceRef.file}\`${sourceRef.line ? ` (line ${sourceRef.line})` : ""}${sourceRef.commit ? ` @ \`${sourceRef.commit.slice(0, 7)}\`` : ""}`
-    : "- Source Location: Not yet mapped — locate the relevant handler/component in the repository before editing.";
+  const location = sourceRef?.file
+    ? "Check " + sourceRef.file + (sourceRef.line ? " near line " + sourceRef.line : "") + ". Confirm the match before editing."
+    : "Trace the relevant handler or component before editing.";
 
-  return `## Fix Request: ${title}
+  return `Fix ${title}
+${project?.name || "Web app"} · ${category} · ${severity}
+Affected page: ${affectedUrl || project?.url || "Unknown"}
 
-**Project:** ${project?.name || "Web App"} (${project?.envType || "local"})
-**Category:** ${category} | **Severity:** ${severity.toUpperCase()}
-**Affected URL:** ${affectedUrl || project?.url || "N/A"}
-
-### Detected Problem & Evidence
+Observed evidence
 ${evidence}
 
-### Source Reference
-${srcLine}
+Where to look
+${location}
 
-### Suggested Fix
+Suggested change
 ${suggestedFix}
 
-### Requirements
-1. Inspect the existing project structure first and preserve all existing working functionality.
-2. Apply the minimal, clean fix addressing the root cause above (avoid workarounds or suppressing errors).
-3. Follow security best practices (do not leak secrets, disable auth, weaken CSP/CORS, or skip validation).
-4. Verify the fix with a real test or live request check and confirm the issue no longer reproduces.
-5. Report exact files changed and verification output.`;
+Keep authentication, validation and browser protections intact. Make the smallest change that addresses the cause. Run a regression test and report changed files, results and anything still unverified.`;
 }
 
 function findCandidateSource(code, method, urlStr) {
