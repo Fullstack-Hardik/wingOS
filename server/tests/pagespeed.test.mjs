@@ -27,3 +27,11 @@ test("Google privacy checks, categories, quota and device",async t=>{
   assert.equal(options.headers["X-Goog-Api-Key"],"dummy");
   assert.ok(!endpoint.href.includes("dummy"));
 });
+
+test("existing Render key enables PageSpeed while URL privacy still applies", async t => {
+  const old = process.env;
+  t.after(() => { process.env = old; });
+  process.env = {...old, GOOGLE_PAGESPEED_API_KEY:"", OGLE_PAGESPEED_API_KEY:"fixture"};
+  const result = await pageSpeed("https://example.com/?private=1", "desktop");
+  assert.match(result.error, /parameters private/);
+});

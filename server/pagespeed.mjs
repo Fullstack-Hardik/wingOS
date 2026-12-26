@@ -2,7 +2,7 @@ import { validateOutboundUrl } from "./net-guard.mjs";
 
 const categories = ["performance", "accessibility", "best-practices", "seo"];
 
-export async function pageSpeed(url, formFactor, parse, key = process.env.GOOGLE_PAGESPEED_API_KEY?.trim()) {
+export async function pageSpeed(url, formFactor, parse, key = process.env.GOOGLE_PAGESPEED_API_KEY?.trim() || process.env.OGLE_PAGESPEED_API_KEY?.trim()) {
   if (!key) return { error: "PageSpeed key is not configured on the server." };
   const target = new URL(url);
   if (target.search || target.username || target.password) return { error: "Google skipped to keep URL parameters private." };
