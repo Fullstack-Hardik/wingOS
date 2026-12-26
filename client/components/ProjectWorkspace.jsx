@@ -628,8 +628,8 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
           <button type="button" className="icon" onClick={onExit} title="All projects" aria-label="Back to projects">
             <ArrowLeft size={15} />
           </button>
-          <a href="/profile" className="profileLink" title={user?.email || "Profile"} aria-label="Account profile">
-            {user?.image ? <img src={user.image} alt="" className="avatar" /> : <span className="avatarFallback">{(user?.name || user?.email || "U")[0].toUpperCase()}</span>}
+          <a href="/profile" className="profileLink" title="Open profile & account details" aria-label="Account profile">
+            {user?.image ? <img src={user.image} alt="" className="avatar" /> : <span className="avatarFallback">{(user?.name || "U")[0].toUpperCase()}</span>}
           </a>
         </div>
       </header>

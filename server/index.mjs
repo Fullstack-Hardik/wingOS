@@ -486,7 +486,16 @@ const server = createServer(async (req, res) => {
           reports: userHistory.length,
           trafficTests: userTests.length,
           verifiedTargets: (await db.traffic.listVerifiedTargets(owner, null).catch(() => [])).filter((v) => v.verified).length,
+          productionProjects: userProjects.filter((p) => p.envType === "production").length,
+          linkedRepos: userProjects.filter((p) => Boolean(p.repo)).length,
         },
+        recentActivity: userHistory.slice(0, 6).map((r) => ({
+          id: r.id,
+          label: r.label,
+          projectId: r.projectId,
+          created: r.created,
+          failed: Number(r.summary?.failed) || 0,
+        })),
         dbMode,
         providers: {
           google: providers.google,
@@ -607,15 +616,26 @@ const server = createServer(async (req, res) => {
       if (!token) return sendJson(res,{connected:false});
       const page = z.coerce.number().int().min(1).max(100).safeParse(reqUrl.searchParams.get("page") || 1);
       if (!page.success) return fail("Invalid page.");
-      const response = await fetch("https://api.github.com/user/repos?affiliation=owner&sort=updated&per_page=50&page="+page.data,{
+      const response = await fetch("https://api.github.com/user/repos?affiliation=owner,collaborator,organization_member&sort=updated&per_page=100&page="+page.data,{
         headers:{Authorization:"Bearer "+token,Accept:"application/vnd.github+json","User-Agent":"WingOS"},
         redirect:"error",signal:AbortSignal.timeout(10000)
       });
       if (response.status===401) return sendJson(res,{connected:false});
       if (!response.ok) return fail("GitHub could not list repositories. Try a public URL or folder.",502);
       const rows=await response.json();
-      return sendJson(res,{connected:true,privateAccess:response.headers.get("x-oauth-scopes")?.split(",").some(x=>x.trim()==="repo")||rows.some(r=>r.private),more:rows.length===50,repos:rows
-        .map(r=>({name:r.full_name,private:!!r.private,language:r.language,branch:r.default_branch}))});
+      return sendJson(res,{connected:true,privateAccess:response.headers.get("x-oauth-scopes")?.split(",").some(x=>x.trim()==="repo")||rows.some(r=>r.private),more:rows.length===100,repos:rows
+        .map(r=>({
+          name:r.full_name,
+          shortName:r.name,
+          owner:r.owner?.login || "",
+          description:r.description ? String(r.description).slice(0,140) : "",
+          private:!!r.private,
+          language:r.language || "",
+          branch:r.default_branch || "main",
+          stars:Number(r.stargazers_count)||0,
+          updatedAt:r.pushed_at || r.updated_at || null,
+          url:r.html_url || "",
+        }))});
     }
     // Projects CRUD
     if (path === "projects" && method === "GET") {

@@ -31,11 +31,22 @@ import {
   FileText,
   RotateCcw,
   Command,
+  Lock,
+  Star,
+  Loader2,
+  GitBranch,
+  Check,
 } from "lucide-react";
 import { Brand } from "../../components/Brand";
 import { useTheme } from "../../components/ThemeProvider";
 import CommandPalette from "../../components/CommandPalette";
 import { SlidingNavRail } from "../../components/ui/SlidingNavRail";
+import {
+  BreadcrumbNav,
+  InlineErrorPill,
+  StatusDot,
+  TintedAlertBanner,
+} from "../../components/ui/DesignPrimitives";
 import { DraggableWidgetGrid } from "../../components/ui/draggable-widget-grid";
 import {
   EditorialStatStrip,
@@ -82,7 +93,9 @@ export default function WorkspaceHubPage() {
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
   const [repos, setRepos] = useState(null);
+  const [reposLoading, setReposLoading] = useState(false);
   const [repoFilter, setRepoFilter] = useState("");
+  const [selectedRepo, setSelectedRepo] = useState("");
   const [mode, setMode] = useState("");
 
   // Settings & Tools state
@@ -189,23 +202,29 @@ export default function WorkspaceHubPage() {
   }
 
   async function listRepos(page = 1) {
-    const x = await api("github/repos?page=" + page);
-    setRepos((old) => ({
-      ...x,
-      page,
-      repos: [...(page === 1 ? [] : old?.repos || []), ...(x.repos || [])],
-    }));
+    setReposLoading(true);
+    try {
+      const x = await api("github/repos?page=" + page);
+      setRepos((old) => ({
+        ...x,
+        page,
+        repos: [...(page === 1 ? [] : old?.repos || []), ...(x.repos || [])],
+      }));
+    } finally {
+      setReposLoading(false);
+    }
   }
 
   function openModal(nextMode = "new", p = null) {
     modal.current?.querySelector("form")?.reset();
     setRepoFilter("");
+    setSelectedRepo(p?.repo || "");
     setEditing(p);
     setMode(nextMode);
     setMsg("");
     setRepos(null);
     modal.current?.showModal();
-    if (nextMode === "repo") runTask(() => listRepos());
+    if (nextMode === "repo") runTask(() => listRepos(1));
   }
 
   function connectGitHub(privateAccess = false) {
@@ -598,32 +617,51 @@ export default function WorkspaceHubPage() {
           className="icon"
           onClick={() => setSidebarOpen((o) => !o)}
           aria-label="Toggle sidebar"
+          title={sidebarOpen ? "Collapse sidebar" : "Expand sidebar"}
         >
           {sidebarOpen ? <PanelLeftClose size={17} /> : <PanelLeftOpen size={17} />}
         </button>
         <Brand />
+        <BreadcrumbNav
+          items={[
+            { label: "Workspace", onClick: () => setNav("overview") },
+            { label: MAIN_NAV.find((n) => n.id === nav)?.label || "Overview" },
+          ]}
+        />
         <div className="row gap push">
           {aiHealth && (
-            <span className="aiHealthChip"><i data-state={aiHealth.planner === "Available" && (aiHealth.executor || aiHealth.manager) === "Available" ? "Available" : "Unavailable"} /> AI {aiHealth.planner === "Available" && (aiHealth.executor || aiHealth.manager) === "Available" ? "Available" : "Unavailable"}</span>
+            <StatusDot
+              state={
+                aiHealth.planner === "Available" && (aiHealth.executor || aiHealth.manager) === "Available"
+                  ? "live"
+                  : "error"
+              }
+              label={
+                aiHealth.planner === "Available" && (aiHealth.executor || aiHealth.manager) === "Available"
+                  ? "AI Ready"
+                  : "AI Offline"
+              }
+              className="navStatusChip wideOnly"
+            />
           )}
           <button type="button" className="cmdTrigger" onClick={() => setCmdOpen(true)} aria-label="Command palette">
             <Command size={13} /><kbd>⌘K</kbd>
           </button>
-          <button type="button" className="icon" onClick={toggleTheme} aria-label="Toggle theme">
+          <button type="button" className="icon" onClick={toggleTheme} aria-label="Toggle theme" title="Switch theme">
             {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
           </button>
           {data?.user && (
-            <a href="/profile" className="userChip" title={data.user.email || "Account profile"} aria-label="Account profile">
+            <a href="/profile" className="userChip" title="Open profile & account details" aria-label="Account profile">
               {data.user.image ? (
                 <img src={data.user.image} alt="" className="avatar" />
               ) : (
                 <span className="avatarFallback">
-                  {(data.user.name || data.user.email || "U")[0].toUpperCase()}
+                  {(data.user.name || "U")[0].toUpperCase()}
                 </span>
               )}
               <span className="userMeta wideOnly">
                 <strong>{data.user.name || "Developer"}</strong>
-                <small>{data.user.email}</small>
+                <small>Profile</small>
               </span>
             </a>
           )}
@@ -640,7 +678,7 @@ export default function WorkspaceHubPage() {
 
         <section className="wsContent flow">
           {msg && !modal.current?.open && (
-            <div className="alert" role="alert">{msg}</div>
+            <InlineErrorPill message={msg} onDismiss={() => setMsg("")} />
           )}
 
           {!data ? (
@@ -653,8 +691,8 @@ export default function WorkspaceHubPage() {
                   <div className="row spread wrap gap">
                     <div>
                       <h1>Overview</h1>
-                      <p className="hint" style={{ marginTop: 2 }}>
-                        Select a project to inspect DOM, network waterfall, Core Web Vitals, SEO, source code, and SDK monitoring.
+                      <p className="hint" style={{ marginTop: 3 }}>
+                        Monitor your connected sites, review saved diagnostics, and jump straight into any workspace.
                       </p>
                     </div>
                     <div className="row gap">
@@ -970,18 +1008,20 @@ export default function WorkspaceHubPage() {
 
                     <section className="surface pad flow">
                       <h3>Account</h3>
-                      <p className="mono">{data.user?.name} ({data.user?.email})</p>
-                      <button
-                        type="button"
-                        className="btn small secondary"
-                        style={{ width: "fit-content" }}
-                        onClick={async () => {
-                          await api("auth/sign-out", {});
-                          location.replace("/");
-                        }}
-                      >
-                        <LogOut size={14} /> Sign Out
-                      </button>
+                      <p className="hint">Signed in as <strong style={{ color: "var(--ink)" }}>{data.user?.name || "Developer"}</strong>. Manage connected accounts and stats on your profile.</p>
+                      <div className="row gap wrap">
+                        <a href="/profile" className="btn small secondary">Open Profile</a>
+                        <button
+                          type="button"
+                          className="btn small secondary"
+                          onClick={async () => {
+                            await api("auth/sign-out", {});
+                            location.replace("/");
+                          }}
+                        >
+                          <LogOut size={14} /> Sign Out
+                        </button>
+                      </div>
                     </section>
                   </div>
 
@@ -1022,98 +1062,197 @@ export default function WorkspaceHubPage() {
       <input hidden ref={folderRef} type="file" multiple webkitdirectory="" onChange={importLocalFolder} />
 
       <dialog
-        className="newProject"
+        className="newProject projectModal"
         ref={modal}
-        onClose={() => { setMsg(""); setMode(""); }}
+        onClose={() => { setMsg(""); setMode(""); setSelectedRepo(""); }}
         aria-label={mode === "repo" ? "Import repository" : "Project dialog"}
       >
-        <div className="row spread">
-          <h2>
-            {mode === "repo"
-              ? editing ? `Import into ${editing.name}` : "Import repository"
-              : mode === "url" ? "Analyze URL" : editing ? "Edit project" : "New project"}
-          </h2>
+        <div className="projectModalHead">
+          <div>
+            <h2>
+              {mode === "repo"
+                ? editing ? `Import into ${editing.name}` : "Import GitHub Repository"
+                : mode === "url" ? "Analyze Website URL" : editing ? "Edit Project" : "New Project"}
+            </h2>
+            <p className="projectModalSub">
+              {mode === "repo"
+                ? "Pick a repository from your connected GitHub account or enter a slug manually."
+                : mode === "url"
+                  ? "Add a live HTTPS site or localhost server to run real diagnostics."
+                  : "Set up a workspace for HTTP checks, SEO, network logs, and source code."}
+            </p>
+          </div>
           <button type="button" className="icon" aria-label="Close" onClick={() => modal.current?.close()}>
-            <X />
+            <X size={17} />
           </button>
         </div>
 
-        {mode === "repo" && (
-          <>
-            <p>Select a connected GitHub repository or paste a repository slug.</p>
-            {repos && !repos.connected && (
-              <button type="button" className="btn full secondary" disabled={busy} onClick={() => connectGitHub()}>
-                Connect GitHub
-              </button>
-            )}
-            {repos?.connected && (
-              <>
-                {!repos.privateAccess && (
-                  <details>
-                    <summary>Include private repositories</summary>
-                    <p className="hint">GitHub OAuth grants repo access for reading private code. Use Inspect Folder to keep code local.</p>
-                    <button type="button" className="btn small secondary" disabled={busy} onClick={() => connectGitHub(true)}>
-                      Review permissions on GitHub
-                    </button>
-                  </details>
-                )}
-                <input type="search" placeholder="Filter repositories" value={repoFilter} onChange={(e) => setRepoFilter(e.target.value)} />
-                <div className="repoList">
-                  {(repos.repos || [])
-                    .filter((r) => r.name.toLowerCase().includes(repoFilter.trim().toLowerCase()))
-                    .map((r) => (
-                      <button
-                        type="button"
-                        key={r.name}
-                        onClick={() => {
-                          const f = modal.current?.querySelector("form");
-                          if (f?.elements?.repo) { f.elements.repo.value = r.name; f.elements.repo.focus(); }
-                        }}
-                      >
-                        {r.name} · {r.branch}{r.private ? " · Private" : ""}
-                      </button>
-                    ))}
+        <div className="projectModalBody">
+          {mode === "repo" && (
+            <div className="repoPickerSection">
+              {reposLoading && !repos && (
+                <div className="repoLoadingRow">
+                  <Loader2 size={15} className="spin orange" />
+                  <span>Fetching your GitHub repositories…</span>
                 </div>
-              </>
-            )}
-          </>
-        )}
+              )}
 
-        <form key={mode + (editing?.id || "") + urlInput} onSubmit={saveProject}>
-          <label hidden={mode === "url"}>
-            GitHub repository {mode !== "repo" && "(optional)"}
-            <input name="repo" required={mode === "repo"} maxLength={160} defaultValue={editing?.repo || ""} placeholder="owner/repository" />
-          </label>
-          <label>
-            Website or localhost URL {mode !== "url" && "(optional)"}
-            <input name="url" required={mode === "url"} maxLength={1800} defaultValue={editing?.url ?? (mode === "url" ? urlInput : "")} placeholder="http://localhost:5173 or https://example.com" />
-          </label>
-          <label>
-            Project name
-            <input autoFocus={mode === "new"} name="name" required={mode === "new"} maxLength={64} defaultValue={editing?.name || ""} placeholder="Acme App" />
-          </label>
-          <label>
-            Environment
-            <select name="envType" defaultValue={editing?.envType || "local"}>
-              <option value="local">Local (localhost / dev server)</option>
-              <option value="staging">Staging</option>
-              <option value="production">Production</option>
-            </select>
-          </label>
-          <label>
-            Description (optional)
-            <input name="description" maxLength={240} defaultValue={editing?.description || ""} placeholder="Short description" />
-          </label>
-          {!editing && (
-            <label className="check">
-              <input name="allowed" type="checkbox" required /> I own this app or have permission to inspect it.
-            </label>
+              {repos && !repos.connected && (
+                <TintedAlertBanner
+                  tone="info"
+                  title="GitHub not connected"
+                  description="Link your GitHub account to view and import your repositories."
+                  actionLabel="Connect GitHub"
+                  onAction={() => connectGitHub()}
+                />
+              )}
+
+              {repos?.connected && (
+                <>
+                  {!repos.privateAccess && (
+                    <TintedAlertBanner
+                      tone="warning"
+                      title="Showing public repos only"
+                      description="Grant repo access on GitHub to include private repositories."
+                      actionLabel="Include private"
+                      onAction={() => connectGitHub(true)}
+                    />
+                  )}
+                  <div className="repoSearchWrap">
+                    <Search size={14} className="dim" />
+                    <input
+                      type="search"
+                      placeholder={`Filter ${(repos.repos || []).length} repositories…`}
+                      value={repoFilter}
+                      onChange={(e) => setRepoFilter(e.target.value)}
+                    />
+                    {repoFilter && (
+                      <button type="button" className="repoClearBtn" onClick={() => setRepoFilter("")} aria-label="Clear filter">
+                        <X size={13} />
+                      </button>
+                    )}
+                  </div>
+                  <div className="repoListClean">
+                    {(() => {
+                      const q = repoFilter.trim().toLowerCase();
+                      const filteredRepos = (repos.repos || []).filter(
+                        (r) =>
+                          r.name.toLowerCase().includes(q) ||
+                          (r.language || "").toLowerCase().includes(q) ||
+                          (r.description || "").toLowerCase().includes(q),
+                      );
+                      if (!filteredRepos.length) {
+                        return (
+                          <div className="repoEmptyState">
+                            {repos.repos?.length
+                              ? `No repositories match “${repoFilter}”.`
+                              : "No repositories found on this GitHub account."}
+                          </div>
+                        );
+                      }
+                      return filteredRepos.map((r) => {
+                        const isSelected = selectedRepo === r.name;
+                        return (
+                          <button
+                            type="button"
+                            key={r.name}
+                            className={"repoCardItem " + (isSelected ? "is-selected" : "")}
+                            onClick={() => {
+                              setSelectedRepo(r.name);
+                              const f = modal.current?.querySelector("form");
+                              if (f?.elements?.repo) f.elements.repo.value = r.name;
+                              if (f?.elements?.name && !f.elements.name.value) {
+                                f.elements.name.value = r.shortName || r.name.split("/").pop() || "";
+                              }
+                            }}
+                          >
+                            <div className="repoCardTop">
+                              <span className="repoCardName">
+                                {r.private ? <Lock size={12} className="amber" /> : <GitBranch size={12} className="dim" />}
+                                <strong>{r.name}</strong>
+                              </span>
+                              <span className="repoCardBadges">
+                                {r.language && <span className="repoLangPill">{r.language}</span>}
+                                {r.stars > 0 && (
+                                  <span className="repoMetaPill">
+                                    <Star size={10} /> {r.stars}
+                                  </span>
+                                )}
+                                {isSelected && <Check size={14} className="orange" />}
+                              </span>
+                            </div>
+                            <div className="repoCardMeta">
+                              <span>Branch: {r.branch || "main"}</span>
+                              {r.private && <span>· Private</span>}
+                              {r.updatedAt && <span>· Updated {new Date(r.updatedAt).toLocaleDateString()}</span>}
+                            </div>
+                          </button>
+                        );
+                      });
+                    })()}
+                  </div>
+                  {repos.more && (
+                    <button
+                      type="button"
+                      className="btn small secondary full"
+                      disabled={reposLoading}
+                      onClick={() => runTask(() => listRepos((repos.page || 1) + 1))}
+                    >
+                      {reposLoading ? "Loading more…" : "Load more repositories"}
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
           )}
-          {msg && <div className="alert" role="alert">{msg}</div>}
-          <button type="submit" className="btn full" disabled={busy}>
-            {mode === "new" ? "Create project" : mode === "repo" ? "Import and analyze" : editing ? "Save changes" : "Create and analyze"}
-          </button>
-        </form>
+
+          <form key={mode + (editing?.id || "") + urlInput} onSubmit={saveProject} className="projectFormGrid">
+            <label hidden={mode === "url"} className="formSpan2">
+              <span>GitHub repository {mode !== "repo" && <em>(optional)</em>}</span>
+              <input
+                name="repo"
+                required={mode === "repo"}
+                maxLength={160}
+                defaultValue={selectedRepo || editing?.repo || ""}
+                placeholder="owner/repository"
+                onChange={(e) => setSelectedRepo(e.target.value)}
+              />
+            </label>
+            <label className="formSpan2">
+              <span>Website or localhost URL {mode !== "url" && <em>(optional)</em>}</span>
+              <input name="url" required={mode === "url"} maxLength={1800} defaultValue={editing?.url ?? (mode === "url" ? urlInput : "")} placeholder="http://localhost:5173 or https://example.com" />
+            </label>
+            <label>
+              <span>Project name</span>
+              <input autoFocus={mode === "new"} name="name" required={mode === "new"} maxLength={64} defaultValue={editing?.name || ""} placeholder="Acme App" />
+            </label>
+            <label>
+              <span>Environment</span>
+              <select name="envType" defaultValue={editing?.envType || "local"}>
+                <option value="local">Local (dev server)</option>
+                <option value="staging">Staging</option>
+                <option value="production">Production</option>
+              </select>
+            </label>
+            <label className="formSpan2">
+              <span>Description <em>(optional)</em></span>
+              <input name="description" maxLength={240} defaultValue={editing?.description || ""} placeholder="Short note about this app" />
+            </label>
+            {!editing && (
+              <label className="check formSpan2">
+                <input name="allowed" type="checkbox" required /> I own this app or have permission to inspect it.
+              </label>
+            )}
+            {msg && (
+              <div className="formSpan2">
+                <InlineErrorPill message={msg} onDismiss={() => setMsg("")} />
+              </div>
+            )}
+            <button type="submit" className="btn full formSpan2" disabled={busy}>
+              {busy ? "Working…" : mode === "new" ? "Create project" : mode === "repo" ? "Import & analyze" : editing ? "Save changes" : "Create & analyze"}
+            </button>
+          </form>
+        </div>
       </dialog>
       <CommandPalette
         open={cmdOpen}

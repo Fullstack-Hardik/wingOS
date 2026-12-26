@@ -9,9 +9,27 @@ import {
   Link2,
   Compass,
   MonitorPlay,
+  Layers,
+  FileText,
+  Activity,
+  GitBranch,
+  Database,
+  CheckCircle2,
+  AlertTriangle,
+  Sparkles,
+  UserCheck,
+  Mail,
+  Globe,
 } from "lucide-react";
 import { Brand } from "../../components/Brand";
 import { useTheme } from "../../components/ThemeProvider";
+import {
+  ActivityFeed,
+  BreadcrumbNav,
+  InlineErrorPill,
+  StatusDot,
+  TintedAlertBanner,
+} from "../../components/ui/DesignPrimitives";
 import AdminApiHealthCenter from "../../features/admin/AdminApiHealthCenter";
 import { api } from "../../lib/api.mjs";
 
@@ -50,11 +68,30 @@ export default function ProfilePage() {
 
   const user = profile?.user;
   const connectedIds = new Set((profile?.connectedAccounts || []).map((a) => a.provider));
+  const recentItems = (profile?.recentActivity || []).map((r) => ({
+    id: r.id,
+    icon: r.failed > 0 ? AlertTriangle : FileText,
+    tone: r.failed > 0 ? "orange" : "blue",
+    title: r.label,
+    meta: `${new Date(r.created).toLocaleString()} · ${r.failed > 0 ? `${r.failed} failed request(s)` : "All recorded requests healthy"}`,
+    action: r.projectId ? (
+      <a href={`/workspace?project=${encodeURIComponent(r.projectId)}`} className="dpActivityLink">
+        Open
+      </a>
+    ) : null,
+  }));
 
   return (
     <main className="flatShell">
       <header className="workHeader">
         <Brand />
+        <BreadcrumbNav
+          items={[
+            { label: "Home", href: "/" },
+            { label: "Workspace", href: "/workspace" },
+            { label: "Profile" },
+          ]}
+        />
         <div className="row gap push">
           <button type="button" className="icon" onClick={toggleTheme} aria-label="Toggle theme">
             {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
@@ -66,13 +103,15 @@ export default function ProfilePage() {
       </header>
 
       <div className="profileContainer">
-        {error && <div className="alert" role="alert">{error}</div>}
+        {error && <InlineErrorPill message={error} onDismiss={() => setError("")} />}
+
         {!profile && !error ? (
-          <p className="dim">Loading account profile…</p>
+          <div className="flatSection dim">Loading account profile…</div>
         ) : user ? (
           <>
-            <section className="flatSection profileHero">
-              <div className="row gap">
+            {/* Profile Hero Card */}
+            <section className="profileHeroCard">
+              <div className="profileHeroIdentity">
                 {user.image ? (
                   <img src={user.image} alt="" className="profileAvatar" />
                 ) : (
@@ -80,12 +119,22 @@ export default function ProfilePage() {
                     {(user.name || user.email || "U")[0].toUpperCase()}
                   </span>
                 )}
-                <div>
+                <div className="profileHeroText">
                   <div className="row gap wrap">
-                    <h1 style={{ fontSize: 22 }}>{user.name || "Developer"}</h1>
-                    {user.isAdmin && <span className="statusPill ok">Admin</span>}
+                    <h1>{user.name || "Developer"}</h1>
+                    <StatusDot state="ready" label={user.isAdmin ? "Admin Access" : "Active Account"} />
                   </div>
-                  <p className="mono dim" style={{ fontSize: 12 }}>{user.email}</p>
+                  <div className="profileMetaRow">
+                    <span className="profileMetaChip">
+                      <Mail size={13} /> {user.email}
+                    </span>
+                    <span className="profileMetaChip">
+                      <UserCheck size={13} /> ID: {String(user.id || "").slice(0, 8)}
+                    </span>
+                    <span className="profileMetaChip">
+                      <Database size={13} /> {profile.dbMode || "connected"}
+                    </span>
+                  </div>
                 </div>
               </div>
               <button type="button" className="btn small secondary" disabled={busy} onClick={signOut}>
@@ -93,61 +142,145 @@ export default function ProfilePage() {
               </button>
             </section>
 
-            {/* Real workspace statistics */}
-            <section className="flatSection">
-              <h2 className="sectionHeading">Workspace Statistics</h2>
-              <div className="statStrip">
-                <div><small>Projects</small><strong>{profile.stats.projects}</strong></div>
-                <div><small>Saved Reports</small><strong>{profile.stats.reports}</strong></div>
-                <div><small>Traffic Tests</small><strong>{profile.stats.trafficTests}</strong></div>
-                <div><small>Verified Targets</small><strong>{profile.stats.verifiedTargets}</strong></div>
-                <div><small>Database</small><strong className="mono" style={{ fontSize: 14 }}>{profile.dbMode}</strong></div>
+            {/* Tinted Workspace Statistics Grid */}
+            <section className="profileStatGrid" aria-label="Account statistics">
+              <div className="tbCard tint-blue profileStatCard">
+                <div className="tbCardTop">
+                  <Layers size={18} className="tbIcon" />
+                  <span className="tbBadge">Total</span>
+                </div>
+                <div className="tbMetric">{profile.stats.projects}</div>
+                <div className="tbLabel">Projects</div>
+              </div>
+              <div className="tbCard tint-green profileStatCard">
+                <div className="tbCardTop">
+                  <Globe size={18} className="tbIcon" />
+                  <span className="tbBadge">Live</span>
+                </div>
+                <div className="tbMetric">{profile.stats.productionProjects ?? 0}</div>
+                <div className="tbLabel">Production apps</div>
+              </div>
+              <div className="tbCard tint-amber profileStatCard">
+                <div className="tbCardTop">
+                  <FileText size={18} className="tbIcon" />
+                  <span className="tbBadge">History</span>
+                </div>
+                <div className="tbMetric">{profile.stats.reports}</div>
+                <div className="tbLabel">Saved reports</div>
+              </div>
+              <div className="tbCard tint-violet profileStatCard">
+                <div className="tbCardTop">
+                  <GitBranch size={18} className="tbIcon" />
+                  <span className="tbBadge">Code</span>
+                </div>
+                <div className="tbMetric">{profile.stats.linkedRepos ?? 0}</div>
+                <div className="tbLabel">Linked repos</div>
+              </div>
+              <div className="tbCard tint-copper profileStatCard">
+                <div className="tbCardTop">
+                  <Activity size={18} className="tbIcon" />
+                  <span className="tbBadge">Load</span>
+                </div>
+                <div className="tbMetric">{profile.stats.trafficTests}</div>
+                <div className="tbLabel">Traffic tests</div>
+              </div>
+              <div className="tbCard tint-green profileStatCard">
+                <div className="tbCardTop">
+                  <CheckCircle2 size={18} className="tbIcon" />
+                  <span className="tbBadge">Auth</span>
+                </div>
+                <div className="tbMetric">{profile.stats.verifiedTargets}</div>
+                <div className="tbLabel">Verified targets</div>
               </div>
             </section>
 
-            {/* Connected OAuth Accounts */}
-            <section className="flatSection">
-              <h2 className="sectionHeading">Connected Accounts</h2>
-              <div className="flatList">
-                <div className="flatListRow">
-                  <div className="row gap">
-                    <ShieldCheck size={16} className={connectedIds.has("google") ? "green" : "dim"} />
-                    <div>
-                      <strong>Google</strong>
-                      <div className="dim" style={{ fontSize: 12 }}>OAuth 2.0 sign-in provider</div>
-                    </div>
-                  </div>
-                  <span className={"statusPill " + (connectedIds.has("google") ? "ok" : "neutral")}>
-                    {connectedIds.has("google") ? "Connected" : "Not linked"}
+            {/* Quick alert banner if GitHub is not connected */}
+            {!connectedIds.has("github") && profile.providers?.github && (
+              <TintedAlertBanner
+                tone="info"
+                title="Connect your GitHub account"
+                description="Link GitHub to browse and import your repositories, branches, and route handlers directly."
+                actionLabel="Connect GitHub"
+                onAction={linkGithub}
+              />
+            )}
+
+            <div className="profileTwoCol">
+              {/* Connected Accounts */}
+              <section className="flatSection flow">
+                <div className="row spread">
+                  <h2 className="sectionHeading">Connected Accounts</h2>
+                  <span className="dim mono" style={{ fontSize: 11 }}>
+                    {connectedIds.size} linked
                   </span>
                 </div>
-                <div className="flatListRow">
-                  <div className="row gap">
-                    <Link2 size={16} className={connectedIds.has("github") ? "green" : "dim"} />
-                    <div>
-                      <strong>GitHub</strong>
-                      <div className="dim" style={{ fontSize: 12 }}>OAuth sign-in &amp; authorized repository import</div>
+                <div className="flatList">
+                  <div className="flatListRow">
+                    <div className="row gap">
+                      <ShieldCheck size={16} className={connectedIds.has("google") ? "green" : "dim"} />
+                      <div>
+                        <strong>Google</strong>
+                        <div className="dim" style={{ fontSize: 12 }}>OAuth 2.0 sign-in provider</div>
+                      </div>
                     </div>
+                    <StatusDot
+                      state={connectedIds.has("google") ? "ready" : "queued"}
+                      label={connectedIds.has("google") ? "Connected" : "Not linked"}
+                    />
                   </div>
-                  {connectedIds.has("github") ? (
-                    <span className="statusPill ok">Connected</span>
-                  ) : (
-                    <button type="button" className="btn small secondary" disabled={busy || !profile.providers?.github} onClick={linkGithub}>
-                      Connect GitHub
-                    </button>
-                  )}
+                  <div className="flatListRow">
+                    <div className="row gap">
+                      <Link2 size={16} className={connectedIds.has("github") ? "green" : "dim"} />
+                      <div>
+                        <strong>GitHub</strong>
+                        <div className="dim" style={{ fontSize: 12 }}>Repository import &amp; source inspection</div>
+                      </div>
+                    </div>
+                    {connectedIds.has("github") ? (
+                      <StatusDot state="ready" label="Connected" />
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn small secondary"
+                        disabled={busy || !profile.providers?.github}
+                        onClick={linkGithub}
+                      >
+                        Connect
+                      </button>
+                    )}
+                  </div>
+                  <div className="flatListRow">
+                    <div className="row gap">
+                      <Sparkles size={16} className={profile.providers?.ai ? "orange" : "dim"} />
+                      <div>
+                        <strong>Wing AI Engine</strong>
+                        <div className="dim" style={{ fontSize: 12 }}>Assisted diagnostics &amp; fix plans</div>
+                      </div>
+                    </div>
+                    <StatusDot
+                      state={profile.providers?.ai ? "live" : "queued"}
+                      label={profile.providers?.ai ? "Configured" : "Not set"}
+                    />
+                  </div>
                 </div>
-              </div>
-            </section>
+              </section>
 
-            {/* Preferences & Separate Branches */}
-            <section className="flatSection">
-              <h2 className="sectionHeading">Preferences</h2>
+              {/* Recent Activity Feed */}
+              <ActivityFeed
+                title="Recent Activity"
+                items={recentItems}
+                emptyText="No saved snapshots yet. Run an analysis inside any project to see your history here."
+              />
+            </div>
+
+            {/* Preferences & Utility Branches */}
+            <section className="flatSection flow">
+              <h2 className="sectionHeading">Preferences &amp; Tools</h2>
               <div className="flatList">
                 <div className="flatListRow">
                   <div>
                     <strong>Appearance</strong>
-                    <div className="dim" style={{ fontSize: 12 }}>Current theme: {theme}</div>
+                    <div className="dim" style={{ fontSize: 12 }}>Currently using {theme} mode</div>
                   </div>
                   <button type="button" className="btn small secondary" onClick={toggleTheme}>
                     {theme === "dark" ? <Sun size={13} /> : <Moon size={13} />}
@@ -157,7 +290,7 @@ export default function ProfilePage() {
                 <div className="flatListRow">
                   <div>
                     <strong>Utility Branches</strong>
-                    <div className="dim" style={{ fontSize: 12 }}>Independent tools separated from debugging workspace</div>
+                    <div className="dim" style={{ fontSize: 12 }}>Independent tools separated from the debugging workspace</div>
                   </div>
                   <div className="row gap">
                     <a href="/browser" className="btn small secondary"><Compass size={13} /> Browser</a>

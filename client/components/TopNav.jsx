@@ -63,18 +63,20 @@ export function TopNav({ active = "", user = null, right = null, onOpenCommand =
           </button>
           {right}
           {user ? (
-            <div className="userChip" title={user.email || ""}>
-              {user.image ? (
-                <img src={user.image} alt="" className="avatar" />
-              ) : (
-                <span className="avatarFallback">
-                  {(user.name || user.email || "U")[0].toUpperCase()}
+            <div className="userChip">
+              <a href="/profile" className="userChipLink" title="Open profile & account details" aria-label="Open profile">
+                {user.image ? (
+                  <img src={user.image} alt="" className="avatar" />
+                ) : (
+                  <span className="avatarFallback">
+                    {(user.name || "U")[0].toUpperCase()}
+                  </span>
+                )}
+                <span className="userMeta">
+                  <strong>{user.name || "Developer"}</strong>
+                  <small>Profile</small>
                 </span>
-              )}
-              <span className="userMeta">
-                <strong>{user.name || "Developer"}</strong>
-                <small>Account</small>
-              </span>
+              </a>
               <button
                 className="icon"
                 aria-label="Log out"

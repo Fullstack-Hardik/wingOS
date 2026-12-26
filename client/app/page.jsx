@@ -10,64 +10,91 @@ import {
   FolderCode,
   Sparkles,
   ShieldCheck,
-  CheckCircle2,
-  CircleAlert,
   Gauge,
   Send,
   ChevronRight,
-  Compass,
   Sun,
   Moon,
 } from "lucide-react";
 import { Brand, Backdrop } from "../components/Brand";
 import { useTheme } from "../components/ThemeProvider";
 import { Spotlight } from "../components/Spotlight";
+import {
+  FaqAccordion,
+  GlowPillButton,
+  StatusDot,
+} from "../components/ui/DesignPrimitives";
 import { api } from "../lib/api.mjs";
 
 const features = [
   [
     ShieldCheck,
-    "URL & SEO Diagnostics",
-    "Inspect your HTTPS site or local app for status codes, latency, HTML metadata, heading structure, missing alt tags, and security headers.",
+    "Health, SEO & Security Checks",
+    "Scan any live site or local app for HTTP status codes, server speed, missing meta tags, broken links, and TLS certificate health.",
   ],
   [
     Send,
-    "API Endpoint Testing",
-    "Test GET, POST, PUT, PATCH, and DELETE routes with custom headers and JSON bodies — directly from the browser or via the server.",
+    "Built-in API Testing",
+    "Send GET, POST, PUT, PATCH, and DELETE requests with custom headers and JSON bodies to verify endpoints in seconds.",
   ],
   [
     Waypoints,
-    "Network & HAR Analysis",
-    "Import Chrome HAR captures or trace live requests to pinpoint failing, slow, or blocked endpoints with automatic redaction.",
+    "Network & HAR Waterfall",
+    "Upload Chrome HAR files or inspect live requests to spot slow, failing, or blocked calls with sensitive tokens redacted.",
   ],
   [
     SquareTerminal,
-    "Console & Runtime Errors",
-    "Import real runtime errors and warnings from your own app, or use optional browser capture.",
+    "Runtime Error Logs",
+    "Review console errors, uncaught exceptions, and warnings captured from your app so bugs never hide in production.",
   ],
   [
     FolderCode,
-    "Code-to-Error Mapping",
-    "Scan local folders or public GitHub repositories to find possible matches in Express, Fastify, and Next.js route handlers.",
+    "GitHub & Folder Mapping",
+    "Connect your GitHub repositories or open a local folder to visualize files, dependencies, and backend route handlers.",
   ],
   [
     Sparkles,
-    "Wing AI Diagnosis",
-    "Send a question, request counts, status codes and timings to Wing AI for suggested checks.",
+    "AI Root-Cause Assistant",
+    "Turn real HTTP timings, status codes, and error evidence into clear next steps and practical fix suggestions.",
   ],
+];
+
+const faqItems = [
+  {
+    q: "Do I need to install anything to inspect a website?",
+    a: "No. Paste any public HTTPS URL to run instant HTTP, SEO, and TLS checks straight from the workspace. Browser capture is completely optional.",
+  },
+  {
+    q: "Can I connect private GitHub repositories?",
+    a: "Yes. Sign in or link GitHub from your profile, then grant repository access when importing. You can also inspect a local folder without uploading code.",
+  },
+  {
+    q: "Does WingOS test localhost apps?",
+    a: "Yes. You can test local development servers directly when running WingOS locally or using the built-in API and folder inspection tools.",
+  },
+  {
+    q: "How does Wing AI diagnose issues?",
+    a: "When configured, Wing AI reads your measured response codes, latencies, and captured error summaries to suggest targeted checks without guessing.",
+  },
+  {
+    q: "Are my credentials and tokens kept safe?",
+    a: "All OAuth tokens stay server-side. Sensitive headers and secrets are redacted before network logs or reports are displayed or saved.",
+  },
 ];
 
 export default function HomePage() {
   const [menu, setMenu] = useState(false);
   const [logged, setLogged] = useState(false);
-  const [platformStatus,setPlatformStatus] = useState("checking");
+  const [platformStatus, setPlatformStatus] = useState("checking");
   const { theme, toggleTheme } = useTheme();
 
   useEffect(() => {
     api("session")
       .then((data) => setLogged(Boolean(data.active)))
       .catch(() => {});
-    api("config").then(d=>setPlatformStatus(d.ready?"ready":"unavailable")).catch(()=>setPlatformStatus("unavailable"));
+    api("config")
+      .then((d) => setPlatformStatus(d.ready ? "ready" : "unavailable"))
+      .catch(() => setPlatformStatus("unavailable"));
   }, []);
 
   const studioUrl = logged ? "/workspace" : "/login?mode=signup";
@@ -80,6 +107,7 @@ export default function HomePage() {
         <nav className={menu ? "open" : ""}>
           <a onClick={() => setMenu(false)} href="#features">Features</a>
           <a onClick={() => setMenu(false)} href="#workflow">How it works</a>
+          <a onClick={() => setMenu(false)} href="#faq">FAQ</a>
           <a href="/guide">Guide</a>
           <a onClick={() => setMenu(false)} href="/browser">Browser</a>
         </nav>
@@ -99,7 +127,7 @@ export default function HomePage() {
             </a>
           )}
           <a className="btn light small" href={studioUrl}>
-            {logged ? "Open Projects" : "Sign up"} <ArrowUpRight size={15} />
+            {logged ? "Workspace" : "Sign up"} <ArrowUpRight size={15} />
           </a>
           <button
             className="icon menu"
@@ -114,22 +142,22 @@ export default function HomePage() {
 
       <section className="hero">
         <a className="eyebrow" href="#features">
-          <span className="tinyDot" /> AI Web Debugging Workspace <span className="sep" /> See features{" "}
+          <span className="tinyDot" /> Developer Diagnostics Workspace <span className="sep" /> Explore tools{" "}
           <ChevronRight size={14} />
         </a>
         <h1>
-          Inspect your app.
+          Debug faster.
           <br />
-          <em>Trace failing requests.</em>
+          <em>See every request clearly.</em>
         </h1>
         <p>
-          Start with a URL or public GitHub repository.
-          <br className="wide" /> Review HTTP responses, network captures and route handlers.
+          Connect a website URL or GitHub repository to check performance, SEO, security,
+          <br className="wide" /> API endpoints, and failing requests — all from one calm dashboard.
         </p>
         <div className="row ctas">
-          <a className="btn" href={studioUrl}>
-            {logged ? "Go to Projects" : "Start Debugging"} <ArrowRight size={17} />
-          </a>
+          <GlowPillButton href={studioUrl}>
+            {logged ? "Open Workspace" : "Get Started"} <ArrowRight size={16} />
+          </GlowPillButton>
           {!logged && (
             <a href="/login" className="btn secondary">
               Log in
@@ -138,17 +166,51 @@ export default function HomePage() {
         </div>
       </section>
 
-      <section className="auditCapabilities" aria-label="Analysis capabilities">
-        <div className="auditCapability"><Gauge size={22} className="orange"/><strong>HTTP-first analysis</strong><small>Status, response time, HTML metadata, redirects and TLS. No browser download required.</small></div>
-        <div className="auditCapability"><FolderCode size={22} className="orange"/><strong>Source evidence</strong><small>Dependency inventory, static routes and repository architecture. Optional HAR and runtime capture.</small></div>
-        <div className="auditCapability">{platformStatus==="ready"?<CheckCircle2 size={22} className="green"/>:platformStatus==="unavailable"?<CircleAlert size={22} className="orange"/>:<span className="auditDot"/>}<strong>{platformStatus==="ready"?"Backend reachable":platformStatus==="unavailable"?"Backend not ready":"Checking backend"}</strong><small>Live configuration check. Project-specific measurements appear after an audit.</small></div>
+      <section className="auditCapabilities" aria-label="Platform capabilities">
+        <div className="auditCapability">
+          <Gauge size={22} className="orange" />
+          <strong>Instant HTTP Checks</strong>
+          <small>Measure response status, server latency, redirects, metadata, and TLS health without extra setup.</small>
+        </div>
+        <div className="auditCapability">
+          <FolderCode size={22} className="orange" />
+          <strong>Real Code Context</strong>
+          <small>Browse your GitHub repositories, packages, and static routes alongside live audit results.</small>
+        </div>
+        <div className="auditCapability">
+          <StatusDot
+            state={
+              platformStatus === "ready"
+                ? "live"
+                : platformStatus === "unavailable"
+                  ? "error"
+                  : "building"
+            }
+            label={
+              platformStatus === "ready"
+                ? "API Online"
+                : platformStatus === "unavailable"
+                  ? "Offline"
+                  : "Checking"
+            }
+          />
+          <strong>
+            {platformStatus === "ready"
+              ? "Ready to inspect"
+              : platformStatus === "unavailable"
+                ? "Backend unreachable"
+                : "Checking connection"}
+          </strong>
+          <small>Live platform status. Detailed site telemetry appears as soon as you run your first check.</small>
+        </div>
       </section>
+
       <section className="block" id="features">
         <div className="label">
           <Sparkles size={15} /> Core Platform
         </div>
         <h2>
-          Everything you need to <em>debug faster.</em>
+          Built to make web debugging <em>simple.</em>
         </h2>
         <div className="features">
           {features.map(([Icon, title, text]) => (
@@ -169,29 +231,40 @@ export default function HomePage() {
             <Waypoints size={15} /> How it works
           </div>
           <h2>
-            Follow a <em>failed request.</em>
+            From URL to root cause <em>in three steps.</em>
           </h2>
         </div>
         <div className="flow">
           <p>
-            <strong>1. Connect your project</strong> — add your HTTPS site or a public GitHub repository. For localhost, use Browser Direct or run WingOS locally.
+            <strong>1. Add a site or repo</strong> — paste any HTTPS URL, link your GitHub account, or pick a local project folder.
           </p>
           <p>
-            <strong>2. Choose a check</strong> — WingOS checks status, latency, SEO metadata,
-            security headers, API endpoints, and optional source code routes.
+            <strong>2. Run real checks</strong> — inspect status codes, speed, technical SEO, security headers, API responses, and code routes.
           </p>
           <p>
-            <strong>3. Ask Wing AI when configured</strong> — get a prioritized investigation plan and clear fix
-            instructions based on your real error evidence.
+            <strong>3. Fix with clarity</strong> — review prioritized findings, save snapshots, and ask Wing AI for targeted next steps.
           </p>
         </div>
+      </section>
+
+      <section className="block" id="faq">
+        <div className="label">
+          <ShieldCheck size={15} /> Good to know
+        </div>
+        <h2>
+          Quick answers before you <em>start.</em>
+        </h2>
+        <FaqAccordion title="Questions about WingOS" items={faqItems} />
       </section>
 
       <footer>
         <Brand />
         <nav className="row wrap gap" aria-label="Resources">
-          <a href="/about">About</a><a href="/guide">Guide</a><a href="/references">References</a>
-          <a href="/privacy">Privacy</a><a href="/contact">Contact</a>
+          <a href="/about">About</a>
+          <a href="/guide">Guide</a>
+          <a href="/references">References</a>
+          <a href="/privacy">Privacy</a>
+          <a href="/contact">Contact</a>
         </nav>
         <a className="textLink" href={studioUrl}>
           {logged ? "Open Workspace" : "Create Account"} <ArrowUpRight size={16} />
