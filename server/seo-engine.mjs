@@ -44,19 +44,29 @@ async function safeFetchText(rawUrl, maxBytes = 200000, timeoutMs = 8000) {
  */
 export async function runDeepSeoAnalysis(rawUrl) {
   const safe = await validateOutboundUrl(rawUrl, { allowLoopback: local });
+  const initialOrigin = safe.origin;
   const start = performance.now();
-  const main = await safeFetchText(safe.href, 262144, 12000);
+
+  // Fetch main HTML, robots.txt, and sitemap.xml concurrently to cut latency sharply.
+  const [main, prefetchedRobots, prefetchedSitemap] = await Promise.all([
+    safeFetchText(safe.href, 262144, 8000),
+    safeFetchText(`${initialOrigin}/robots.txt`, 65536, 3000).catch((e) => ({ status: 0, text: "", error: e.message })),
+    safeFetchText(`${initialOrigin}/sitemap.xml`, 131072, 3000).catch((e) => ({ status: 0, text: "", error: e.message })),
+  ]);
   const fetchMs = Math.round(performance.now() - start);
   if (main.status < 200 || main.status >= 300) throw Error(`Target returned HTTP ${main.status}; use the final working page URL before running SEO.`);
   if (!main.contentType.toLowerCase().includes("html")) throw Error("SEO analysis requires an HTML page, not an API response or file.");
   const final = new URL(main.url);
   const origin = final.origin;
 
-  // Check robots.txt and sitemap.xml in parallel.
-  const [robotsRes, sitemapRes] = await Promise.all([
-    safeFetchText(`${origin}/robots.txt`, 65536, 5000).catch((e) => ({ status: 0, text: "", error: e.message })),
-    safeFetchText(`${origin}/sitemap.xml`, 131072, 5000).catch((e) => ({ status: 0, text: "", error: e.message })),
-  ]);
+  // Reuse prefetched crawl files unless the main URL redirected to a different origin.
+  const [robotsRes, sitemapRes] =
+    origin === initialOrigin
+      ? [prefetchedRobots, prefetchedSitemap]
+      : await Promise.all([
+          safeFetchText(`${origin}/robots.txt`, 65536, 3000).catch((e) => ({ status: 0, text: "", error: e.message })),
+          safeFetchText(`${origin}/sitemap.xml`, 131072, 3000).catch((e) => ({ status: 0, text: "", error: e.message })),
+        ]);
 
   const $ = cheerio.load(main.text || "");
   const title = $("title").first().text().trim();
@@ -140,14 +150,14 @@ export async function runDeepSeoAnalysis(rawUrl) {
   });
 
   const brokenLinks = [];
-  const sampleInternal = [...internalLinks].filter((l) => l !== final.origin + final.pathname).slice(0, 8);
+  const sampleInternal = [...internalLinks].filter((l) => l !== final.origin + final.pathname).slice(0, 5);
   await Promise.all(
     sampleInternal.map(async (linkUrl) => {
       try {
         const res = await fetch(linkUrl, {
           method: "HEAD",
           redirect: "manual",
-          signal: AbortSignal.timeout(4000),
+          signal: AbortSignal.timeout(2500),
         });
         if (res.status >= 400) {
           brokenLinks.push({ url: linkUrl, status: res.status });
