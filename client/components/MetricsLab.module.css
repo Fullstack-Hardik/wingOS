@@ -33,3 +33,18 @@
 .review{display:grid;gap:14px;padding:22px;border-radius:16px;background:linear-gradient(115deg,#f885321c,#9884ff10);border:1px solid #ed8a5040}
 .root header{padding-bottom:12px;border-bottom:1px solid #8883}
 .root header button{background:#ed803e;color:#211108;font-weight:650;display:flex;align-items:center;gap:8px;padding:10px 16px;border-radius:9px}
+.comparison,.plot{display:grid;gap:14px;min-width:0}
+.comparison{padding:clamp(12px,2vw,24px);background:linear-gradient(125deg,#24b69a0e,#ae93ff10);border:1px solid #8884;border-radius:18px}
+.plot{align-content:start;padding:8px}
+.switcher{display:flex;flex-wrap:wrap;gap:4px;background:#8881;padding:4px;border-radius:12px}
+.switcher button{padding:8px 12px;border-radius:9px;font:inherit;font-size:13px;color:inherit;background:none;border:0;cursor:pointer}
+.switcher button[aria-pressed=true]{background:#e98242;color:#231405;font-weight:600}
+.switcher button:disabled{opacity:.5;cursor:default}
+.track,.pair{display:grid;align-items:center;gap:10px;font-variant-numeric:tabular-nums}
+.track{grid-template-columns:48px 1fr 30px;font-size:12px;margin-top:4px}
+.track>div,.track>div>div{background:#8882;height:8px;border-radius:5px}
+.pair{grid-template-columns:1.1fr 1fr 1fr;padding-bottom:9px;border-bottom:1px solid #8883}
+.pair>:not(:first-child),.track b{text-align:right}
+.histogram{display:flex;align-items:flex-end;gap:8px;text-align:center}
+.histogram>div{flex:1}
+.histogram>div>div{margin:6px auto;width:65%;max-width:65px;border-radius:5px 5px 0 0;background:linear-gradient(#ae93ff,#617cde)}

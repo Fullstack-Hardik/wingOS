@@ -1,3 +1,4 @@
+import { pageSpeed, compareRuns } from "./pagespeed.mjs";
 import { keepReport } from "./lighthouse-reports.mjs";
 /**
  * Self-hosted Lighthouse Audit Engine (zero PageSpeed Insights API dependency).
@@ -306,7 +307,10 @@ export async function runFullWebsiteAudit(rawUrl, { owner = "anon", force = fals
   let deep = null;
   if (includeLighthouse) {
     onStage?.("Measuring performance, accessibility, best practices and SEO");
-    lh = await capture("Lighthouse", () => runLighthouseAudit(safe.href, { owner, force, formFactor, onStage }));
+    lh = await capture("Lighthouse", () => compareRuns(
+      () => runLighthouseAudit(safe.href, { owner, force, formFactor, onStage }),
+      () => pageSpeed(safe.href, formFactor, parseLhr)
+    ));
     if (lh?.runtimeError) errors.push({ source: "Lighthouse", message: "Page measurement incomplete." });
   }
   if (includeDeep) {
