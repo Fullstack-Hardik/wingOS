@@ -1,3 +1,4 @@
+import { keepReport } from "./lighthouse-reports.mjs";
 /**
  * Self-hosted Lighthouse Audit Engine (zero PageSpeed Insights API dependency).
  * Caches recent Lighthouse audits per (owner, url) so SEO & Accessibility can reuse
@@ -159,6 +160,10 @@ function parseLhr(lhr, url, durationMs) {
     engine: "lighthouse",
     engineVersion: lhr.lighthouseVersion || "unknown",
     measurementType: "laboratory",
+    runWarnings: (lhr.runWarnings || []).map(w => scrub(String(w)).slice(0, 400)).slice(0, 10),
+    throttling: lhr.configSettings?.throttlingMethod,
+    browser: lhr.userAgent?.match(/(?:HeadlessChrome|Chrome|Chromium)\/[\d.]+/)?.[0],
+    capturedAt: lhr.fetchTime,
     formFactor: lhr.configSettings?.formFactor || "desktop",
     url,
     finalUrl: lhr.finalDisplayedUrl || lhr.finalUrl || url,
@@ -227,7 +232,7 @@ export async function runLighthouseAudit(rawUrl, { owner = "anon", force = false
     onStage?.("Running Lighthouse");
     const flags = {
       port: chrome.port,
-      output: "json",
+      output: "html",
       logLevel: "error",
       onlyCategories,
     };
@@ -246,6 +251,7 @@ export async function runLighthouseAudit(rawUrl, { owner = "anon", force = false
     const runnerResult = await lighthouse(safe.href, flags, config);
     if (!runnerResult?.lhr) throw Error("Lighthouse did not return a report.");
     const parsed = parseLhr(runnerResult.lhr, safe.href, Date.now() - started);
+    parsed.reportId = keepReport(owner, runnerResult.report);
     if (!parsed.runtimeError) {
       if (cache.size >= 24) cache.delete(cache.keys().next().value);
       cache.set(cacheKey, parsed);

@@ -1,3 +1,4 @@
+import { readReport } from "./lighthouse-reports.mjs";
 import { createServer } from "node:http";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -432,6 +433,24 @@ const server = createServer(async (req, res) => {
     }
     if (!session) return fail("Sign in to continue.", 401);
     const owner = session.user.id;
+
+    const reportMatch = path.match(/^audit\/report\/([a-f0-9-]{36})$/);
+    if (reportMatch && method === "GET") {
+      if (!(await allow("lighthouse-report", owner, 12))) return many();
+      const html = readReport(owner, reportMatch[1]);
+      if (!html) {
+        res.writeHead(404, {"Content-Type":"text/plain", "Cache-Control":"no-store"});
+        return res.end("Report expired or unavailable. Select Run fresh to generate another report.");
+      }
+      res.writeHead(200, {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "private, no-store",
+        "Content-Security-Policy": "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'",
+        "Referrer-Policy": "no-referrer",
+        "X-Content-Type-Options": "nosniff",
+      });
+      return res.end(html);
+    }
 
     // Authenticated profile details, connected OAuth accounts, and real workspace statistics
     if (path === "profile" && method === "GET") {

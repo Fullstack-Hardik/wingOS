@@ -1,4 +1,5 @@
 "use client";
+import LighthouseDetail from "./LighthouseDetail";
 import { useState } from "react";
 import { Gauge, Accessibility, ShieldCheck, Search, Network, Timer, Globe, Lock } from "lucide-react";
 import { BarChart, Bar, XAxis, YAxis, ResponsiveContainer, Tooltip } from "recharts";
@@ -88,6 +89,7 @@ export default function MetricsLab({audit,device,setDevice,disabled,runLab,runHt
     </header>
     <small>{lab ? ["Lighthouse "+lab.engineVersion,lab.formFactor,new Date(lab.fetchedAt).toLocaleString(),lab.reusedCache?"Cached report":"Lab report"].join(" · ")
       : audit?.runtimeError ? "Lighthouse could not complete the measurement. Check browser availability and retry." : "Run Lighthouse to measure this page in Chromium. Recent results may be reused."}</small>
+    <section className={styles.panel}><LighthouseDetail key={audit?.fetchedAt} audit={audit}/></section>
     <div className={styles.cards}>
       {categories.map(([id,name,Icon])=>{
         const item = lab?.categories?.[id];

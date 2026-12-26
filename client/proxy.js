@@ -37,7 +37,7 @@ export async function proxy(request) {
     ? "https://www.youtube-nocookie.com https://www.youtube.com"
     : isBrowser
       ? "https://www.youtube-nocookie.com"
-      : isWorkspace ? "http://localhost:* http://127.0.0.1:*" : "'none'";
+      : isWorkspace ? request.nextUrl.origin + "/api/audit/report/ http://localhost:* http://127.0.0.1:*" : "'none'";
 
   const scriptSrc = isBrowser
     ? "'self' 'unsafe-inline' 'unsafe-eval' https://cse.google.com https://www.google.com https://*.google.com https://*.googleapis.com https://*.gstatic.com"
