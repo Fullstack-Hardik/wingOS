@@ -104,6 +104,7 @@ export default function RepoMindmap({
 }) {
   const { theme } = useTheme();
   const [search, setSearch] = useState("");
+  const [layout,setLayout]=useState("folder");
   const [activeCat, setActiveCat] = useState("ALL");
   const [selectedFile, setSelectedFile] = useState(null);
 
@@ -114,7 +115,13 @@ export default function RepoMindmap({
 
   const visibleCategories = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return repoMap.categories
+    const folders=new Map();
+    for(const file of repoMap.files) {
+      if(!folders.has(file.folder)) folders.set(file.folder,[]);
+      folders.get(file.folder).push(file);
+    }
+    const groups=layout==="folder"?Array.from(folders,([name,files])=>({name,files})):repoMap.categories;
+    return groups
       .filter((c) => activeCat === "ALL" || c.name === activeCat)
       .map((c) => ({
         ...c,
@@ -127,7 +134,7 @@ export default function RepoMindmap({
         ),
       }))
       .filter((c) => c.files.length > 0);
-  }, [repoMap, search, activeCat]);
+  }, [repoMap, search, activeCat, layout]);
 
   const { nodes, edges } = useMemo(() => {
     const outNodes = [];
@@ -144,7 +151,7 @@ export default function RepoMindmap({
     const FILE_ROW_H = 128;
     const FILE_COL_W = 280;
     const CAT_GAP_Y = 36;
-    const FILES_PER_ROW = 2;
+    const FILES_PER_ROW = Math.max(1, Math.min(6, Math.ceil(Math.sqrt(repoMap.totalFiles/6))));
 
     let cursorY = 40;
     const categoryMidpoints = [];
@@ -251,6 +258,17 @@ export default function RepoMindmap({
       },
     });
 
+    if(!selectedFile) {
+      for (const file of repoMap.files) {
+        if(!filePathSet.has(file.path)) continue;
+        for(const dest of file.outgoing) {
+          if(filePathSet.has(dest)) outEdges.push({
+            id:JSON.stringify([file.path,dest]),source:file.id,target:"file:"+dest,
+            type:"smoothstep",style:{stroke:"#41b89a",strokeWidth:1.6,opacity:0.7}
+          });
+        }
+      }
+    }
     return { nodes: outNodes, edges: outEdges };
   }, [repoMap, visibleCategories, selectedFile]);
 
@@ -298,7 +316,10 @@ export default function RepoMindmap({
             >
               All ({repoMap.totalFiles})
             </button>
-            {repoMap.categories.map((c) => (
+            <select aria-label="Group map by" value={layout} onChange={e=>{setLayout(e.target.value);setActiveCat("ALL");setSelectedFile(null)}}>
+              <option value="folder">Folders and imports</option><option value="category">File roles</option>
+            </select>
+            {layout==="category" && repoMap.categories.map((c) => (
               <button
                 key={c.name}
                 type="button"
@@ -314,7 +335,7 @@ export default function RepoMindmap({
 
       <div className={"mmGrid " + (selectedFile ? "has-inspector" : "")}>
         <div className="flowCanvas mmCanvas">
-          <ReactFlow
+          <ReactFlow key={layout+activeCat+repoMap.repoName} onlyRenderVisibleElements
             nodes={nodes}
             edges={edges}
             nodeTypes={NODE_TYPES}
@@ -322,7 +343,7 @@ export default function RepoMindmap({
             onNodeClick={handleNodeClick}
             fitView
             fitViewOptions={{ padding: 0.16 }}
-            minZoom={0.18}
+            minZoom={0.02}
             maxZoom={1.6}
           >
             <Background gap={22} size={1} />

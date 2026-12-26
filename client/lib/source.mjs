@@ -2,8 +2,9 @@ import { analyzeCode, eligible, scrub } from "./inspect.mjs";
 
 async function summarize(list, load, total = list.length) {
   const result = {
+    paths:list.map(item=>scrub(item.path)),
     routes: [],
-    notes: [],
+    notes: [], middleware: [],
     packages: [],
     imports: [],
     files: 0,
@@ -45,6 +46,7 @@ async function summarize(list, load, total = list.length) {
         continue;
       }
       const part = analyzeCode(item.path, text);
+      result.middleware.push(...part.middleware.slice(0,150-result.middleware.length));
       result.routes.push(...part.routes.slice(0, 300 - result.routes.length));
       result.notes.push(...part.notes.slice(0, 80 - result.notes.length));
       for (const m of text.matchAll(/(?:import|from|require)\s*\(?\s*['"]([^'"]+)['"]/g)) {
@@ -68,7 +70,7 @@ export function fromFolder(files) {
   const list = Array.from(files, (file) => ({
     file,
     size: file.size,
-    path: file.webkitRelativePath || file.name,
+    path: (file.webkitRelativePath || file.name).replace(/^[^/]+\//, ""),
   })).filter(
     (x) =>
       eligible(x.path, x.size) ||

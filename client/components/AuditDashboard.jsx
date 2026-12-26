@@ -1,4 +1,5 @@
 "use client";
+import MetricInfo from "./MetricInfo";
 import { useMemo, useState } from "react";
 import { CheckCircle2, CircleAlert, Circle, ArrowUpRight, Gauge, Code2, ShieldCheck, Clock3, Database } from "lucide-react";
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, ReferenceDot, BarChart, Bar, CartesianGrid } from "recharts";
@@ -61,11 +62,11 @@ export function AuditMetrics({ page, seo, ssl, deep, lhAudit, monitors = [], che
       <button className="btn" disabled={busy||!hasUrl} onClick={onAudit}><Gauge size={16}/>{busy?"Analyzing…":"Run website analysis"}</button>
     </div>
     <div className="auditKpis">
-      {stats.map(s=><button type="button" className={"auditKpi tone-"+s.tone} key={s.title} onClick={()=>onSelect(s.target)}>
-        <span className="auditKpiLabel">{s.title}<ArrowUpRight size={14}/></span>
-        <strong>{s.val}{s.unit&&<small>{s.unit}</small>}</strong>
+      {stats.map(s=><div className={"auditKpi tone-"+s.tone} key={s.title}>
+        <span className="auditKpiLabel">{s.title}<MetricInfo label={s.title}>{{"HTTP status":"The response code returned by the site.","Technical SEO":"HTML and crawlability checklist. Separate from the Lighthouse SEO score.","Server TTFB":"Time before the server starts responding.","HTTP total":"Includes downloading the HTML, not rendering.","TLS certificate":"Certificate validity and expiry.","Observed requests":"Includes captured or imported requests, not source declarations.","Console errors":"Errors from the captured session or imported logs.","Accessibility issues":"Automatic axe checks do not cover all accessibility requirements."}[s.title]||s.sub}</MetricInfo></span>
+        <button type="button" aria-label={"Open "+s.title} style={{display:"flex",alignItems:"center",justifyContent:"space-between",color:"inherit",background:"none",border:0,padding:0,width:"100%",cursor:"pointer"}} onClick={()=>onSelect(s.target)}><strong>{s.val}{s.unit&&<small>{s.unit}</small>}</strong><ArrowUpRight size={14}/></button>
         <span className="auditKpiMeta">{s.tone==="good"?<CheckCircle2 size={13}/>:s.tone==="warn"||s.tone==="bad"?<CircleAlert size={13}/>:<Circle size={13}/>} {s.sub}</span>
-      </button>)}
+      </div>)}
     </div>
     <div className="auditDashboardGrid">
       <section className="auditPanel auditTrend">

@@ -48,6 +48,9 @@ function evalPath(obj, pathStr) {
 }
 
 export default function ApiTestingWorkspace({ projectUrl = "", onRecordNetwork = null, projectId, routes = [] }) {
+  const [routeQuery,setRouteQuery]=useState("");
+  const [timeoutSeconds,setTimeoutSeconds]=useState(15);
+  const [copied,setCopied]=useState("");
   const STORE_COL = "wingos_api_collections_v2:" + projectId;
   const STORE_ENV = "wingos_api_env_v2:" + projectId;
   const STORE_HIST = "wingos_api_history_v2:" + projectId;
@@ -177,10 +180,12 @@ export default function ApiTestingWorkspace({ projectUrl = "", onRecordNetwork =
   async function sendRequest(e) {
     e.preventDefault();
     setError("");
+    setCopied("");
     setBusy(true);
     setReply(null);
     setAssertResults([]);
     try {
+      if (/\/:[\w-]+|\{\{/.test(url.replace(/\{\{[^}]+\}\}/g, token=>interpolate(token,envVars)))) throw Error("Replace route parameters and unresolved variables first.");
       const cleanUrl = apiTarget(resolvedUrl, projectUrl);
       const reqHeaders = buildHeaders();
       const sendBody = !["GET", "HEAD"].includes(method) && bodyText.trim() ? interpolate(bodyText, envVars) : undefined;
@@ -200,7 +205,7 @@ export default function ApiTestingWorkspace({ projectUrl = "", onRecordNetwork =
           body: sendBody,
           mode: "cors",
           credentials: "omit",
-          signal: AbortSignal.timeout(15000),
+          signal: AbortSignal.timeout(timeoutSeconds*1000),
         });
         const ms = Math.round(performance.now() - t0);
         const ct = r.headers.get("content-type") || "";
@@ -329,67 +334,18 @@ export default function ApiTestingWorkspace({ projectUrl = "", onRecordNetwork =
 
       {error && <div className="alert" role="alert">{error}</div>}
 
-      <div className="apiSplit">
-        {/* Collections & History Sidebar */}
-        <aside className="surface pad flow apiSide">
-          <div className="row gap">
-            <FolderOpen size={14} className="orange" />
-            <strong style={{ fontSize: 12 }}>Collections ({collections.length})</strong>
-          </div>
-          {collections.length === 0 ? (
-            <p className="hint" style={{ fontSize: 11, margin: 0 }}>Save requests to build reusable collections.</p>
-          ) : (
-            collections.map((c) => (
-              <div key={c.id} className="row spread gap">
-                <button type="button" className="textLink mono" style={{ fontSize: 11, textAlign: "left" }} onClick={() => loadItem(c)}>
-                  <span className="orange">{c.method}</span> {c.name.slice(0, 22)}
-                </button>
-                <button
-                  type="button"
-                  className="icon"
-                  style={{ padding: 2 }}
-                  onClick={() => {
-                    const next = collections.filter((x) => x.id !== c.id);
-                    setCollections(next);
-                    persist(STORE_COL, next);
-                  }}
-                >
-                  <Trash2 size={11} />
-                </button>
-              </div>
-            ))
-          )}
-
-          <div className="row gap" style={{ paddingTop: 10, borderTop: "1px solid var(--line)" }}>
-            <Clock size={14} className="orange" />
-            <strong>History ({history.length})</strong>
-            <button className="textLink" onClick={()=>{setHistory([]);persist(STORE_HIST,[])}}>Clear</button>
-          </div>
-          {history.length === 0 ? (
-            <p className="hint" style={{ fontSize: 11, margin: 0 }}>Recent HTTP calls appear here.</p>
-          ) : (
-            history.map((h) => (
-              <button
-                key={h.id}
-                type="button"
-                className="histItem mono" title={h.url}
-                onClick={() => { setMethod(h.method); setUrl(h.url); resetRequest(); }}
-              >
-                <span className={h.status >= 400 || !h.status ? "orange" : "green"}>{h.status || "ERR"}</span>{" "}
-                <strong>{h.method}</strong>{" "}
-                <span className="dim">{h.url.replace(/^https?:\/\//, "").slice(0, 36)}</span><br/><small>{new Date(h.at).toLocaleString()} · {h.ms} ms</small>
-              </button>
-            ))
-          )}
-        </aside>
-
+      <div className="flow">
         {/* Main Request + Response Builder */}
         <div className="flow">
-          <details className="wingDetails">
-            <summary>Routes found in source · {routes.length}</summary>
+          <section className="surface pad flow">
+            <div className="row spread wrap gap"><h3>Source routes · {routes.length}</h3>
+            <input type="search" aria-label="Filter routes" placeholder="Method, path or file" value={routeQuery} onChange={e=>setRouteQuery(e.target.value)}/></div>
+            <div style={{maxHeight:230,overflow:"auto"}}>
             {!routes.length && <p>Import a folder or repository to list routes. A URL alone cannot reveal every endpoint.</p>}
-            {routes.map((r,i) => <button type="button" key={i} className="flatListRow mono" disabled={!METHODS.includes(r.method)} onClick={()=>{setMethod(r.method);setUrl(r.path);resetRequest()}}>{r.method} {r.path}</button>)}
-          </details>
+            {routes.filter(r=>[r.method,r.path,r.file].join(" ").toLowerCase().includes(routeQuery.toLowerCase())).map((r,i) => <button type="button" key={i} className="flatListRow mono" disabled={!METHODS.includes(r.method)} onClick={()=>{setMethod(r.method);setUrl(r.path);resetRequest()}}><b>{r.method}</b> {r.path} <small>{r.file}:{r.line}</small> · Load request</button>)}
+            </div>
+            {routes.length>0 && <small>Load a route, replace path parameters, then select Send.</small>}
+          </section>
           <p className="hint"><b>{method}</b> · {descriptions[method]} Headers describe the request. Body contains the data you send. History excludes query values and bodies.</p>
           <form onSubmit={sendRequest} className="surface pad flow">
             <div className="row gap requestBar">
@@ -401,13 +357,14 @@ export default function ApiTestingWorkspace({ projectUrl = "", onRecordNetwork =
                 onChange={(e) => setUrl(e.target.value)}
                 placeholder="{{BASE_URL}}/api/health or https://..."
                 required
-                aria-label="Request URL"
+                style={{flex:1,minWidth:0,fontFamily:"monospace",padding:12,borderRadius:9}} aria-label="Request URL"
               />
               <button type="submit" className="btn small" disabled={busy}>
                 <Play size={13} /> {busy ? "Sending…" : "Send"}
               </button>
             </div>
             <div className="row spread wrap gap">
+              {mode==="browser" && <label>Timeout <select aria-label="Browser timeout" value={timeoutSeconds} onChange={e=>setTimeoutSeconds(Number(e.target.value))}>{[5,15,30,60].map(n=><option value={n} key={n}>{n}s</option>)}</select></label>}
               <span className="mono dim" style={{ fontSize: 10 }}>
                 Resolved: {resolvedUrl}
               </span>
@@ -538,6 +495,7 @@ export default function ApiTestingWorkspace({ projectUrl = "", onRecordNetwork =
                     HTTP {reply.status}
                   </span>
                   <span>{reply.ms} ms</span>
+                  <button type="button" className="btn secondary small" onClick={async()=>{try{await navigator.clipboard.writeText(reply.body||"");setCopied("Copied");}catch{setCopied("Copy unavailable");}}}>{copied||"Copy body"}</button>
                   <span className="dim">{reply.bytes} B</span>
                   <span className="dim">{reply.contentType}</span>
                 </div>
@@ -579,6 +537,58 @@ export default function ApiTestingWorkspace({ projectUrl = "", onRecordNetwork =
 
 
         </div>
+        <section className="surface pad flow">
+          <div className="row gap">
+            <FolderOpen size={14} className="orange" />
+            <strong style={{ fontSize: 12 }}>Collections ({collections.length})</strong>
+          </div>
+          {collections.length === 0 ? (
+            <p className="hint" style={{ fontSize: 11, margin: 0 }}>Save requests to build reusable collections.</p>
+          ) : (
+            collections.map((c) => (
+              <div key={c.id} className="row spread gap">
+                <button type="button" className="textLink mono" style={{ fontSize: 11, textAlign: "left" }} onClick={() => loadItem(c)}>
+                  <span className="orange">{c.method}</span> {c.name.slice(0, 22)}
+                </button>
+                <button
+                  type="button"
+                  className="icon"
+                  style={{ padding: 2 }}
+                  onClick={() => {
+                    const next = collections.filter((x) => x.id !== c.id);
+                    setCollections(next);
+                    persist(STORE_COL, next);
+                  }}
+                >
+                  <Trash2 size={11} />
+                </button>
+              </div>
+            ))
+          )}
+
+          <div className="row gap" style={{ paddingTop: 10, borderTop: "1px solid var(--line)" }}>
+            <Clock size={14} className="orange" />
+            <strong>History ({history.length})</strong>
+            <button className="textLink" onClick={()=>{setHistory([]);persist(STORE_HIST,[])}}>Clear</button>
+          </div>
+          {history.length === 0 ? (
+            <p className="hint" style={{ fontSize: 11, margin: 0 }}>Recent HTTP calls appear here.</p>
+          ) : (
+            history.map((h) => (
+              <button
+                key={h.id}
+                type="button"
+                className="histItem mono" title={h.url}
+                onClick={() => { setMethod(h.method); setUrl(h.url); resetRequest(); }}
+              >
+                <span className={h.status >= 400 || !h.status ? "orange" : "green"}>{h.status || "ERR"}</span>{" "}
+                <strong>{h.method}</strong>{" "}
+                <span className="dim">{h.url.replace(/^https?:\/\//, "").slice(0, 36)}</span><br/><small>{new Date(h.at).toLocaleString()} · {h.ms} ms</small>
+              </button>
+            ))
+          )}
+        </section>
+
       </div>
     </div>
   );

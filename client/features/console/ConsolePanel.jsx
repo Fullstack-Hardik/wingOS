@@ -14,6 +14,9 @@ import {
   Terminal,
 } from "lucide-react";
 
+import dynamic from "next/dynamic";
+const LogEditor = dynamic(()=>import("@uiw/react-codemirror"),{ssr:false});
+
 const FILTERS = [
   { id: "all", label: "All" },
   { id: "error", label: "Errors" },
@@ -168,7 +171,7 @@ export default function ConsolePanel({
         ) : (
           filtered.map((ev) => {
             const isExp = Boolean(expandedIdx[ev._idx]);
-            const hasExtra = Boolean(ev.stack || ev.argsPreview?.length > 1 || (ev.argsPreview?.[0] && ev.argsPreview[0] !== ev.message));
+            const hasExtra = Boolean(ev._level === "error" || ev.stack || ev.argsPreview?.length > 1 || (ev.argsPreview?.[0] && ev.argsPreview[0] !== ev.message));
             const Icon =
               ev._level === "error"
                 ? AlertCircle
@@ -227,14 +230,7 @@ export default function ConsolePanel({
                         </pre>
                       </div>
                     )}
-                    {ev.stack && (
-                      <div>
-                        <span className="dim">Stack trace:</span>
-                        <pre className="response" style={{ marginTop: 4, fontSize: 11 }}>
-                          {ev.stack}
-                        </pre>
-                      </div>
-                    )}
+                    <LogEditor value={[ev.message,ev.url,ev.stack].filter(Boolean).join("\n")} theme="dark" editable={false} readOnly maxHeight="260px" />
                   </div>
                 )}
               </div>

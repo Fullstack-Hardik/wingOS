@@ -25,6 +25,7 @@ export default function ProjectConnectionView({ project }) {
   const [events, setEvents] = useState([]);
   const [framework, setFramework] = useState("nextjs");
   const [prompt, setPrompt] = useState("");
+  const [temporary,setTemporary]=useState(false);
   const [newToken, setNewToken] = useState("");
   const [copiedKey, setCopiedKey] = useState("");
   const [busy, setBusy] = useState("");
@@ -58,15 +59,23 @@ export default function ProjectConnectionView({ project }) {
 
   useEffect(() => {
     loadState();
-    refreshPrompt(framework);
-  }, [loadState, refreshPrompt, framework]);
+    const timer=setInterval(()=>{if(!document.hidden) loadState();},60000);
+    return ()=>clearInterval(timer);
+  }, [loadState]);
+  useEffect(()=>{setPrompt("");refreshPrompt(framework);},[refreshPrompt,framework]);
+  useEffect(()=>{
+    if(!newToken) return;
+    const timer=setTimeout(()=>setNewToken(""),60000);
+    return ()=>clearTimeout(timer);
+  },[newToken]);
 
   async function generateToken() {
     if (c.configured && !window.confirm("Replace the current key? Existing senders will stop reporting until you update them.")) return;
+    setNewToken("");
     setBusy("token");
     setError("");
     try {
-      const res = await api(`projects/${project.id}/connection/token`, { framework });
+      const res = await api(`projects/${project.id}/connection/token`, { framework, temporary });
       setNewToken(res.token || "");
       setConnInfo((prev) => ({ ...prev, connection: res.connection }));
       setPrompt(res.prompt || "");
@@ -78,7 +87,8 @@ export default function ProjectConnectionView({ project }) {
   }
 
   async function copy(text, tag) {
-    await navigator.clipboard.writeText(text).catch(() => {});
+    try { await navigator.clipboard.writeText(text); }
+    catch { setError("Clipboard unavailable. Allow clipboard access and retry."); return; }
     setCopiedKey(tag);
     setTimeout(() => setCopiedKey(""), 1600);
   }
@@ -133,6 +143,8 @@ export default function ProjectConnectionView({ project }) {
         </div>
 
         <div className="row gap wrap">
+          <label className="miniCheck"><input type="checkbox" checked={temporary} onChange={e=>setTemporary(e.target.checked)}/> Temporary key · 1 hour (MongoDB)</label>
+          {c.expiresAt && <small>Expires {new Date(c.expiresAt).toLocaleString()}</small>}
           <button type="button" className="btn small" disabled={busy === "token"} onClick={generateToken}>
             <KeyRound size={14} /> {c.configured ? "Rotate Telemetry Key" : "Generate Telemetry Key"}
           </button>
@@ -143,9 +155,9 @@ export default function ProjectConnectionView({ project }) {
 
         {newToken && (
           <div className="alert flow">
-            <strong>Copy your telemetry key now (shown only once — only its HMAC hash is stored):</strong>
+            <strong>Copy now. Display clears in 60 seconds. Key expires at the time shown above or on rotation.</strong>
             <div className="snippet" style={{ marginTop: 6 }}>
-              <code>{newToken}</code>
+              <code style={{overflowWrap:"anywhere"}}>{newToken}</code><button type="button" className="btn small secondary" onClick={()=>setNewToken("")}>Hide</button>
               <button type="button" className="icon" onClick={() => copy(newToken, "token")} aria-label="Copy token">
                 {copiedKey === "token" ? <Check size={14} /> : <Copy size={14} />}
               </button>
@@ -159,7 +171,7 @@ export default function ProjectConnectionView({ project }) {
       <section className="surface pad flow">
         <div className="row spread wrap gap">
           <div>
-            <h3>Automatic Integration Prompt</h3>
+            <h3>Connect your application</h3>
             <p className="hint">Give this prompt to Antigravity, VS Code, Cursor, or Codex to integrate the SDK safely.</p>
           </div>
           <div className="row gap">
@@ -179,13 +191,15 @@ export default function ProjectConnectionView({ project }) {
             </button>
           </div>
         </div>
-        <pre className="response" style={{ maxHeight: 300, overflow: "auto" }}>
-          {prompt || "Loading integration prompt…"}
-        </pre>
+        <div className="seoEvidenceGrid">
+          <div><strong>1 · Configure</strong><p>Copy the prompt into your coding assistant. Store the key in your server environment.</p></div>
+          <div><strong>2 · Connect</strong><p>Deploy the integration and send an authenticated heartbeat.</p></div>
+          <div><strong>3 · Verify</strong><p>Confirm the last signal, then use your app to send a real event.</p></div>
+        </div>
       </section>
 
       <section className="surface pad flow">
-        <h3 className="row gap"><Activity size={15} className="orange" /> Live Authorized Telemetry Feed ({events.length})</h3>
+        <h3 className="row gap"><Activity size={15} className="orange" /> Telemetry · refreshes every minute ({events.length})</h3>
         {events.length ? (
           <div className="tableWrap">
             <table>
@@ -207,8 +221,7 @@ export default function ProjectConnectionView({ project }) {
             </table>
           </div>
         ) : (
-          <p className="hint">
-            Awaiting first authorized signal. Send a heartbeat to <code>/api/ingest/heartbeat</code> with header <code>X-WingOS-Key</code> to verify connection.
+          <p className="flatEmpty"><strong>No events received</strong> · Check now tests uptime separately. Send a heartbeat to <code>/api/ingest/heartbeat</code> with header <code>X-WingOS-Key</code> to verify connection.
           </p>
         )}
       </section>

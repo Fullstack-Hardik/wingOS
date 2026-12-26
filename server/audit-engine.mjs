@@ -267,7 +267,7 @@ export async function runLighthouseAudit(rawUrl, { owner = "anon", force = false
     const parsed = parseLhr(runnerResult.lhr, safe.href, Date.now() - started);
     parsed.reportId = keepReport(owner, runnerResult.report);
     if (!parsed.runtimeError) {
-      if (cache.size >= 24) cache.delete(cache.keys().next().value);
+      if (cache.size >= 6) cache.delete(cache.keys().next().value);
       cache.set(cacheKey, parsed);
     }
     return { ...parsed, reusedCache: false };
@@ -284,7 +284,7 @@ export async function runLighthouseAudit(rawUrl, { owner = "anon", force = false
  * Reuses latest compatible Lighthouse audit when available, combines with cheerio technical SEO,
  * SSL check, security headers, and optionally live Playwright/axe-core DOM evidence.
  */
-export async function runFullWebsiteAudit(rawUrl, { owner = "anon", force = false, includeDeep = false, includeLighthouse = false, formFactor = 'desktop', onStage = null } = {}) {
+export async function runFullWebsiteAudit(rawUrl, { owner = "anon", force = false, includeDeep = false, includeLighthouse = false, checkpoint = null, formFactor = 'desktop', onStage = null } = {}) {
   const safe = await validateOutboundUrl(rawUrl, { allowLoopback: local });
   const errors = [];
   const started = Date.now();
@@ -305,11 +305,28 @@ export async function runFullWebsiteAudit(rawUrl, { owner = "anon", force = fals
   // Real rendered metrics are opt-in and never substituted with HTML scores.
   let lh = null;
   let deep = null;
+  if (includeLighthouse && checkpoint) {
+    await checkpoint({
+      url:safe.href, completedAt:Date.now(), status:"PARTIALLY COMPLETED", mode:"http",
+      page:pageInfo, ssl, seo, lighthouse:null, checks:[{id:"lighthouse",state:"failed"}],
+      errors:[...errors, {source:"Lighthouse",message:"Worker interrupted. Recovered HTTP, SEO and TLS results. Run analysis again for lab scores."}]
+    });
+  }
   if (includeLighthouse) {
     onStage?.("Measuring performance, accessibility, best practices and SEO");
+    // Persist Google evidence before starting the memory-intensive local browser.
+    const google = await pageSpeed(safe.href, formFactor, parseLhr).catch(()=>({error:"Google could not complete this measurement."}));
+    if (google.report && checkpoint) {
+      await checkpoint({
+        url:safe.href,completedAt:Date.now(),status:"PARTIALLY COMPLETED",mode:"extended",page:pageInfo,ssl,seo,
+        lighthouse:{...google.report,provider:"google",providerErrors:{local:"Local worker interrupted."}},
+        checks:[{id:"lighthouse",state:"measured"}],
+        errors:[...errors,{source:"Local Lighthouse",message:"Worker interrupted. Google measurements recovered."}]
+      });
+    }
     lh = await capture("Lighthouse", () => compareRuns(
       () => runLighthouseAudit(safe.href, { owner, force, formFactor, onStage }),
-      () => pageSpeed(safe.href, formFactor, parseLhr)
+      async () => google
     ));
     if (lh?.runtimeError) errors.push({ source: "Lighthouse", message: "Page measurement incomplete." });
   }

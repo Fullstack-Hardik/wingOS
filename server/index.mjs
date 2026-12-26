@@ -38,7 +38,7 @@ import { runLighthouseAudit, runFullWebsiteAudit } from "./audit-engine.mjs";
 import { inspectSslCertificate } from "./modules/monitoring/ssl-check.mjs";
 import { isAdminUser, getApiHealthInventory, runProviderHealthCheck } from "./modules/health/api-health.mjs";
 import { createJob, updateJobStage, finishJob, getJob, subscribeJob } from "./modules/jobs/lifecycle.mjs";
-import { handleTrafficRoute } from "./modules/traffic-testing/routes/traffic.routes.mjs";
+
 import { testRedisReachable } from "./modules/traffic-testing/queues/job-manager.mjs";
 const inspectionJobs = new Map();
 const repairCache = new Map();
@@ -46,7 +46,7 @@ const repairCache = new Map();
 function inspectionBusy(owner) {
   for (const [id, job] of inspectionJobs) {
     const age = Date.now() - job.created;
-    if (job.state === "running" && age > 180000) {
+    if (job.state === "running" && age > 210000) {
       Object.assign(job, { state: "failed", error: "Analysis timed out. Retry on a smaller page." });
     }
     if (age > 600000) inspectionJobs.delete(id);
@@ -61,13 +61,22 @@ function inspectionBusy(owner) {
 // Preserve synchronous clients while allowing the workspace to poll short requests.
 async function respondToAudit(res, job, background, run) {
   const entry = { key: job.meta.key, owner: job.owner, created: Date.now(), state: "running" };
+  const store = background ? (await database()).auditJobs : null;
+  async function save(state, result, error) {
+    if (!store) return;
+    try { await store.save(job.id, job.owner, state, result, error); }
+    catch { console.warn("[audit] checkpoint unavailable"); }
+  }
   if (background) {
     inspectionJobs.set(job.id, entry);
+    setTimeout(()=>inspectionJobs.delete(job.id),600000).unref();
+    await save("running");
     sendJson(res, { id: job.id, state: "running" }, 202);
   }
   try {
-    const result = await run();
+    const result = await run(partial => save("partial", partial));
     if (!background) return sendJson(res, result);
+    await save("done",result);
     Object.assign(entry, { result, state: "done" });
   } catch (error) {
     console.error("[audit]", job.type, error.name, error.code || "failed");
@@ -75,6 +84,7 @@ async function respondToAudit(res, job, background, run) {
     finishJob(job.id, "FAILED", message);
     if (!background) return sendJson(res, { error: message }, 502);
     Object.assign(entry, { error: message, state: "failed" });
+    await save("failed",null,message);
   }
 }
 import { buildMonitoringSdkSource, buildIntegrationPrompt, WINGOS_SDK_VERSION } from "./sdk-snippet.mjs";
@@ -574,25 +584,7 @@ const server = createServer(async (req, res) => {
       return job ? sendJson(res, { job }) : fail("Job not found.", 404);
     }
 
-    // Virtual Browser Traffic Testing & Performance Engine (/api/traffic/*)
-    if (path.startsWith("traffic/")) {
-      const handled = await handleTrafficRoute({
-        path,
-        method,
-        req,
-        res,
-        reqUrl,
-        body,
-        db,
-        owner,
-        sendJson,
-        fail,
-        allow,
-        many,
-      });
-      if (handled !== false) return;
-      return fail("Unknown traffic endpoint.", 404);
-    }
+    if (path.startsWith("traffic/") || path === "inspect/load-test") return fail("Coming soon", 404);
 
     if (method === "GET" && path === "history") return sendJson(res,{reports:await db.history(owner)});
     if (method === "GET" && path === "agents") {
@@ -812,7 +804,7 @@ const server = createServer(async (req, res) => {
     if (path === "github/repo" && method === "POST") {
       if (!(await allow("github", owner, 15))) return many();
       try {
-        return sendJson(res, await fetchGitHubRepoRoutes(body?.repo, await githubToken()));
+        return sendJson(res, await fetchGitHubRepoRoutes(body?.repo, await githubToken(), body?.ref));
       } catch (e) {
         return fail(e.message || "Could not analyze GitHub repository.", 400);
       }
@@ -891,8 +883,9 @@ const server = createServer(async (req, res) => {
       }
       if (!(await allow("full-audit", owner, 6))) return many();
       const job = createJob(owner, "full-website-audit", { key, url: safeHref });
-      return respondToAudit(res, job, body?.background === true, async () => {
+      return respondToAudit(res, job, body?.background === true, async checkpoint => {
         const result = await runFullWebsiteAudit(safeHref, {
+          checkpoint,
           owner,
           force: Boolean(body?.force),
           formFactor: body?.formFactor === "mobile" ? "mobile" : "desktop",
@@ -934,7 +927,13 @@ const server = createServer(async (req, res) => {
     const jobMatch = path.match(/^inspect\/jobs\/([a-f0-9-]{36})$/);
     if (jobMatch && method === "GET") {
       const job = inspectionJobs.get(jobMatch[1]);
-      if (!job || job.owner !== owner) return fail("Analysis job expired or not found.", 404);
+      if (!job || job.owner !== owner) {
+        const saved = await db.auditJobs?.read(jobMatch[1], owner);
+        if (!saved) return fail("No saved result. Start a new analysis.", 404);
+        if (saved.state === "partial") return sendJson(res, {state:"done",result:saved.result});
+        if (saved.state === "running") return sendJson(res, {state:"failed",error:"Worker restarted before the first measurement. Run analysis again."});
+        return sendJson(res, saved);
+      }
       return sendJson(res, { state: job.state, stage: getJob(owner, jobMatch[1])?.stage, result: job.result, error: job.error });
     }
     if (path === "inspect/jobs" && method === "POST") {
@@ -945,6 +944,7 @@ const server = createServer(async (req, res) => {
       let url; try { url = target(body?.url); } catch (e) { return fail(e.message, 400); }
       const id = randomUUID(); const job = { owner, created: Date.now(), state: "running" };
       inspectionJobs.set(id, job);
+      setTimeout(()=>inspectionJobs.delete(id),600000).unref();
       const options = { device: body?.device === "mobile" ? "mobile" : "desktop", throttle: ["none","fast4g","slow4g","offline"].includes(body?.throttle) ? body.throttle : "none", disableCache: body?.disableCache === true };
       Promise.resolve().then(() => kind === "network" ? scanNetwork(url) : kind === "deep" ? runDeepWebsiteInspection(url, options) : kind === "seo" ? runDeepSeoAnalysis(url) : runLighthouseAudit(url, { owner, formFactor: options.device })).then(result => { job.result = result; job.state = "done"; }).catch(e => { job.error = kind === "lighthouse" ? "Lighthouse failed to measure this page." : scrub(String(e.message || "Analysis failed")).slice(0,250); job.state = "failed"; console.error("[analysis]", kind, e.name); });
       return sendJson(res, { id, state: "running" }, 202);
@@ -1007,59 +1007,6 @@ const server = createServer(async (req, res) => {
       }
     }
 
-    // Authorized Bounded Load Test (strictly capped: max 20 requests, max concurrency 5)
-    if (path === "inspect/load-test" && method === "POST") {
-      if (body?.authorized !== true) return fail("Explicit authorization is required to run a load test.", 400);
-      if (!(await allow("load-test", owner, 6))) return many();
-      const total = Math.max(2, Math.min(20, Math.trunc(Number(body?.requests) || 10)));
-      const concurrency = Math.max(1, Math.min(5, Math.trunc(Number(body?.concurrency) || 3)));
-      let safeUrl;
-      try {
-        safeUrl = apiTarget(body?.url);
-      } catch (e) {
-        return fail(e.message || "Invalid target URL.", 400);
-      }
-      const samples = [];
-      let idx = 0;
-      const runStart = performance.now();
-      await Promise.all(
-        Array.from({ length: concurrency }, async () => {
-          while (idx < total) {
-            const cur = ++idx;
-            const started = performance.now();
-            try {
-              const r = await executeServerApiRequest({ url: safeUrl, method: "GET" });
-              samples.push({ n: cur, status: r.status, ms: r.ms, ok: r.status >= 200 && r.status < 400 });
-            } catch {
-              samples.push({ n: cur, status: 0, ms: Math.round(performance.now() - started), ok: false });
-            }
-          }
-        }),
-      );
-      const totalMs = Math.round(performance.now() - runStart);
-      const sorted = samples.map((s) => s.ms).sort((a, b) => a - b);
-      const avgMs = sorted.length ? Math.round(sorted.reduce((a, b) => a + b, 0) / sorted.length) : 0;
-      const p95Ms = sorted.length ? sorted[Math.min(sorted.length - 1, Math.max(0, Math.ceil(sorted.length * 0.95) - 1))] : 0;
-      const okCount = samples.filter((s) => s.ok).length;
-      return sendJson(res, {
-        url: safeUrl,
-        requests: samples.length,
-        requested: total,
-        succeeded: okCount,
-        failed: samples.length - okCount,
-        requestsPerSecond: totalMs > 0 ? Math.round(samples.length * 10000 / totalMs) / 10 : null,
-        concurrency,
-        totalDurationMs: totalMs,
-        successRate: Math.round((okCount / samples.length) * 100),
-        avgMs,
-        p95Ms,
-        minMs: sorted[0] ?? 0,
-        maxMs: sorted.at(-1) ?? 0,
-        samples: samples.sort((a, b) => a.n - b.n),
-        executedAt: Date.now(),
-      });
-    }
-
     // Dedicated AI Planner & AI Executor Endpoints
     if (path === "ai/plan" && method === "POST") {
       if (!providers.ai) return fail("AI Planner is not configured on the server.", 503);
@@ -1097,8 +1044,10 @@ const server = createServer(async (req, res) => {
       const project = await db.projects.get(owner, tokenMatch[1]);
       if (!project) return fail("Project not found.", 404);
       if (!(await allow("token-rotate", owner, 10))) return many();
+      if (body?.temporary && dbMode !== "mongodb") return fail("Temporary keys require MongoDB.");
+      const expiresAt = body?.temporary === true ? Date.now()+3600000 : null;
       const rawToken = `wos_${randomBytes(24).toString("hex")}`;
-      const connection = await db.connections.rotateToken(owner, project.id, rawToken);
+      const connection = await db.connections.rotateToken(owner, project.id, rawToken, expiresAt);
       return sendJson(res, {
         token: rawToken, // Returned once upon rotation; only HMAC hash is stored in DB.
         connection,
@@ -1168,7 +1117,7 @@ const server = createServer(async (req, res) => {
           errorCount: 1,
           source: "availability-check",
         });
-        return sendJson(res, { sample, error: e.message });
+        return sendJson(res, { sample, error: "HTTP check failed. Verify the public URL and certificate." });
       }
     }
 

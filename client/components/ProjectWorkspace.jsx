@@ -40,7 +40,8 @@ import ProjectConnectionView from "./ProjectConnectionView";
 import WingAiDrawer, { WingAiIcon } from "./WingAiDrawer";
 import WebsiteDevTools from "../features/devtools/WebsiteDevTools";
 import ApiTestingWorkspace from "../features/api-testing/ApiTestingWorkspace";
-import TrafficTestingWorkspace from "../features/traffic-testing/TrafficTestingWorkspace";
+import SourceReview from "./SourceReview";
+import MetricInfo from "./MetricInfo";
 import { api, auditJob, analysisJob, pendingJob, trackJob } from "../lib/api.mjs";
 import { insights, eventRow, requestRow, readReport } from "../lib/inspect.mjs";
 import { computeAudits } from "../lib/outcomes.mjs";
@@ -87,7 +88,6 @@ const REPORT_CATEGORIES = [
   "Accessibility Audit",
   "Network Analysis",
   "Console Analysis",
-  "Traffic Test",
   "Monitoring Report",
   "Repository Analysis",
 ];
@@ -256,7 +256,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
           setOpenTabs([]);
           setActivity(prev => [{at: Date.now(), text: "Repository files changed · " + tree.commit.slice(0,7)}, ...prev].slice(0,20));
           if (activeBranch === "HEAD") {
-            const scan = await api("github/repo", {repo: project.repo});
+            const scan = await api("github/repo", {repo: project.repo,ref:activeBranch});
             if (!stopped) setCode(scan);
           }
         }
@@ -270,18 +270,18 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
 
   // Optional live availability poll while tab stays open
   useEffect(() => {
-    if (!monitorIntervalSec || !project.url || project.localOnly) return;
+    if (section !== "monitoring-sdk" || !monitorIntervalSec || !project.url || project.localOnly) return;
     let checking = false;
     const id = setInterval(() => {
-      if (document.hidden || checking) return;
+      if (document.hidden || checking || capturePending.current) return;
       checking = true;
       api(`projects/${project.id}/monitors/check`, {})
-        .then((res) => { if (res.sample) setMonitors((prev) => [res.sample, ...prev]); })
+        .then((res) => { if (res.sample) setMonitors((prev) => [res.sample, ...prev].slice(0,60)); })
         .catch(() => setError("Automatic check failed. Try Check Now."))
         .finally(() => { checking = false; });
     }, monitorIntervalSec * 1000);
     return () => clearInterval(id);
-  }, [monitorIntervalSec, project.id, project.url, project.localOnly]);
+  }, [section, monitorIntervalSec, project.id, project.url, project.localOnly]);
 
   const runTask = useCallback(
     async (label, stage, fn) => {
@@ -311,12 +311,22 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
     try {
       await runTask("Capturing live CDP telemetry", "Opening browser worker & capturing CDP data", async () => {
         if (!project.url) throw Error("Add a URL to this project first.");
-        const result = await analysisJob("deep", project.url, {
+        let result;
+        try {
+          result = await analysisJob("deep", project.url, {
           projectId: project.localOnly ? undefined : project.id,
           device,
           throttle,
           disableCache,
         });
+        } catch (failure) {
+          if (!/Chromium|Browser capture|browser worker/i.test(failure.message)) throw failure;
+          const scan = await analysisJob("network",project.url,{projectId:project.localOnly?undefined:project.id});
+          setNetworkScan(scan);
+          setError(failure.message+" Showing separate HTTP resource checks only.");
+          return;
+        }
+        if (!preserve) setNetworkScan(null);
         const group="browser-"+result.observedAt;
         const current=(result.network||[]).map(r=>({...r,id:group+":"+r.id,timingGroup:group}));
         setDeep(prev=>({...result,network:preserve?[...(prev?.network||[]),...current].slice(-600):current}));
@@ -328,13 +338,6 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
     }
   };
 
-  const runNetworkScan = () => runTask("Scanning page resources", "Sampling declared public resources over HTTP", async () => {
-    if (!project.url) throw Error("Add a URL to this project first.");
-    const result = await analysisJob("network", project.url, {projectId:project.localOnly?undefined:project.id});
-    setNetworkScan(result);
-    const failed=result.rows.filter(r=>r.failed).length;
-    setNotice(`HTTP scan recorded ${result.rows.length} requests · ${failed} failed. Runtime traffic requires HAR or browser capture.`);
-  });
   const [device, setDevice] = useState("desktop");
   const updateStage = stage => setLifecycle({ status: "RUNNING", stage });
   useEffect(() => {
@@ -397,9 +400,21 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
       loadMonitors();
     });
 
+  const checkNow = () => runTask("Checking availability", "Measuring a fresh HTTP response", async () => {
+    const {sample,error:checkError}=await api("projects/"+project.id+"/monitors/check",{});
+    if (!sample) throw Error("No monitoring sample returned.");
+    setMonitors(prev=>[sample,...prev].slice(0,60));
+    if(checkError) throw Error(checkError);
+    setNotice("HTTP "+(sample.httpStatus||"unreachable")+" · "+(sample.ttfbMs==null?"No timing":sample.ttfbMs+" ms"));
+  });
+
   const runAvailabilityAndSsl = () =>
-    runTask("Checking availability & SSL", "Probing HTTP status & TLS certificate", async () => {
-      if (!project.url) throw Error("Add a URL first.");
+    runTask("Deep security review", "Reviewing source, response headers and TLS", async () => {
+      if (repoInput.trim() && !project.localOnly && !localFileObjs.length) {
+        const fresh=await api("github/repo",{repo:repoInput.trim(),ref:activeBranch});
+        setCode(fresh);
+      } else if (localFileObjs.length) setCode(await fromFolder(localFileObjs));
+      if (!project.url) { setNotice("Source review updated."); return; }
       const result = await auditJob("full", { url: project.url, projectId: project.localOnly ? undefined : project.id, includeDeep: false, includeLighthouse: false }, updateStage);
       applyFull(result);
       loadMonitors();
@@ -468,7 +483,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
     runTask("Scanning local folder", "Reading local source files", async () => {
       const scanned = await fromFolder(files);
       setCode(scanned);
-      setLocalFileObjs(files.slice(0, 260));
+      setLocalFileObjs(files);
       const contents = {};
       for (const f of files.slice(0, 60)) {
         if (f.size < 120000 && !/(\.env|\.pem|\.key|node_modules)/i.test(f.webkitRelativePath || f.name)) {
@@ -537,6 +552,25 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
   const filteredReports = savedReports.filter((r) => (reportFilterCat === "All" || r.label.toLowerCase().includes(reportFilterCat.toLowerCase())) && (!reportSearch.trim() || r.label.toLowerCase().includes(reportSearch.trim().toLowerCase())));
   const allRecItems = useMemo(() => (recCat === "All" ? Object.entries(categorizedRecs).flatMap(([cat, items]) => items.map((it) => ({ ...it, bucket: cat }))) : (categorizedRecs[recCat] || []).map((it) => ({ ...it, bucket: recCat }))), [categorizedRecs, recCat]);
 
+  const reviewItems = useMemo(()=>{
+    const items=[...findings];
+    if(section==="devtools" && deep?.network?.length){
+      const rows=deep.network;
+      const failed=rows.filter(r=>r.failed || r.status>=400).length;
+      const measured=rows.filter(r=>Number.isFinite(r.durationMs));
+      const evidence=JSON.stringify({requests:rows.length,failed,partial:!!deep.partial,omitted:deep.dropped,
+        maxMs:measured.length?Math.max(...measured.map(r=>r.durationMs)):null,consoleEvents:deep.console?.length});
+      items.unshift({id:"capture-"+deep.observedAt,category:"Network",severity:"info",title:"Review captured requests",evidence,
+        repairPrompt:"Summarize these browser counts. Separate direct evidence from assumptions. Suggest one verification step without inventing URLs, timings or causes."});
+    }
+    if(["source-mindmap","security"].includes(section) && code.files){
+      const evidence=JSON.stringify({files:code.files,eligible:code.available,routes:code.routes?.length,
+        middleware:code.middleware?.slice(0,15).map(m=>m.name),imports:code.imports?.length,packages:code.packages?.slice(0,20).map(p=>p.name)});
+      items.unshift({id:"source-"+(code.commit||code.files),category:section==="security"?"Security":"Source code",severity:"info",title:"Explain this repository",evidence,
+        repairPrompt:"Explain the observed dependencies and middleware, their likely responsibilities and how to verify them. Do not infer execution order, security guarantees or unseen files."});
+    }
+    return items;
+  },[section,findings,deep,code]);
   const cmdActions = [
     ...(project.url ? [{ id: "full", label: "Run website analysis", icon: Gauge, run: runFullAudit }] : []),
     ...(project.url ? [{ id: "cdp", label: "Capture Website DevTools (CDP)", icon: TerminalSquare, run: () => runLiveBrowserCapture() }] : []),
@@ -559,11 +593,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
           {project.url && <span className="mono dim wideOnly" style={{ fontSize: 11, maxWidth: 240, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{project.url}</span>}
         </div>
         <div className="row gap push">
-          <button type="button" className="wingAiTrigger" onClick={() => setWingAiOpen(true)} aria-label="Open Wing AI">
-            <WingAiIcon size={15} />
-            <span className="wideOnly">Wing AI</span>
-            {findings.length > 0 && <em className="wingBadge">{findings.length}</em>}
-          </button>
+
           <button type="button" className="cmdTrigger" onClick={() => setCmdOpen(true)} aria-label="Command palette">
             <Command size={13} /><kbd>⌘K</kbd>
           </button>
@@ -592,7 +622,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
 
         <section className="wsContent flow">
           {error && section === "devtools" && (
-            <div role="alert" className="wingToast auditWarning" style={{position:"fixed",right:16,left:"auto",top:16,maxWidth:"min(420px,90vw)",zIndex:1000}}>
+            <div role="alert" className="wingToast auditWarning" style={{position:"fixed",right:16,left:"auto",top:16,bottom:"auto",maxWidth:"min(420px,90vw)",zIndex:1000}}>
               <AlertCircle size={18}/><span>{error}</span>
               <button type="button" className="toastClose" aria-label="Dismiss error" onClick={()=>setError("")}>×</button>
             </div>
@@ -601,7 +631,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
           {busy && <div role="status" className="wingToast"><Loader2 size={14} className="spin orange" /><strong>{lifecycle.status}</strong><span className="dim">{lifecycle.stage || busy}</span></div>}
           {notice && !busy && <div role="status" className={"wingToast "+(error||lifecycle.status!=="COMPLETED"?"auditWarning":"auditSuccess")}>{error||lifecycle.status!=="COMPLETED"?<AlertCircle size={18}/>:<CheckCircle2 size={18}/>}<span>{notice}</span><button type="button" className="toastClose" aria-label="Dismiss status" onClick={()=>setNotice("")}>×</button></div>}
 
-          {section!=="overview" && section!=="devtools" && section!=="performance" && <div className="auditPageGuide">{{ "api-testing":"Send real API requests and inspect response status, body and latency.", security:"Inspect TLS and real response headers; not a complete penetration test.", "traffic-testing":"Run authorized bounded traffic tests; browser and k6 capabilities are conditional.", "monitoring-sdk":"View recorded checks and connect authorized runtime telemetry. Automatic checks run while this page is open.", "source-mindmap":"Inspect repository files, declared packages and static routes.", reports:"Export saved evidence and measured findings."}[section]}</div>}
+          {section!=="overview" && section!=="devtools" && section!=="performance" && section!=="traffic-testing" && <div className="auditPageGuide">{{ "api-testing":"Send real API requests and inspect response status, body and latency.", security:"Review imported modules, registered handlers and public response checks.", "monitoring-sdk":"View recorded checks and connect authorized runtime telemetry. Automatic checks run while this page is open.", "source-mindmap":"Inspect repository files, declared packages and static routes.", reports:"Export saved evidence and measured findings."}[section]}</div>}
           {/* 1. OVERVIEW */}
           {section === "overview" && (
             <div className="flow">
@@ -629,11 +659,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
               <section className="flatSection flow">
                 <div className="flatBar">
                   <h2 className="sectionHeading" style={{ margin: 0 }}>Actionable Findings ({allRecItems.length})</h2>
-                  <div className="row gap wrap">
-                    <button type="button" className="btn small secondary" onClick={() => setWingAiOpen(true)}>
-                      <WingAiIcon size={13} /> Open Wing AI
-                    </button>
-                  </div>
+
                 </div>
                 <div className="row gap wrap">
                   {["All", ...RECOMMENDATION_CATEGORIES].map((cat) => (
@@ -684,7 +710,6 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
               onCapture={runLiveBrowserCapture}
               onClearConsole={() => setEvents([])}
               onClearNetwork={() => { setNetwork([]); setNetworkScan(null); setHiddenHttpEvidence(page?.observedAt || null); setDeep((d) => (d ? { ...d, network: [] } : d)); }}
-              onScanNetwork={runNetworkScan}
               networkScan={networkScan}
               onImportHar={() => harRef.current?.click()}
               onOpenSource={openFileInEditor}
@@ -722,20 +747,21 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
               <div className="flatBar">
                 <div>
                   <h1>Security</h1>
-                  <p className="dim" style={{ fontSize: 12.5 }}>Checks the first HTTP response and TLS certificate. Passing these checks does not establish API authorization or overall security.</p>
+                  <p className="dim" style={{ fontSize: 12.5 }}>Review imported source, TLS and response headers.</p>
                 </div>
-                {project.url && (
+                {(project.url || code.files || repoInput) && (
                   <button type="button" className="btn small" disabled={Boolean(busy)} onClick={runAvailabilityAndSsl}>
-                    <Lock size={13} /> Check SSL &amp; Headers
+                    <Lock size={13} /> Deep Security
                   </button>
                 )}
               </div>
               <div className="statStrip mono">
-                <div><small>Header Score</small><strong>{audits.security ? `${audits.security.score}%` : "Not checked"}</strong></div>
+                <div><small>Header checklist <MetricInfo label="Header checklist">Share of configured HTTP header checks passed. This is not an overall security score.</MetricInfo></small><strong>{audits.security ? `${audits.security.score}%` : "Not checked"}</strong></div>
                 <div><small>SSL Certificate</small><strong>{sslInfo ? (sslInfo.applicable === false ? "N/A (HTTP)" : sslInfo.valid ? `Valid (${sslInfo.daysRemaining}d)` : "Invalid") : "Not checked"}</strong></div>
                 <div><small>Connection</small><strong>{sslInfo?.protocol || "Not measured"}</strong></div>
                 <div><small>Security Findings</small><strong>{findings.filter((f) => f.category === "Security").length}</strong></div>
               </div>
+              <SourceReview code={code} treeFiles={explorerFiles} openFile={openFileInEditor}/>
               <div className="twoColCharts">
                 <div className="flatSection">
                   <h2 className="sectionHeading">HTTP Security Headers</h2>
@@ -766,25 +792,26 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
           )}
 
           {/* 6. TRAFFIC TESTING */}
-          {section === "traffic-testing" && <TrafficTestingWorkspace project={project} />}
+          {section === "traffic-testing" && <section className="flatEmpty"><h1>404 · Coming soon</h1><p>Traffic testing is paused.</p></section>}
 
           {/* 7. MONITORING SDK */}
           {section === "monitoring-sdk" && (
             <div className="flow">
               <div className="flatBar">
                 <div>
-                  <h1>Monitoring SDK</h1>
+                  <h1>Monitoring SDK <MetricInfo label="Monitoring SDK">The software development kit sends heartbeats and app events. Check now separately measures the public URL.</MetricInfo></h1>
                   <p className="dim" style={{ fontSize: 12.5 }}>Authenticated runtime telemetry, live uptime checks, SSL expiry, and history</p>
                 </div>
                 <div className="row gap wrap">
+                  <button className="btn small secondary" onClick={()=>setSection("source-mindmap")}>Load repository</button>
                   <select value={monitorIntervalSec} onChange={(e) => setMonitorIntervalSec(Number(e.target.value))} style={{ width: 150, padding: "4px 8px", fontSize: 12 }} aria-label="Auto check interval">
-                    <option value={0}>Only when I click</option>
-                    <option value={30}>Every 30 seconds</option>
-                    <option value={60}>Every minute</option>
-                    <option value={300}>Every 5 minutes</option>
+                    <option value={0}>Manual checks</option>
+                    <option value={30}>30 sec · tab visible</option>
+                    <option value={60}>1 min · tab visible</option>
+                    <option value={300}>5 min · tab visible</option>
                   </select>
                   {!project.localOnly && project.url && (
-                    <button type="button" className="btn small" disabled={Boolean(busy)} onClick={runAvailabilityAndSsl}>
+                    <button type="button" className="btn small" disabled={Boolean(busy)} onClick={checkNow}>
                       <RefreshCw size={13} /> Check Now
                     </button>
                   )}
@@ -816,7 +843,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
               </div>
 
               <div className="flatBar">
-                <form className="row gap wrap" style={{ flex: 1 }} onSubmit={(e) => { e.preventDefault(); runTask("Loading repository", "Fetching GitHub tree", async () => { await loadGitHubMetadata(repoInput, activeBranch); setCode(await api("github/repo", { repo: repoInput })); }); }}>
+                <form className="row gap wrap" style={{ flex: 1 }} onSubmit={(e) => { e.preventDefault(); runTask("Loading repository", "Fetching GitHub tree", async () => { await loadGitHubMetadata(repoInput, activeBranch); setCode(await api("github/repo", { repo: repoInput, ref:activeBranch })); setLocalFileObjs([]); setLocalContents({}); }); }}>
                   <input value={repoInput} onChange={(e) => setRepoInput(e.target.value)} placeholder="owner/repository" style={{ maxWidth: 260 }} />
                   {branches.length > 0 && (
                     <select value={activeBranch} onChange={(e) => { setActiveBranch(e.target.value); loadGitHubMetadata(repoInput, e.target.value); }} style={{ maxWidth: 150 }}>
@@ -903,10 +930,10 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
               </div>
             </div>
           )}
-          {section !== "performance" && <footer className="wingNext no-print">
+          {!["performance","traffic-testing"].includes(section) && <footer className="wingNext no-print">
             <WingAiIcon size={24} />
-            <div><b>Next step</b><p className="hint">{findings[0]?.suggestedFix || "Run a full audit or import evidence before asking Wing AI for fixes."}</p></div>
-            <button className="btn small secondary" onClick={() => setWingAiOpen(true)}>Review with AI</button>
+            <div><b>Next step</b><p className="hint">{reviewItems[0]?.suggestedFix || reviewItems[0]?.title || "Run a check or import a project for an evidence-based review."}</p></div>
+            <button className="btn small secondary" onClick={() => setWingAiOpen(true)}>AI review</button>
           </footer>}
         </section>
       </div>
@@ -924,7 +951,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
       }} />
       <input hidden type="file" multiple webkitdirectory="" ref={folderRef} onChange={handleFolderScan} />
 
-      <WingAiDrawer open={wingAiOpen} onClose={() => setWingAiOpen(false)} project={project} findings={findings} />
+      {wingAiOpen && <WingAiDrawer open onClose={() => setWingAiOpen(false)} project={project} findings={reviewItems} />}
       <CommandPalette open={cmdOpen} onOpenChange={setCmdOpen} modules={PROJECT_SECTIONS.map((s) => ({ id: s.id, title: s.label, icon: s.icon }))} actions={cmdActions} onSelectModule={setSection} />
     </main>
   );

@@ -1,45 +1,10 @@
 "use client";
 import { useState } from "react";
-import { Button } from "../../components/ui/button";
-import { Layers, Terminal, Network, Files, Activity, Database, Shield, Sparkles, Copy, Info, RefreshCw, ChevronRight, ChevronDown, AlertCircle, CheckCircle2, Lock } from "lucide-react";
+import { Layers, Terminal, Network, Files, Activity, Database, Shield, Info, RefreshCw, ChevronRight, ChevronDown, AlertCircle, CheckCircle2, Lock } from "lucide-react";
 import ConsolePanel from "../console/ConsolePanel";
 import NetworkPanel from "../network/NetworkPanel";
 
 const icons = { elements: Layers, console: Terminal, network: Network, sources: Files, performance: Activity, application: Database, security: Shield };
-
-function PromptPanel({ tab, network, events, deep, errors }) {
-  const [status, setStatus] = useState("");
-  const perf = deep?.performance;
-  const failed = network.filter(row => Number(row.status) >= 400).length;
-  const prompt = [
-    "Review WingOS / " + tab + " with my engineering team.",
-    "Evidence from the current view",
-    network.length ? network.length + " requests, " + failed + " HTTP 4xx/5xx responses." : "No requests recorded.",
-    events.length ? errors + " errors in " + events.length + " console events." : "No console events recorded.",
-    "Latest browser snapshot: LCP (ms) " + (perf?.lcpMs ?? "unknown") + ", CLS " + (perf?.cls ?? "unknown") + ", DOM nodes " + (deep?.dom?.totalNodes ?? "unknown"),
-    "Findings: separate observations from hypotheses. Treat missing data as unknown.",
-    "Next steps: prioritize one issue, suggest a minimal fix and a repeatable check. Ask for missing evidence before diagnosing."
-  ].join("\n");
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(prompt);
-      setStatus("Copied");
-    } catch {
-      setStatus("Select the prompt and copy manually.");
-    }
-  }
-  return (
-    <details className="wingDetails">
-      <summary style={{cursor:"pointer"}}><Sparkles size={14} className="orange" /> AI review prompt</summary>
-      <h4>Evidence and next steps</h4>
-      <pre className="response" style={{whiteSpace:"pre-wrap"}}>{prompt}</pre>
-      <div className="row gap wrap">
-        <Button type="button" size="sm" variant="outline" onClick={copy}><Copy size={14}/> Copy prompt</Button>
-        <span role="status">{status || "Only summary counts and metrics are included. Nothing is sent automatically."}</span>
-      </div>
-    </details>
-  );
-}
 
 const SUBTABS = [
   ["elements", "Elements"],
@@ -87,7 +52,6 @@ export default function WebsiteDevTools({
   onCapture,
   onClearConsole,
   onClearNetwork,
-  onScanNetwork,
   networkScan,
   onAddManualConsole,
   onImportHar,
@@ -146,7 +110,6 @@ export default function WebsiteDevTools({
         </div>}
       </div>
 
-      <PromptPanel key={tab} tab={tab} network={network} events={events} deep={deep} errors={consoleErrCount} />
       {tab === "elements" && deep?.dom?.tree && (
         <div className="row gap wrap"><Info size={14}/> {deep.dom.totalNodes} elements · Snapshot limited to 200 nodes and 7 levels below the root</div>
       )}
@@ -208,7 +171,6 @@ export default function WebsiteDevTools({
             busy={busy}
             canCapture={Boolean(project.url)}
             onCapture={opts => onCapture?.(opts)}
-            onScan={onScanNetwork}
             scan={networkScan}
             onClear={onClearNetwork}
             onImportHar={onImportHar}
@@ -307,6 +269,7 @@ export default function WebsiteDevTools({
               <h4>Storage &amp; PWA</h4>
               <div className="flatListRow"><span>localStorage keys</span><span>{deep.resources.localStorage?.length || 0}</span></div>
               <div className="flatListRow"><span>sessionStorage keys</span><span>{deep.resources.sessionStorage?.length || 0}</span></div>
+              {["localStorage","sessionStorage"].map(store=>(deep.resources[store]||[]).map(item=><div key={store+item.key} className="flatListRow"><code>{store} · {item.key}</code><span>{item.sizeBytes} characters</span></div>))}
               <div className="flatListRow"><span>Service Workers</span><span>{deep.resources.serviceWorkers?.length || 0}</span></div>
               <div className="flatListRow"><span>Web Manifest</span><span className="dim">{deep.resources.manifestHref || "None"}</span></div>
             </div>

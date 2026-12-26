@@ -1,8 +1,7 @@
 "use client";
 import { useMemo, useState } from "react";
 import { Search, Trash2, Download, RefreshCw, Upload, X, ArrowUpDown, Globe2, Activity, FileText, Copy, Check, ChevronDown } from "lucide-react";
-import { api } from "../../lib/api.mjs";
-import { Sparkles } from "lucide-react";
+import MetricInfo from "../../components/MetricInfo";
 import { resourceType } from "../../lib/network-evidence.mjs";
 
 const TYPES=["All","Fetch/XHR","Document","CSS","JavaScript","Fonts","Images","Media","Manifest","WebSocket","Wasm","Other"];
@@ -53,37 +52,16 @@ function Details({r,onClose}){
 }
 
 function CaptureReview({capture}) {
-  const [answer,setAnswer]=useState("");
-  const [pending,setPending]=useState(false);
   const rows=capture.network;
   const counts={};
-  const codes={};
-  let slowest=null;
   for (const row of rows) {
     const type=resourceType(row);
     counts[type]=(counts[type]||0)+1;
-    const code=row.status??(row.failed?"failed":"unavailable");
-    codes[code]=(codes[code]||0)+1;
-    if(measured(row.durationMs)) slowest=Math.max(slowest??0,row.durationMs);
-  }
-  async function review() {
-    setPending(true);
-    try {
-      const res=await api("ai/repair",{
-        category:"Network",title:"Chromium request summary",
-        evidence:JSON.stringify({counts,codes,slowestMs:slowest,dropped:capture.dropped,partial:!!capture.partial}),
-        prompt:"Explain only measured counts, status codes and slowest duration. Label hypotheses. Give one concrete next check. Do not invent file names, server causes or missing measurements."
-      });
-      setAnswer(res.output || "No explanation returned.");
-    } catch(error) {setAnswer(error.message);}
-    finally {setPending(false);}
   }
   return <section style={{padding:"12px 16px",display:"grid",gap:10}}>
     <div className="row gap wrap">
       <strong>Chromium · {rows.length} retained requests</strong>
       <small>{new Date(capture.observedAt).toLocaleString()}</small>
-      <button className="btn small secondary" onClick={review} disabled={pending}><Sparkles size={14}/>{pending?"Analyzing…":"Explain with AI"}</button>
-      <small>Shares counts and timing only</small>
     </div>
     {capture.warning && <p role="status">Partial capture · {capture.warning}</p>}
     {capture.dropped>0 && <small>Latest run omitted {capture.dropped} requests after the 300-row limit.</small>}
@@ -91,12 +69,11 @@ function CaptureReview({capture}) {
       {Object.entries(counts).map(([type,count])=><div key={type} title={type+" · "+count} style={{flex:count,background:COLORS[type]}}/>)}
     </div>
     <div className="row gap wrap">{Object.entries(counts).map(([type,count])=><span key={type}><span style={{color:COLORS[type]}}>●</span> {type} {count}</span>)}</div>
-    {answer && <div style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}><strong>AI interpretation</strong><p>{answer}</p></div>}
   </section>;
 }
 
-export default function NetworkPanel({capture,requests=[],projectName="wingos",onCapture,onScan,onClear,onImportHar,busy=false,canCapture=false,scan}){
-  const [type,setType]=useState("All"),[query,setQuery]=useState(""),[source,setSource]=useState("all"),[status,setStatus]=useState("all"),[sort,setSort]=useState(["startOffsetMs","asc"]),[selectedId,setSelectedId]=useState(null),[settings,setSettings]=useState(false),[throttle,setThrottle]=useState("none"),[device,setDevice]=useState("desktop"),[preserve,setPreserve]=useState(false);
+export default function NetworkPanel({capture,requests=[],projectName="wingos",onCapture,onClear,onImportHar,busy=false,canCapture=false,scan}){
+  const [type,setType]=useState("All"),[query,setQuery]=useState(""),[source,setSource]=useState("all"),[status,setStatus]=useState("all"),[sort,setSort]=useState(["startOffsetMs","asc"]),[selectedId,setSelectedId]=useState(null),[throttle,setThrottle]=useState("none"),[device,setDevice]=useState("desktop"),[preserve,setPreserve]=useState(false);
   const groups=useMemo(()=>{const map=new Map();for(const r of requests){const key=r.timingGroup||"untimed";const old=map.get(key)||{key,name:r.evidenceSource||"Recorded requests",max:0,rows:0,at:r.startedDateTime};old.rows++;if(measured(r.startOffsetMs)&&measured(r.durationMs))old.max=Math.max(old.max,r.startOffsetMs+r.durationMs);map.set(key,old);}return [...map.values()].map(g=>({...g,max:axisMax(g.max)}));},[requests]);
   const activeGroup=groups.find(g=>g.key===source);
   const sourceRows=source==="all"?requests:requests.filter(r=>(r.timingGroup||"untimed")===source);
@@ -108,15 +85,15 @@ export default function NetworkPanel({capture,requests=[],projectName="wingos",o
   const capturedDuration=visibleGroups.length===1&&rows.some(r=>measured(r.startOffsetMs)&&measured(r.durationMs))?Math.max(0,...rows.filter(r=>measured(r.startOffsetMs)&&measured(r.durationMs)).map(r=>r.startOffsetMs+r.durationMs)):null;
   const toggleSort=key=>setSort(([old,dir])=>[key,old===key&&dir==="asc"?"desc":"asc"]);
   return <section className="wnPanel">
-    <header className="wnHeader"><div><div className="wnHeading"><Activity size={20}/><h2>Network explorer</h2></div></div><div className="wnActions"><button className="btn small" onClick={onScan} disabled={!canCapture||busy}><RefreshCw size={14}/>{busy?"Working…":"Scan resources"}</button><button className="btn small secondary" onClick={()=>setSettings(v=>!v)} disabled={!canCapture||busy}><Globe2 size={14}/> Browser capture <ChevronDown size={13}/></button></div></header>
-    {settings&&<div className="wnCaptureSettings"><span>Browser session</span><select aria-label="Browser device" value={device} onChange={e=>setDevice(e.target.value)}><option value="desktop">Desktop</option><option value="mobile">Mobile</option></select><select aria-label="Browser network throttle" value={throttle} onChange={e=>setThrottle(e.target.value)}><option value="none">No throttle</option><option value="fast4g">Fast 4G</option><option value="slow4g">Slow 4G</option></select><small className="wnMuted">Isolated fresh browser context</small><label><input type="checkbox" checked={preserve} onChange={e=>setPreserve(e.target.checked)}/> Keep previous capture</label><button className="btn small" disabled={busy} onClick={()=>onCapture?.({device,throttle,disableCache:true,preserve})}>Start capture</button></div>}
+    <header className="wnHeader"><div><div className="wnHeading"><Activity size={20}/><h2>Network explorer</h2></div></div></header>
+    <div className="wnCaptureSettings"><span>Browser session</span><select aria-label="Browser device" value={device} onChange={e=>setDevice(e.target.value)}><option value="desktop">Desktop</option><option value="mobile">Mobile</option></select><select aria-label="Browser network throttle" value={throttle} onChange={e=>setThrottle(e.target.value)}><option value="none">No throttle</option><option value="fast4g">Fast 4G</option><option value="slow4g">Slow 4G</option></select><small className="wnMuted">Isolated fresh browser context</small><label><input type="checkbox" checked={preserve} onChange={e=>setPreserve(e.target.checked)}/> Keep previous capture</label><button className="btn small" disabled={busy||!canCapture} onClick={()=>onCapture?.({device,throttle,disableCache:true,preserve})}><RefreshCw size={14}/>{busy?"Capturing…":"Capture network"}</button></div>
     {!!capture?.network?.length && <CaptureReview capture={capture}/>}
-    <div className="wnStats"><div><small>Visible requests</small><strong>{rows.length}<em> / {requests.length}</em></strong></div><div><small>Failed</small><strong className={failures?"wnError":""}>{failures}</strong></div><div><small>Measured transfer</small><strong>{transfer.length?bytes(transfer.reduce((s,r)=>s+r.transferSize,0)):"—"}</strong><small>{transfer.length} of {rows.length} records</small></div><div><small>Capture span</small><strong>{time(capturedDuration)}</strong></div><div className="wnSourceNote"><strong>{scan?"HTTP scan available":"Capture sources"}</strong><small>{scan?"Static same-origin resources; runtime requests need HAR or browser.":"HTTP audit, HAR import and optional browser telemetry."}</small></div></div>
+    <div className="wnStats"><div><small>Visible requests<MetricInfo label="Visible requests">Request rows matching the current filters.</MetricInfo></small><strong>{rows.length}<em> / {requests.length}</em></strong></div><div><small>Failed<MetricInfo label="Failed">HTTP errors and requests that failed to load.</MetricInfo></small><strong className={failures?"wnError":""}>{failures}</strong></div><div><small>Measured transfer<MetricInfo label="Measured transfer">Only recorded transfer sizes are included.</MetricInfo></small><strong>{transfer.length?bytes(transfer.reduce((s,r)=>s+r.transferSize,0)):"—"}</strong><small>{transfer.length} of {rows.length} records</small></div><div><small>Capture span<MetricInfo label="Capture span">Elapsed time across timed requests in a single capture.</MetricInfo></small><strong>{time(capturedDuration)}</strong></div><div className="wnSourceNote"><strong>{scan?"HTTP scan available":"Capture sources"}</strong><small>{scan?"HTTP fallback only. JavaScript was not executed in this scan.":"Use the source filter to separate browser, HTTP and imported data."}</small></div></div>
     <div className="wnToolbar"><div className="wnSearch"><Search size={15}/><input aria-label="Filter network requests" placeholder="Search URL, method, status, initiator…" value={query} onChange={e=>setQuery(e.target.value)}/>{query&&<button className="wnIcon" onClick={()=>setQuery("")} aria-label="Clear search"><X size={14}/></button>}</div><select aria-label="Capture source" value={source} onChange={e=>setSource(e.target.value)}><option value="all">All captures</option>{groups.map(g=><option key={g.key} value={g.key}>{g.name} · {g.at?new Date(g.at).toLocaleTimeString():"No time"} ({g.rows})</option>)}</select><select aria-label="Request status filter" value={status} onChange={e=>setStatus(e.target.value)}><option value="all">All statuses</option><option value="success">Successful HTTP</option><option value="failed">Failed</option><option value="cached">Cached</option><option value="pending">Pending / unknown</option></select><div className="wnToolbarIcons"><button className="wnIcon" title="Import HAR" aria-label="Import HAR" onClick={onImportHar}><Upload size={17}/></button><button className="wnIcon" title="Export visible HAR metadata" aria-label="Export HAR" disabled={!rows.some(r=>r.startedDateTime&&/^https?:|^wss?:/i.test(r.url||""))} onClick={()=>exportHar(rows,projectName)}><Download size={17}/></button><button className="wnIcon" title="Clear network records" aria-label="Clear network requests" disabled={!requests.length||busy} onClick={()=>{onClear?.();setSelectedId(null);setSource("all");}}><Trash2 size={17}/></button></div></div>
     <div className="wnFilters" role="group" aria-label="Resource types">{TYPES.map(t=><button key={t} type="button" aria-pressed={type===t} className={type===t?"active":""} onClick={()=>setType(t)}>{t!=="All"&&<i style={{background:COLORS[t]}}/>}{t}<small>{counts[t]}</small></button>)}</div>
     {visibleGroups.length>0&&<div className="wnTimeline"><div className="wnTimelineLabel"><span><Activity size={13}/> Capture timeline</span><small>Independent clock for each capture · resource colors</small></div>{visibleGroups.slice(-8).map(g=><div className="wnTimelineGroup" key={g.key}><span title={g.name}>{g.name} <small>{g.rows}</small></span><div className="wnRuler"><div className="wnRulerTicks">{[0,1,2,3,4,5].map(i=><span key={i}>{time(g.max*i/5)}</span>)}</div><div className="wnOverviewTrack">{rows.filter(r=>r.timingGroup===g.key&&measured(r.startOffsetMs)&&measured(r.durationMs)).slice(0,300).map((r,i)=><button key={r.id} aria-label={"Inspect "+r.name} title={r.name+" · "+time(r.durationMs)} onClick={()=>setSelectedId(r.id)} style={{left:r.startOffsetMs/g.max*100+"%",width:Math.max(.35,r.durationMs/g.max*100)+"%",top:(i%5)*5+"px",background:bad(r)?"#f47280":COLORS[resourceType(r)]}}/>)}</div></div></div>)}</div>}
     <div className={"wnSplit "+(selected?"withDetails":"")}>
-      <div className="wnTableScroll">{rows.length?<table className="wnTable"><thead><tr>{[["name","Name"],["status","Status"],["resourceType","Type"],["method","Method"],["initiator","Initiator"],["transferSize","Transferred"],["resourceSize","Size"],["durationMs","Time"]].map(([key,label])=><th key={key}><button onClick={()=>toggleSort(key)} title={"Sort by "+label}>{label}<ArrowUpDown size={11}/></button></th>)}<th>Waterfall</th></tr></thead><tbody>{rows.map(r=><tr key={r.id} onClick={()=>setSelectedId(r.id)} className={(selectedId===r.id?"active ":"")+(bad(r)?"failed":"")}><td><button className="wnName" title={r.url} onClick={()=>setSelectedId(r.id)}><i style={{background:COLORS[resourceType(r)]}}/><span>{r.name||r.url}<small>{r.evidenceSource||"Observed request"}</small></span></button></td><td><span className={"wnStatus "+(bad(r)?"error":r.status>=200&&r.status<400?"success":"neutral")}>{statusText(r)}</span></td><td>{resourceType(r)}</td><td>{r.method||"—"}</td><td className="wnTruncate" title={r.initiator}>{r.initiator||"—"}</td><td>{r.fromCache?cacheText(r):bytes(r.transferSize)}</td><td title={r.partial?"Partial sample":""}>{measured(r.resourceSize)?bytes(r.resourceSize):measured(r.sampledBytes)?bytes(r.sampledBytes)+" sampled":"—"}</td><td>{time(r.durationMs)}</td><td><Waterfall r={r} max={groups.find(g=>g.key===r.timingGroup)?.max}/></td></tr>)}</tbody></table>:<div className="wnEmpty"><Globe2 size={32}/><h3>{requests.length?"No matching requests":"No captured requests yet"}</h3><p>{requests.length?"Change the resource type, status or search filter.":"Scan the URL for its declared assets, import a browser HAR, or start optional browser capture."}</p>{!requests.length&&canCapture&&<button className="btn small" onClick={onScan} disabled={busy}>Scan resources</button>}</div>}</div>
+      <div className="wnTableScroll">{rows.length?<table className="wnTable"><thead><tr>{[["name","Name"],["status","Status"],["resourceType","Type"],["method","Method"],["initiator","Initiator"],["transferSize","Transferred"],["resourceSize","Size"],["durationMs","Time"]].map(([key,label])=><th key={key}><button onClick={()=>toggleSort(key)} title={"Sort by "+label}>{label}<ArrowUpDown size={11}/></button></th>)}<th>Waterfall</th></tr></thead><tbody>{rows.map(r=><tr key={r.id} onClick={()=>setSelectedId(r.id)} className={(selectedId===r.id?"active ":"")+(bad(r)?"failed":"")}><td><button className="wnName" title={r.url} onClick={()=>setSelectedId(r.id)}><i style={{background:COLORS[resourceType(r)]}}/><span>{r.name||r.url}<small>{r.evidenceSource||"Observed request"}</small></span></button></td><td><span className={"wnStatus "+(bad(r)?"error":r.status>=200&&r.status<400?"success":"neutral")}>{statusText(r)}</span></td><td>{resourceType(r)}</td><td>{r.method||"—"}</td><td className="wnTruncate" title={r.initiator}>{r.initiator||"—"}</td><td>{r.fromCache?cacheText(r):bytes(r.transferSize)}</td><td title={r.partial?"Partial sample":""}>{measured(r.resourceSize)?bytes(r.resourceSize):measured(r.sampledBytes)?bytes(r.sampledBytes)+" sampled":"—"}</td><td>{time(r.durationMs)}</td><td><Waterfall r={r} max={groups.find(g=>g.key===r.timingGroup)?.max}/></td></tr>)}</tbody></table>:<div className="wnEmpty"><Globe2 size={32}/><h3>{requests.length?"No matching requests":"No captured requests yet"}</h3><p>{requests.length?"Change the resource type, status or search filter.":"Choose a device above and select Capture network."}</p></div>}</div>
       {selected&&<Details key={selected.id} r={selected} onClose={()=>setSelectedId(null)}/>}
     </div>
     <footer className="wnFooter"><span>{rows.length} shown · {requests.length} recorded · unknown data stays unmeasured</span>{scan&&<span>{scan.skipped?.length||0} out-of-scope references · {scan.limited?"bounded sample":"sample completed"}</span>}</footer>

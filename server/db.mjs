@@ -1,3 +1,4 @@
+import { checkpoints } from "./audit-checkpoints.mjs";
 import { randomBytes, randomUUID, createHmac } from "node:crypto";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
@@ -232,6 +233,8 @@ async function openMongo(secret) {
   }
   const dbName = env.MONGODB_DB || "wingos";
   const mdb = client.db(dbName);
+  const jobStore = mdb.collection("wing_audit_checkpoints");
+  await jobStore.createIndex({expiresAt:1},{expireAfterSeconds:0});
   const projectsCol = mdb.collection("wing_projects");
   const reportsCol = mdb.collection("wing_reports");
   const limitsCol = mdb.collection("wing_limits");
@@ -291,6 +294,7 @@ async function openMongo(secret) {
   }
 
   return {
+    auditJobs: checkpoints(jobStore),
     allow,
     auth: betterAuth(options),
     projects: {
@@ -418,24 +422,24 @@ async function openMongo(secret) {
         const doc = await connectionsCol.findOne({ owner, projectId }, { projection: { _id: 0, tokenHash: 0 } });
         return formatConnection(doc);
       },
-      async rotateToken(owner, projectId, rawToken) {
+      async rotateToken(owner, projectId, rawToken, expiresAt = null) {
         const tokenHash = createHmac("sha256", secret).update(rawToken).digest("hex");
         const prefix = rawToken.slice(0, 12);
         const now = Date.now();
         await connectionsCol.updateOne(
           { owner, projectId },
           {
-            $set: { owner, projectId, tokenHash, tokenPrefix: prefix, updated: now, lastSignal: 0, lastHeartbeat: 0, eventCount: 0, sdkVersion: "", env: "production" },
+            $set: { owner, projectId, tokenHash, expiresAt, tokenPrefix: prefix, updated: now, lastSignal: 0, lastHeartbeat: 0, eventCount: 0, sdkVersion: "", env: "production" },
             $setOnInsert: { created: now },
           },
           { upsert: true },
         );
-        return formatConnection({ owner, projectId, tokenPrefix: prefix, lastSignal: 0, lastHeartbeat: 0, eventCount: 0, sdkVersion: "", env: "production" });
+        return formatConnection({ owner, projectId, expiresAt, tokenPrefix: prefix, lastSignal: 0, lastHeartbeat: 0, eventCount: 0, sdkVersion: "", env: "production" });
       },
       async verifyToken(rawToken) {
         if (!rawToken || rawToken.length < 16) return null;
         const tokenHash = createHmac("sha256", secret).update(rawToken).digest("hex");
-        return connectionsCol.findOne({ tokenHash }, { projection: { _id: 0 } });
+        return connectionsCol.findOne({ tokenHash, $or:[{expiresAt:null},{expiresAt:{$gt:Date.now()}}] }, { projection: { _id: 0 } });
       },
       async recordHeartbeat(tokenHash, meta = {}) {
         const now = Date.now();
@@ -1073,7 +1077,8 @@ function formatConnection(c) {
   }
   return {
     configured: true,
-    status,
+    expiresAt:c.expiresAt || null,
+    status:c.expiresAt && c.expiresAt<=now ? "Expired" : status,
     tokenPrefix: c.tokenPrefix,
     sdkVersion: c.sdkVersion || "",
     env: c.env || "production",

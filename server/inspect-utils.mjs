@@ -212,6 +212,7 @@ export function eligible(path, size = 0) {
 }
 
 export function analyzeCode(file, source) {
+  const middleware = [];
   const routes = [],
     notes = [];
   // Node handlers sometimes strip a literal prefix before comparing path and method.
@@ -231,6 +232,8 @@ export function analyzeCode(file, source) {
   for (const [i, line] of source.split("\n").entries()) {
     if (/^\s*(?:\/\/|\*|\/\*)/.test(line)) continue;
     const location = { file: scrub(file), line: i + 1 };
+    const use = line.match(/\b(?:app|router|server)\.use\s*\(\s*(?:['"][^'"]+['"]\s*,\s*)?([\w$.]+)/);
+    if (use && middleware.length < 80) middleware.push({...location,name:use[1].slice(0,80)});
     const add = (method, path) => {
       if (routes.length < 120) {
         routes.push({
@@ -262,7 +265,7 @@ export function analyzeCode(file, source) {
       });
     }
   }
-  return { routes, notes };
+  return { routes, notes, middleware };
 }
 
 export function matchRoute(r, row) {

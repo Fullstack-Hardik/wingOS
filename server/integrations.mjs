@@ -287,7 +287,7 @@ export function repoSlug(value) {
   return slug;
 }
 
-export async function fetchGitHubRepoRoutes(value, token) {
+export async function fetchGitHubRepoRoutes(value, token, ref = 'HEAD') {
   const slug = repoSlug(value);
   const headers = {
     Accept: "application/vnd.github+json",
@@ -312,7 +312,7 @@ export async function fetchGitHubRepoRoutes(value, token) {
     return res.json();
   }
 
-  const tree = await get("trees/HEAD?recursive=1");
+  const tree = await get("trees/"+encodeURIComponent(String(ref || "HEAD").slice(0,180))+"?recursive=1");
   const eligibleFiles = (tree.tree || []).filter(
     (x) =>
       x.type === "blob" &&
@@ -329,7 +329,7 @@ export async function fetchGitHubRepoRoutes(value, token) {
   const routes = [];
   const notes = [];
   const packages = [];
-  const imports = [];
+  const imports = [], middleware = [];
   let files = 0;
   let skipped = 0;
 
@@ -370,6 +370,7 @@ export async function fetchGitHubRepoRoutes(value, token) {
         return;
       }
       const part = analyzeCode(item.path, text);
+      middleware.push(...part.middleware.slice(0,150-middleware.length));
       routes.push(...part.routes.slice(0, 300 - routes.length));
       notes.push(...part.notes.slice(0, 80 - notes.length));
       for (const m of text.matchAll(/(?:import|from|require)\s*\(?\s*['"]([^'"]+)['"]/g)) {
@@ -382,7 +383,7 @@ export async function fetchGitHubRepoRoutes(value, token) {
       skipped++;
     }
   }
-  const selected = eligibleFiles.slice(0, 18);
+  const selected = eligibleFiles.slice(0, token ? 48 : 18);
   for (let i = 0; i < selected.length; i += 4) {
     await Promise.all(selected.slice(i, i + 4).map(readItem));
   }
@@ -393,11 +394,12 @@ export async function fetchGitHubRepoRoutes(value, token) {
     files,
     skipped,
     available: eligibleFiles.length,
-    truncated: Boolean(tree.truncated),
+    paths: selected.map(item=>scrub(item.path)),
+    truncated: Boolean(tree.truncated || selected.length < eligibleFiles.length),
     routes,
     notes,
     packages,
-    imports,
+    middleware, imports,
   };
 }
 

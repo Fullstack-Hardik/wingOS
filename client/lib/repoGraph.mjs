@@ -80,7 +80,7 @@ function resolveImportPath(fromPath, importTarget, allPathSet) {
  * Builds the complete enriched file inventory + React Flow compatible overview/category/file graph.
  */
 export function buildFullRepoMap({ repoName = "Repository", treeFiles = [], code = {}, localFiles = [] }) {
-  const pathSet = new Set();
+  const pathSet = new Set(code?.paths || []);
   const sizeMap = new Map();
 
   for (const f of treeFiles || []) {

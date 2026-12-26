@@ -41,7 +41,7 @@ export async function auditJob(kind, options, onStage) {
 export function pendingJob(project) {
   try {
     const item = JSON.parse(sessionStorage.getItem("wing-job:" + project.id));
-    if (item?.url === project.url && Date.now() - item.started < 180000) return item;
+    if (item?.url === project.url && Date.now() - item.started < 210000) return item;
   } catch {}
 }
 
@@ -61,12 +61,18 @@ export async function trackJob(id, kind, options, onStage) {
 
 async function pollJob(id, onStage) {
   if (typeof id !== "string" || !/^[a-f0-9-]{36}$/.test(id)) throw Error("Server did not return a valid analysis job ID.");
-  const deadline = Date.now() + 150000;
+  const deadline = Date.now() + 210000;
+  let misses = 0;
   while (Date.now() < deadline) {
     await new Promise(resolve => setTimeout(resolve, 1800));
     let job;
     try { job = await api("inspect/jobs/" + id); }
     catch (e) {
+      if (e.status === 404 && ++misses <= 3) {
+        onStage?.("Looking for the saved analysis…");
+        await new Promise(resolve=>setTimeout(resolve,2500));
+        continue;
+      }
       if (![429, 502, 503, 504].includes(e.status)) throw e;
       onStage?.(e.status === 429 ? "Rate limit reached. Waiting before retry." : "Backend reconnecting. Checking saved job…");
       await new Promise(resolve => setTimeout(resolve, e.status===429 ? 60000 : 5000));

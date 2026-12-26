@@ -1,4 +1,5 @@
 "use client";
+import MetricInfo from "./MetricInfo";
 import LighthouseDetail from "./LighthouseDetail";
 import { api } from "../lib/api.mjs";
 import { Sparkles } from "lucide-react";
@@ -179,11 +180,13 @@ export default function MetricsLab({audit,device,setDevice,disabled,busy,runAnal
         const item = lab?.categories?.[id];
         const score = item?.score;
         const color = score == null ? "currentColor" : score>=90 ? colors.passed : score>=50 ? colors.warning : colors.failed;
-        return <button key={id} disabled={!item} aria-pressed={id===active && !!item} onClick={()=>setActive(id)}>
+        return <div key={id} style={{minWidth:0}}>
+          <MetricInfo label={name}>{{performance:"Simulated loading, layout shifts and main-thread blocking.",accessibility:"Automated checks of accessible names, contrast and markup.","best-practices":"Browser quality checks, not a complete security assessment.",seo:"Lighthouse search fundamentals, not search ranking."}[id]}</MetricInfo>
+          <button style={{width:"100%"}} disabled={!item} aria-pressed={id===active && !!item} onClick={()=>setActive(id)}>
           <Icon size={17}/> {name}
           <strong style={{color}}>{score ?? "—"}</strong>
           <small>{item ? item.failedCount+" failed · "+item.warningCount+" warnings" : "Not measured"}</small>
-        </button>;
+        </button></div>;
       })}
     </div>
     {lab && <section className={styles.panel}>
