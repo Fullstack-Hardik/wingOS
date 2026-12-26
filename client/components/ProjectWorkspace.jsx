@@ -305,22 +305,29 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
   );
 
   // Actions
-  const runLiveBrowserCapture = ({ device = "desktop", throttle = "none", disableCache = false, preserve = false } = {}) =>
-    runTask("Capturing live CDP telemetry", "Opening browser worker & capturing CDP data", async () => {
-      if (!project.url) throw Error("Add a URL to this project first.");
-      const result = await analysisJob("deep", project.url, {
-        projectId: project.localOnly ? undefined : project.id,
-        device,
-        throttle,
-        disableCache,
+  const capturePending = useRef(false);
+  const runLiveBrowserCapture = async ({ device = "desktop", throttle = "none", disableCache = false, preserve = false } = {}) => {
+    if (busy || capturePending.current) return;
+    capturePending.current = true;
+    try {
+      await runTask("Capturing live CDP telemetry", "Opening browser worker & capturing CDP data", async () => {
+        if (!project.url) throw Error("Add a URL to this project first.");
+        const result = await analysisJob("deep", project.url, {
+          projectId: project.localOnly ? undefined : project.id,
+          device,
+          throttle,
+          disableCache,
+        });
+        const group="browser-"+result.observedAt;
+        const current=(result.network||[]).map(r=>({...r,id:group+":"+r.id,timingGroup:group}));
+        setDeep(prev=>({...result,network:preserve?[...(prev?.network||[]),...current].slice(-600):current}));
+        setEvents((prev) => (preserve ? [...prev, ...(result.console || [])].slice(-300) : result.console || []));
+        setNotice(`Captured ${result.network.length} requests and ${result.console.length} console events (${device}, ${throttle}).`);
       });
-      const group="browser-"+result.observedAt;
-      const current=(result.network||[]).map(r=>({...r,id:group+":"+r.id,timingGroup:group}));
-      setDeep(prev=>({...result,network:preserve?[...(prev?.network||[]),...current].slice(-600):current}));
-      setEvents((prev) => (preserve ? [...prev, ...(result.console || [])].slice(-300) : result.console || []));
-      setNotice(`Captured ${result.network.length} requests and ${result.console.length} console events (${device}, ${throttle}).`);
-      loadMonitors();
-    });
+    } finally {
+      capturePending.current = false;
+    }
+  };
 
   const runNetworkScan = () => runTask("Scanning page resources", "Sampling declared public resources over HTTP", async () => {
     if (!project.url) throw Error("Add a URL to this project first.");
@@ -590,11 +597,17 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
         </aside>
 
         <section className="wsContent flow">
-          {error && <div role="alert" className="alert">{error} {error.includes("limit") && <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/429" target="_blank" rel="noreferrer">MDN · 429</a>}</div>}
+          {error && section === "devtools" && (
+            <div role="alert" className="wingToast auditWarning" style={{position:"fixed",right:16,left:"auto",top:16,maxWidth:"min(420px,90vw)",zIndex:1000}}>
+              <AlertCircle size={18}/><span>{error}</span>
+              <button type="button" className="toastClose" aria-label="Dismiss error" onClick={()=>setError("")}>×</button>
+            </div>
+          )}
+          {error && section !== "devtools" && <div role="alert" className="alert">{error} {error.includes("limit") && <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/429" target="_blank" rel="noreferrer">MDN · 429</a>}</div>}
           {busy && <div role="status" className="wingToast"><Loader2 size={14} className="spin orange" /><strong>{lifecycle.status}</strong><span className="dim">{lifecycle.stage || busy}</span></div>}
           {notice && !busy && <div role="status" className={"wingToast "+(error||lifecycle.status!=="COMPLETED"?"auditWarning":"auditSuccess")}>{error||lifecycle.status!=="COMPLETED"?<AlertCircle size={18}/>:<CheckCircle2 size={18}/>}<span>{notice}</span><button type="button" className="toastClose" aria-label="Dismiss status" onClick={()=>setNotice("")}>×</button></div>}
 
-          {section!=="overview" && <div className="auditPageGuide">{{devtools:"Inspect captured HTTP requests, imported HAR and console logs. Optional browser capture is separate.", "api-testing":"Send real API requests and inspect response status, body and latency.", performance:"Measure HTTP response, inspect SEO evidence and optionally run browser-only lab checks.", security:"Inspect TLS and real response headers; not a complete penetration test.", "traffic-testing":"Run authorized bounded traffic tests; browser and k6 capabilities are conditional.", "monitoring-sdk":"View recorded checks and connect authorized runtime telemetry. Automatic checks run while this page is open.", "source-mindmap":"Inspect repository files, declared packages and static routes.", reports:"Export saved evidence and measured findings."}[section]}</div>}
+          {section!=="overview" && section!=="devtools" && <div className="auditPageGuide">{{ "api-testing":"Send real API requests and inspect response status, body and latency.", performance:"Measure HTTP response, inspect SEO evidence and optionally run browser-only lab checks.", security:"Inspect TLS and real response headers; not a complete penetration test.", "traffic-testing":"Run authorized bounded traffic tests; browser and k6 capabilities are conditional.", "monitoring-sdk":"View recorded checks and connect authorized runtime telemetry. Automatic checks run while this page is open.", "source-mindmap":"Inspect repository files, declared packages and static routes.", reports:"Export saved evidence and measured findings."}[section]}</div>}
           {/* 1. OVERVIEW */}
           {section === "overview" && (
             <div className="flow">

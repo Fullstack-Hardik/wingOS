@@ -542,7 +542,7 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
       let nodeCount = 0;
       function buildTree(el, depth = 0) {
         if (!el || el.nodeType !== 1 || nodeCount >= MAX_NODES || depth > 7) return null;
-        nodeCount++;
+        const nodeId = ++nodeCount;
         const rect = el.getBoundingClientRect();
         const cs = window.getComputedStyle(el);
         const attrs = {};
@@ -551,13 +551,13 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
           else attrs[a.name] = String(a.value).slice(0, 180);
         }
         const children = [];
-        for (const ch of Array.from(el.children || [])) {
+        for (const ch of el.children) {
           const built = buildTree(ch, depth + 1);
           if (built) children.push(built);
           if (nodeCount >= MAX_NODES) break;
         }
         return {
-          id: `n-${nodeCount}`,
+          id: `n-${nodeId}`,
           tag: el.tagName.toLowerCase(),
           elId: el.id || "",
           classes: typeof el.className === "string" ? el.className.trim().split(/\s+/).filter(Boolean).slice(0, 10) : [],
@@ -578,6 +578,10 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
             fontFamily: cs.fontFamily.slice(0, 80),
             margin: cs.margin,
             padding: cs.padding,
+            border: cs.border,
+            boxSizing: cs.boxSizing,
+            overflow: cs.overflow,
+            gap: cs.gap,
           },
           textPreview: el.children.length === 0 ? (el.textContent || "").trim().slice(0, 120) : "",
           children,

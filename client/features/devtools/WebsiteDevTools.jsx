@@ -1,8 +1,45 @@
 "use client";
 import { useState } from "react";
-import { RefreshCw, ChevronRight, ChevronDown, AlertCircle, CheckCircle2, Lock } from "lucide-react";
+import { Button } from "../../components/ui/button";
+import { Layers, Terminal, Network, Files, Activity, Database, Shield, Sparkles, Copy, Info, RefreshCw, ChevronRight, ChevronDown, AlertCircle, CheckCircle2, Lock } from "lucide-react";
 import ConsolePanel from "../console/ConsolePanel";
 import NetworkPanel from "../network/NetworkPanel";
+
+const icons = { elements: Layers, console: Terminal, network: Network, sources: Files, performance: Activity, application: Database, security: Shield };
+
+function PromptPanel({ tab, network, events, deep, errors }) {
+  const [status, setStatus] = useState("");
+  const perf = deep?.performance;
+  const failed = network.filter(row => Number(row.status) >= 400).length;
+  const prompt = [
+    "Review WingOS / " + tab + " with my engineering team.",
+    "Evidence from the current view",
+    network.length ? network.length + " requests, " + failed + " HTTP 4xx/5xx responses." : "No requests recorded.",
+    events.length ? errors + " errors in " + events.length + " console events." : "No console events recorded.",
+    "Latest browser snapshot: LCP (ms) " + (perf?.lcpMs ?? "unknown") + ", CLS " + (perf?.cls ?? "unknown") + ", DOM nodes " + (deep?.dom?.totalNodes ?? "unknown"),
+    "Findings: separate observations from hypotheses. Treat missing data as unknown.",
+    "Next steps: prioritize one issue, suggest a minimal fix and a repeatable check. Ask for missing evidence before diagnosing."
+  ].join("\n");
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(prompt);
+      setStatus("Copied");
+    } catch {
+      setStatus("Select the prompt and copy manually.");
+    }
+  }
+  return (
+    <details className="wingDetails">
+      <summary style={{cursor:"pointer"}}><Sparkles size={14} className="orange" /> AI review prompt</summary>
+      <h4>Evidence and next steps</h4>
+      <pre className="response" style={{whiteSpace:"pre-wrap"}}>{prompt}</pre>
+      <div className="row gap wrap">
+        <Button type="button" size="sm" variant="outline" onClick={copy}><Copy size={14}/> Copy prompt</Button>
+        <span role="status">{status || "Only summary counts and metrics are included. Nothing is sent automatically."}</span>
+      </div>
+    </details>
+  );
+}
 
 const SUBTABS = [
   ["elements", "Elements"],
@@ -60,7 +97,8 @@ export default function WebsiteDevTools({
   const [device, setDevice] = useState("desktop");
   const [throttle, setThrottle] = useState("none");
   const [disableCache, setDisableCache] = useState(false);
-  const [selectedNode, setSelectedNode] = useState(null);
+  const [selection, setSelection] = useState(null);
+  const selectedNode = selection?.tree === deep?.dom?.tree ? selection?.node : null;
 
   const runCapture = (opts = {}) =>
     onCapture?.({ device, throttle, disableCache, preserve: Boolean(opts.preserve) });
@@ -71,7 +109,9 @@ export default function WebsiteDevTools({
     <div className="flow">
       <div className="flatBar">
         <div className="devSubTabs" role="tablist" aria-label="Website DevTools panels">
-          {SUBTABS.map(([id, label]) => (
+          {SUBTABS.map(([id, label]) => {
+            const Icon = icons[id];
+            return (
             <button
               key={id}
               type="button"
@@ -80,10 +120,10 @@ export default function WebsiteDevTools({
               className={"devSubTab " + (tab === id ? "active" : "")}
               onClick={() => setTab(id)}
             >
-              {label}
+              <Icon size={14} aria-hidden /> {label}
               {id === "console" && consoleErrCount > 0 && <em className="badgeCount">{consoleErrCount}</em>}
             </button>
-          ))}
+          ); })}
         </div>
 
         {tab !== "network" && <div className="row gap wrap">
@@ -106,27 +146,31 @@ export default function WebsiteDevTools({
         </div>}
       </div>
 
-      {tab !== "network" && <div className="wingDetails">
-        {deep ? <span>Captured {new Date(deep.observedAt).toLocaleString()} · {network.length} requests · {events.length} console messages · {deep.dom?.totalNodes} elements</span>
-          : "HTTP records are available without a browser. Import HAR or logs for real telemetry, or try optional browser capture."}
-      </div>}
+      <PromptPanel key={tab} tab={tab} network={network} events={events} deep={deep} errors={consoleErrCount} />
+      {tab === "elements" && deep?.dom?.tree && (
+        <div className="row gap wrap"><Info size={14}/> {deep.dom.totalNodes} elements · Snapshot limited to 200 nodes and 7 levels below the root</div>
+      )}
       {/* ELEMENTS */}
       {tab === "elements" && (
         deep?.dom?.tree ? (
           <div className="domSplit">
             <div className="flatPane domTreePane">
-              <DomNode node={deep.dom.tree} selectedId={selectedNode?.id} onSelect={setSelectedNode} />
+              <DomNode node={deep.dom.tree} selectedId={selectedNode?.id} onSelect={node => setSelection({tree: deep.dom.tree, node})} />
             </div>
             <div className="flatPane pad flow">
               {selectedNode ? (
                 <>
                   <strong className="mono orange">&lt;{selectedNode.tag}&gt;</strong>
-                  <div className="statStrip compact mono">
-                    <div><small>Size</small><strong>{selectedNode.rect.width}×{selectedNode.rect.height}</strong></div>
-                    <div><small>Display</small><strong>{selectedNode.computed.display}</strong></div>
-                    <div><small>Color</small><strong>{selectedNode.computed.color}</strong></div>
-                    <div><small>Font</small><strong>{selectedNode.computed.fontSize}</strong></div>
-                  </div>
+                  <h4>Layout and computed styles</h4>
+                  <dl style={{display:"grid",gridTemplateColumns:"auto minmax(0,1fr)",gap:8}}>
+                    {Object.entries({...selectedNode.rect,...selectedNode.computed}).map(([key,value]) => (
+                      <div key={key} style={{display:"contents"}}>
+                        <dt className="dim">{key}</dt>
+                        <dd className="mono" style={{margin:0,overflowWrap:"anywhere"}}>{typeof value === "number" ? value + "px" : value}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                  {Object.keys(selectedNode.attrs || {}).length > 0 && <h4>HTML attributes</h4>}
                   {Object.keys(selectedNode.attrs || {}).length > 0 && (
                     <pre className="response" style={{ fontSize: 11 }}>{JSON.stringify(selectedNode.attrs, null, 2)}</pre>
                   )}
