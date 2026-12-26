@@ -10,7 +10,9 @@ import { markdown } from "@codemirror/lang-markdown";
 import { EditorView, Decoration } from "@codemirror/view";
 import { StateField, StateEffect } from "@codemirror/state";
 import {
-  FileCode2,
+  File,
+  Folder,
+  FolderOpen,
   Search,
   Copy,
   Check,
@@ -21,6 +23,85 @@ import {
   AlertTriangle,
 } from "lucide-react";
 import { useTheme } from "./ThemeProvider";
+
+function buildFileTree(files = []) {
+  const root = { name: "", path: "", type: "folder", children: new Map() };
+  for (const f of files) {
+    const parts = String(f.path || "").split("/").filter(Boolean);
+    let node = root;
+    let cur = "";
+    parts.forEach((part, idx) => {
+      cur = cur ? `${cur}/${part}` : part;
+      const isLast = idx === parts.length - 1;
+      if (isLast) {
+        node.children.set(part, {
+          name: part,
+          path: f.path,
+          type: "file",
+          sensitive: Boolean(f.sensitive),
+        });
+      } else {
+        if (!node.children.has(part)) {
+          node.children.set(part, { name: part, path: cur, type: "folder", children: new Map() });
+        }
+        node = node.children.get(part);
+      }
+    });
+  }
+  const toSortedArray = (map) =>
+    [...map.values()]
+      .sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === "folder" ? -1 : 1))
+      .map((item) => (item.type === "folder" ? { ...item, children: toSortedArray(item.children) } : item));
+  return toSortedArray(root.children);
+}
+
+function FileTreeNode({ node, activePath, forceOpen, onSelectFile }) {
+  const [open, setOpen] = useState(true);
+  const isOpen = forceOpen || open;
+
+  if (node.type === "folder") {
+    return (
+      <div className="ftGroup">
+        <button
+          type="button"
+          className="ftRow ftFolder"
+          aria-expanded={isOpen}
+          onClick={() => setOpen((o) => !o)}
+        >
+          {isOpen ? <FolderOpen size={14} /> : <Folder size={14} />}
+          <span>{node.name}</span>
+        </button>
+        {isOpen && (
+          <div className="ftChildren">
+            {node.children.map((ch) => (
+              <FileTreeNode
+                key={ch.path}
+                node={ch}
+                activePath={activePath}
+                forceOpen={forceOpen}
+                onSelectFile={onSelectFile}
+              />
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  const isActive = activePath === node.path;
+  return (
+    <button
+      type="button"
+      className={"ftRow ftFile " + (isActive ? "active" : "")}
+      disabled={node.sensitive}
+      title={node.sensitive ? "Sensitive file blocked" : node.path}
+      onClick={() => onSelectFile(node.path)}
+    >
+      {node.sensitive ? <Lock size={13} className="dim" /> : <File size={13} />}
+      <span>{node.name}</span>
+    </button>
+  );
+}
 
 const setHighlightLines = StateEffect.define();
 
@@ -87,6 +168,8 @@ export default function CodeViewer({
     return files.filter((f) => f.path.toLowerCase().includes(q));
   }, [files, fileQuery]);
 
+  const fileTree = useMemo(() => buildFileTree(filteredFiles), [filteredFiles]);
+
   const codeMatches = useMemo(() => {
     const q = codeQuery.trim().toLowerCase();
     if (!q || !activeFile?.content) return [];
@@ -138,23 +221,16 @@ export default function CodeViewer({
             placeholder={`Filter ${files.length} files…`}
           />
         </div>
-        <div className="cmFileList">
-          {filteredFiles.map((f) => {
-            const isActive = activeFile?.path === f.path;
-            return (
-              <button
-                key={f.path}
-                type="button"
-                className={"cmFileItem " + (isActive ? "active" : "")}
-                disabled={f.sensitive}
-                title={f.sensitive ? "Sensitive file blocked" : f.path}
-                onClick={() => onSelectFile(f.path)}
-              >
-                {f.sensitive ? <Lock size={12} className="dim" /> : <FileCode2 size={12} className="orange" />}
-                <span className="mono">{f.path}</span>
-              </button>
-            );
-          })}
+        <div className="cmFileList ftTree" role="tree" aria-label="Repository file tree">
+          {fileTree.map((node) => (
+            <FileTreeNode
+              key={node.path}
+              node={node}
+              activePath={activeFile?.path || ""}
+              forceOpen={Boolean(fileQuery.trim())}
+              onSelectFile={onSelectFile}
+            />
+          ))}
           {!filteredFiles.length && (
             <p className="hint" style={{ padding: 12 }}>No files match.</p>
           )}

@@ -1,8 +1,16 @@
 "use client";
 import MetricInfo from "./MetricInfo";
 import { useMemo, useState } from "react";
-import { CheckCircle2, CircleAlert, Circle, ArrowUpRight, Gauge, Code2, ShieldCheck, Clock3, Database } from "lucide-react";
+import { CheckCircle2, CircleAlert, Circle, ArrowUpRight, Gauge, Code2, ShieldCheck, Clock3, Database, Globe, SearchCheck, Lock, Activity, TerminalSquare, Accessibility } from "lucide-react";
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, ReferenceDot, BarChart, Bar, CartesianGrid } from "recharts";
+import {
+  EditorialStatStrip,
+  MiniAreaSparkline,
+  MiniUptimeStrip,
+  MiniHistogram,
+  MiniDotMatrix,
+  HalfGaugeTicks,
+} from "./DashboardBento";
 
 const finite = v => typeof v === "number" && Number.isFinite(v);
 const fmt = v => finite(v) ? Math.round(v).toLocaleString() : "Not measured";
@@ -56,17 +64,84 @@ export function AuditMetrics({ page, seo, ssl, deep, lhAudit, monitors = [], che
   const eligible=checks.filter(x=>!["optional","not-applicable"].includes(x.state));
   const completed=eligible.filter(x=>x.state==="measured").length;
   const coverage=eligible.length ? Math.round(completed/eligible.length*100):null;
+  const upSamples = samples.filter(s => typeof s.available === "boolean");
+  const availPct = upSamples.length ? Math.round((upSamples.filter(s => s.available).length / upSamples.length) * 1000) / 10 : null;
+  const uptimeTicks = Array.from({ length: 28 }, (_, i) => {
+    const idx = upSamples.length - 28 + i;
+    if (idx < 0 || !upSamples[idx]) return "idle";
+    return upSamples[idx].available ? "up" : "down";
+  });
+  const ttfbHist = samples.filter(x => finite(x.ttfbMs)).map(x => x.ttfbMs);
+  const kpiMeta = {
+    "HTTP status": { tint: "blue", icon: Globe },
+    "Technical SEO": { tint: "violet", icon: SearchCheck },
+    "Server TTFB": { tint: "amber", icon: Clock3 },
+    "HTTP total": { tint: "copper", icon: Activity },
+    "TLS certificate": { tint: "green", icon: Lock },
+    "Observed requests": { tint: "blue", icon: Database },
+    "Console errors": { tint: "red", icon: TerminalSquare },
+    "Accessibility issues": { tint: "violet", icon: Accessibility },
+  };
   return <div className="auditVisuals">
     <div className="auditTop">
       <div><div className="auditEyebrow"><span className="auditDot"/> ANALYSIS WORKSPACE</div><h2>Website health</h2><p>Real HTTP and source evidence. Browser metrics are optional.</p></div>
       <button className="btn" disabled={busy||!hasUrl} onClick={onAudit}><Gauge size={16}/>{busy?"Analyzing…":"Run website analysis"}</button>
     </div>
+    <EditorialStatStrip
+      items={[
+        {
+          id: "avail",
+          value: availPct != null ? availPct.toFixed(1) : "—",
+          unit: availPct != null ? "%" : "",
+          title: "Observed availability",
+          subtitle: upSamples.length ? `${upSamples.length} saved check(s)` : "Not measured yet",
+          chart: <MiniUptimeStrip ticks={uptimeTicks} />,
+        },
+        {
+          id: "seo-strip",
+          value: seo?.score != null ? String(seo.score) : "—",
+          unit: seo?.score != null ? "/100" : "",
+          title: "Technical SEO score",
+          subtitle: seo ? "Cheerio HTML checklist" : "Run analysis to score",
+          onClick: () => onSelect("performance"),
+          chart: <MiniDotMatrix filled={seo?.score != null ? Math.round((seo.score / 100) * 24) : 0} total={24} />,
+        },
+        {
+          id: "ttfb-strip",
+          value: recent ? fmt(recent.value) : finite(page?.ttfbMs) ? fmt(page.ttfbMs) : "—",
+          unit: recent || finite(page?.ttfbMs) ? "ms" : "",
+          title: "Server TTFB",
+          subtitle: delta !== null ? `${delta > 0 ? "+" : ""}${Math.round(delta)} ms vs previous` : "Time to first byte",
+          onClick: () => onSelect("performance"),
+          chart: <MiniAreaSparkline values={latency.slice(-14).map(d => d.value)} accent="#f97316" />,
+        },
+        {
+          id: "dist-strip",
+          value: samples.length ? String(samples.length) : "—",
+          unit: samples.length ? "chk" : "",
+          title: "Response distribution",
+          subtitle: ttfbHist.length ? `${Math.min(...ttfbHist)}–${Math.max(...ttfbHist)} ms range` : "Awaiting samples",
+          chart: <MiniHistogram values={ttfbHist} />,
+        },
+      ]}
+    />
     <div className="auditKpis">
-      {stats.map(s=><div className={"auditKpi tone-"+s.tone} key={s.title}>
-        <span className="auditKpiLabel">{s.title}<MetricInfo label={s.title}>{{"HTTP status":"The response code returned by the site.","Technical SEO":"HTML and crawlability checklist. Separate from the Lighthouse SEO score.","Server TTFB":"Time before the server starts responding.","HTTP total":"Includes downloading the HTML, not rendering.","TLS certificate":"Certificate validity and expiry.","Observed requests":"Includes captured or imported requests, not source declarations.","Console errors":"Errors from the captured session or imported logs.","Accessibility issues":"Automatic axe checks do not cover all accessibility requirements."}[s.title]||s.sub}</MetricInfo></span>
-        <button type="button" aria-label={"Open "+s.title} style={{display:"flex",alignItems:"center",justifyContent:"space-between",color:"inherit",background:"none",border:0,padding:0,width:"100%",cursor:"pointer"}} onClick={()=>onSelect(s.target)}><strong>{s.val}{s.unit&&<small>{s.unit}</small>}</strong><ArrowUpRight size={14}/></button>
+      {stats.map(s=>{
+        const meta = kpiMeta[s.title] || { tint: "blue", icon: Activity };
+        const Icon = meta.icon;
+        const tint = s.tone === "bad" ? "red" : s.tone === "good" ? "green" : meta.tint;
+        return <div className={`tbCard tint-${tint} auditKpiBento`} key={s.title}>
+        <div className="tbCardTop">
+          <Icon size={18} className="tbIcon" />
+          <MetricInfo label={s.title}>{{"HTTP status":"The response code returned by the site.","Technical SEO":"HTML and crawlability checklist. Separate from the Lighthouse SEO score.","Server TTFB":"Time before the server starts responding.","HTTP total":"Includes downloading the HTML, not rendering.","TLS certificate":"Certificate validity and expiry.","Observed requests":"Includes captured or imported requests, not source declarations.","Console errors":"Errors from the captured session or imported logs.","Accessibility issues":"Automatic axe checks do not cover all accessibility requirements."}[s.title]||s.sub}</MetricInfo>
+        </div>
+        <button type="button" aria-label={"Open "+s.title} className="auditKpiTrigger" onClick={()=>onSelect(s.target)}>
+          <span className="tbMetric">{s.val}{s.unit&&<small>{s.unit}</small>}</span>
+          <ArrowUpRight size={14} className="dim"/>
+        </button>
+        <div className="tbLabel" style={{fontSize:12.5}}>{s.title}</div>
         <span className="auditKpiMeta">{s.tone==="good"?<CheckCircle2 size={13}/>:s.tone==="warn"||s.tone==="bad"?<CircleAlert size={13}/>:<Circle size={13}/>} {s.sub}</span>
-      </div>)}
+      </div>;})}
     </div>
     <div className="auditDashboardGrid">
       <section className="auditPanel auditTrend">
@@ -77,7 +152,7 @@ export function AuditMetrics({ page, seo, ssl, deep, lhAudit, monitors = [], che
       </section>
       <section className="auditPanel auditCoverage">
         <div className="auditPanelHead"><div><h3>Analysis coverage</h3><p>Completed applicable checks, not a security score</p></div><ShieldCheck size={19}/></div>
-        <div className="auditDial" style={{"--progress":(coverage||0)+"%"}}><div><strong>{coverage===null?"—":coverage+"%"}</strong><small>{completed}/{eligible.length} measured</small></div></div>
+        <HalfGaugeTicks percent={coverage} label="Analysis coverage" sublabel={`${completed}/${eligible.length} measured`} warnColor="#52525b" />
         <div className="auditLedger">{checks.map(c=><div key={c.id}><span>{c.state==="measured"?<CheckCircle2 size={16} className="green"/>:c.state==="failed"?<CircleAlert size={16} className="orange"/>:<Circle size={16} className="dim"/>}{c.label}</span><small>{c.state==="measured"?"Measured":c.state==="optional"?"Optional":c.state==="not-applicable"?"N/A":c.state==="failed"?"Unavailable":"Not run"}</small></div>)}</div>
       </section>
       <section className="auditPanel auditActivity">

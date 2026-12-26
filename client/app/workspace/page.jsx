@@ -24,10 +24,31 @@ import {
   Newspaper,
   Sparkles,
   RefreshCw,
+  Activity,
+  ShieldCheck,
+  AlertTriangle,
+  Clock3,
+  FileText,
+  RotateCcw,
 } from "lucide-react";
 import { Brand } from "../../components/Brand";
-import { Plot } from "../../components/Diagnostics";
 import { useTheme } from "../../components/ThemeProvider";
+import { DraggableWidgetGrid } from "../../components/ui/draggable-widget-grid";
+import {
+  EditorialStatStrip,
+  TintedBentoGrid,
+  MiniAreaSparkline,
+  MiniUptimeStrip,
+  MiniHistogram,
+  MiniDotMatrix,
+  SegmentedPills,
+  WidgetHeader,
+  HalfGaugeTicks,
+  AreaWaveChart,
+  CapsuleBarChart,
+  ReadinessTickStrip,
+  BentoOpenLink,
+} from "../../components/DashboardBento";
 import { api } from "../../lib/api.mjs";
 import { target } from "../../lib/inspect.mjs";
 import { fromFolder } from "../../lib/source.mjs";
@@ -66,6 +87,8 @@ export default function WorkspaceHubPage() {
   const [browserStatus, setBrowserStatus] = useState(null);
   const [newsArticles, setNewsArticles] = useState([]);
   const [newsBusy, setNewsBusy] = useState(false);
+  const [rangeDays, setRangeDays] = useState(7);
+  const [layoutReset, setLayoutReset] = useState(0);
 
   const modal = useRef(null);
   const folderRef = useRef(null);
@@ -317,7 +340,251 @@ export default function WorkspaceHubPage() {
       value: reports.filter((r) => dayKey(r.created) === dayKey(d)).length,
     };
   });
+  const windowPoints = Array.from({ length: rangeDays }, (_, i) => {
+    const d = new Date();
+    d.setDate(d.getDate() - (rangeDays - 1) + i);
+    const dk = dayKey(d);
+    return {
+      label:
+        rangeDays <= 7
+          ? d.toLocaleDateString("en", { weekday: "short" })
+          : d.toLocaleDateString("en", { month: "short", day: "numeric" }),
+      detail: dk,
+      value: reports.filter((r) => dayKey(r.created) === dk).length,
+    };
+  });
   const totalMetric = (key) => reports.reduce((n, r) => n + (Number(r.summary?.[key]) || 0), 0);
+  const totalRequests = totalMetric("requests");
+  const totalFailed = totalMetric("failed");
+  const healthyRatio =
+    totalRequests > 0
+      ? Math.round(((totalRequests - totalFailed) / totalRequests) * 1000) / 10
+      : null;
+  const prodCount = projects.filter((p) => p.envType === "production").length;
+  const stagingCount = projects.filter((p) => p.envType === "staging").length;
+  const localCount = projects.filter((p) => !p.envType || p.envType === "local").length;
+  const plannerOk = aiHealth?.planner === "Available";
+  const executorOk = (aiHealth?.executor || aiHealth?.manager) === "Available";
+  const browserOk = Boolean(browserStatus?.available);
+  const readyCount = [plannerOk, executorOk, browserOk].filter(Boolean).length;
+  const reportHistValues = reports.slice(0, 14).reverse().map((r) => Number(r.summary?.requests) || 0);
+  const reportTickStates = Array.from({ length: 28 }, (_, i) => {
+    const idx = reports.length - 28 + i;
+    if (idx < 0 || !reports[idx]) return "idle";
+    return (Number(reports[idx].summary?.failed) || 0) > 0 ? "down" : "up";
+  });
+
+  const hubWidgets = [
+    { id: "reports-wave", size: "wide", label: "Saved reports activity" },
+    { id: "health-gauge", size: "sm", label: "Recorded request health" },
+    { id: "failures-bars", size: "sm", label: "Failed requests by snapshot" },
+    { id: "runtime-readiness", size: "sm", label: "Service readiness" },
+    { id: "recent-snapshots", size: "sm", label: "Recent snapshots" },
+    { id: "recent-projects", size: "wide", label: "Recent projects" },
+  ];
+
+  const renderHubWidget = (item) => {
+    if (item.id === "reports-wave") {
+      const windowTotal = windowPoints.reduce((n, p) => n + p.value, 0);
+      return (
+        <>
+          <WidgetHeader
+            title="Snapshot Activity"
+            subtitle={`${windowTotal} saved report${windowTotal === 1 ? "" : "s"} in the last ${rangeDays} days`}
+            icon={Activity}
+            right={
+              <SegmentedPills
+                ariaLabel="Activity window"
+                value={rangeDays}
+                onChange={setRangeDays}
+                options={[
+                  { value: 7, label: "7d" },
+                  { value: 14, label: "14d" },
+                  { value: 30, label: "30d" },
+                ]}
+              />
+            }
+          />
+          <AreaWaveChart
+            points={windowPoints}
+            emptyText={`No reports saved in the last ${rangeDays} days. Run a website analysis to record real history.`}
+          />
+        </>
+      );
+    }
+
+    if (item.id === "health-gauge") {
+      return (
+        <>
+          <WidgetHeader
+            title="Request Health"
+            subtitle={totalRequests > 0 ? `${totalRequests - totalFailed} ok · ${totalFailed} failed` : "Awaiting captured requests"}
+            icon={ShieldCheck}
+          />
+          <HalfGaugeTicks
+            percent={healthyRatio}
+            label="Success ratio"
+            sublabel={totalRequests > 0 ? `of ${totalRequests.toLocaleString()} recorded` : "Not measured yet"}
+          />
+        </>
+      );
+    }
+
+    if (item.id === "failures-bars") {
+      const failureBars = reports
+        .slice(0, 8)
+        .reverse()
+        .map((r, i) => ({
+          id: r.id || i,
+          label: `#${i + 1}`,
+          detail: r.label || "Snapshot",
+          value: Number(r.summary?.failed) || 0,
+        }));
+      return (
+        <>
+          <WidgetHeader
+            title="Request Failures"
+            subtitle="Latest saved snapshots"
+            icon={AlertTriangle}
+          />
+          <CapsuleBarChart
+            bars={failureBars}
+            emptyText="Save a report to track request failures across runs."
+          />
+        </>
+      );
+    }
+
+    if (item.id === "runtime-readiness") {
+      return (
+        <>
+          <WidgetHeader
+            title="Engine Readiness"
+            subtitle={`${readyCount}/3 services online`}
+            icon={Sparkles}
+            right={<BentoOpenLink label="Settings" onClick={() => setNav("settings")} />}
+          />
+          <ReadinessTickStrip
+            rows={[
+              {
+                id: "planner",
+                label: "AI Planner",
+                state: !aiHealth ? "idle" : plannerOk ? "ok" : "off",
+                statusText: aiHealth?.planner || "Checking…",
+              },
+              {
+                id: "executor",
+                label: "AI Executor",
+                state: !aiHealth ? "idle" : executorOk ? "ok" : "off",
+                statusText: aiHealth?.executor || aiHealth?.manager || "Checking…",
+              },
+              {
+                id: "browser",
+                label: "Browser CDP",
+                state: !browserStatus ? "idle" : browserOk ? "ok" : "warn",
+                statusText: browserStatus ? (browserOk ? "Ready" : "Unavailable") : "Checking…",
+              },
+            ]}
+          />
+        </>
+      );
+    }
+
+    if (item.id === "recent-snapshots") {
+      const latest = reports.slice(0, 4);
+      return (
+        <>
+          <WidgetHeader
+            title="Recent Snapshots"
+            subtitle={reports.length ? `${reports.length} total saved` : "No snapshots yet"}
+            icon={FileText}
+          />
+          {latest.length ? (
+            <div className="dwgList" data-no-drag="true">
+              {latest.map((r) => {
+                const proj = projects.find((p) => p.id === r.projectId);
+                const failed = Number(r.summary?.failed) || 0;
+                return (
+                  <button
+                    key={r.id}
+                    type="button"
+                    className="dwgListRow"
+                    onClick={() => proj && enterProject(proj, "Overview", r)}
+                    disabled={!proj}
+                  >
+                    <div className="dwgListMain">
+                      <strong>{r.label}</strong>
+                      <small>{new Date(r.created).toLocaleDateString()} · {proj?.name || "Archived project"}</small>
+                    </div>
+                    <span className="dwgListMeta" style={{ color: failed > 0 ? "#f87171" : "#34d399" }}>
+                      {failed > 0 ? `${failed} err` : "ok"}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="fbEmptyInline">
+              <span>Snapshots appear here once you save a report from a project.</span>
+            </div>
+          )}
+        </>
+      );
+    }
+
+    return (
+      <>
+        <WidgetHeader
+          title="Recent Projects"
+          subtitle={`${projects.length} workspace${projects.length === 1 ? "" : "s"} · ${prodCount} prod · ${stagingCount} staging · ${localCount} local`}
+          icon={Layers}
+          right={<BentoOpenLink label={`View all (${projects.length})`} onClick={() => setNav("projects")} />}
+        />
+        {projects.length ? (
+          <div className="dwgList" data-no-drag="true">
+            {projects.slice(0, 4).map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                className="dwgListRow"
+                onClick={() => enterProject(p)}
+              >
+                <div className="dwgListMain">
+                  <div className="row gap" style={{ gap: 6 }}>
+                    <Box size={13} className="orange" />
+                    <strong>{p.name}</strong>
+                    <span className={"envBadge " + (p.envType || "local")}>{p.envType || "local"}</span>
+                  </div>
+                  <small>{p.url || p.repo || "No URL attached"}</small>
+                </div>
+                <div className="dwgListMeta">
+                  <span className="wingActivity" style={{ margin: 0 }}>
+                    {days.map((d) => {
+                      const count = reports.filter(
+                        (r) => r.projectId === p.id && dayKey(r.created) === d.detail,
+                      ).length;
+                      return (
+                        <i
+                          key={d.detail}
+                          data-active={count > 0}
+                          title={`${d.detail} · ${count} saved reports`}
+                        />
+                      );
+                    })}
+                  </span>
+                  <ArrowRight size={13} />
+                </div>
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div className="fbEmptyInline">
+            <span>Create your first project to inspect DOM, network, SEO, and source code.</span>
+          </div>
+        )}
+      </>
+    );
+  };
 
   return (
     <main className={"wsShell " + (sidebarOpen ? "" : "is-collapsed")}>
@@ -421,79 +688,134 @@ export default function WorkspaceHubPage() {
                     </button>
                   </form>
 
-                  <div className="steps">
-                    {[
-                      ["Projects", projects.length],
-                      ["Saved Reports", reports.length],
-                      ["Recorded Requests", totalMetric("requests")],
-                      ["Failed Requests", totalMetric("failed")],
-                    ].map(([k, v]) => (
-                      <div key={k}>
-                        <small>{k}</small>
-                        <strong>{v}</strong>
-                      </div>
-                    ))}
-                  </div>
+                  {/* Screenshot 1 inspired minimal hairline 4-col stat strip */}
+                  <EditorialStatStrip
+                    items={[
+                      {
+                        id: "reports",
+                        value: reports.length.toLocaleString(),
+                        unit: "",
+                        title: "Saved snapshots",
+                        subtitle: "Across the last 7 days",
+                        onClick: reports.length ? () => setNav("projects") : undefined,
+                        chart: <MiniAreaSparkline values={days.map((d) => d.value)} />,
+                      },
+                      {
+                        id: "health",
+                        value: healthyRatio != null ? healthyRatio.toFixed(1) : "—",
+                        unit: healthyRatio != null ? "%" : "",
+                        title: "Recorded request health",
+                        subtitle: totalRequests > 0 ? `${totalRequests} total observations` : "Not measured yet",
+                        chart: <MiniUptimeStrip ticks={reportTickStates} />,
+                      },
+                      {
+                        id: "requests",
+                        value: totalRequests.toLocaleString(),
+                        unit: "req",
+                        title: "Observed HTTP traffic",
+                        subtitle: "Distribution across snapshots",
+                        chart: <MiniHistogram values={reportHistValues} />,
+                      },
+                      {
+                        id: "projects",
+                        value: projects.length.toLocaleString(),
+                        unit: "",
+                        title: "Active workspaces",
+                        subtitle: `${prodCount} prod · ${localCount} local`,
+                        onClick: () => setNav("projects"),
+                        chart: <MiniDotMatrix filled={projects.length} total={24} />,
+                      },
+                    ]}
+                  />
 
-                  {reports.length > 0 && (
-                    <div className="plotPair">
-                      <Plot
-                        title="Saved reports"
-                        unit="7 days"
-                        rows={days}
-                        empty={!days.some((d) => d.value) ? "No reports saved this week." : ""}
-                      />
-                      <Plot
-                        title="Request failures"
-                        unit="latest reports"
-                        rows={reports.slice(0, 8).reverse().map((r, i) => ({
-                          label: i + 1,
-                          detail: r.label,
-                          value: Number(r.summary?.failed) || 0,
-                          bad: true,
-                        }))}
-                        empty=""
-                      />
+                  {/* Screenshot 2 inspired tinted bento cards + tall feature card */}
+                  <TintedBentoGrid
+                    cards={[
+                      {
+                        id: "tb-projects",
+                        tint: "blue",
+                        icon: Layers,
+                        badge: `${prodCount} prod`,
+                        value: projects.length,
+                        label: "Registered projects",
+                        hint: `${stagingCount} staging · ${localCount} local workspaces`,
+                        onClick: () => setNav("projects"),
+                      },
+                      {
+                        id: "tb-health",
+                        tint: "green",
+                        icon: ShieldCheck,
+                        badge: aiHealth ? (plannerOk && executorOk ? "online" : "degraded") : "checking",
+                        value: `${readyCount}/3`,
+                        label: "Core engines ready",
+                        hint: `Planner, Executor & CDP worker`,
+                        onClick: () => setNav("settings"),
+                      },
+                      {
+                        id: "tb-requests",
+                        tint: "amber",
+                        icon: Clock3,
+                        value: totalRequests.toLocaleString(),
+                        unit: "req",
+                        label: "Recorded requests",
+                        hint: reports.length ? `From ${reports.length} saved report(s)` : "Run an audit to collect telemetry",
+                      },
+                      {
+                        id: "tb-failures",
+                        tint: "violet",
+                        icon: AlertTriangle,
+                        value: totalFailed.toLocaleString(),
+                        label: "Failed requests",
+                        hint: totalRequests > 0 ? `${((totalFailed / totalRequests) * 100).toFixed(1)}% failure rate` : "No failures recorded yet",
+                      },
+                    ]}
+                    feature={{
+                      tint: "red",
+                      icon: Compass,
+                      eyebrow: "Workspace hub",
+                      value: reports.length ? `${reports.length}` : "Ready",
+                      label: reports.length ? "Saved audit snapshots" : "Start inspecting",
+                      description: projects.length
+                        ? "Drag widgets below to customize your command center. Layout saves automatically."
+                        : "Attach a live URL, GitHub repo, or local folder to run real HTTP, SEO, and source audits.",
+                      actions: (
+                        <>
+                          <button type="button" className="btn small" onClick={() => openModal("new")}>
+                            <Plus size={14} /> New Project
+                          </button>
+                          <button type="button" className="btn small secondary" onClick={() => folderRef.current?.click()}>
+                            <FolderOpen size={14} /> Folder
+                          </button>
+                        </>
+                      ),
+                    }}
+                  />
+
+                  {/* Draggable Widget Grid (exact gap-free tiling + localStorage persistence) */}
+                  <div className="dwgToolbar">
+                    <div>
+                      <h2>Live Command Grid</h2>
+                      <p>Drag cards to rearrange (or focus and press Alt + Arrow keys).</p>
                     </div>
-                  )}
-
-                  <div className="row spread">
-                    <h2>Recent Projects</h2>
-                    <button type="button" className="textLink" onClick={() => setNav("projects")}>
-                      View all ({projects.length}) <ArrowRight size={14} />
+                    <button
+                      type="button"
+                      className="btn small secondary"
+                      onClick={() => setLayoutReset((n) => n + 1)}
+                      title="Reset widget arrangement to default"
+                    >
+                      <RotateCcw size={13} /> Reset layout
                     </button>
                   </div>
 
-                  {projects.length ? (
-                    <div className="libraryGrid">
-                      {projects.slice(0, 4).map((p) => (
-                        <article key={p.id}>
-                          <button type="button" className="openProject" onClick={() => enterProject(p)}>
-                            <div className="row gap">
-                              <Box className="orange" size={20} />
-                              <span className={"envBadge " + (p.envType || "local")}>{p.envType || "local"}</span>
-                            </div>
-                            <h3>{p.name}</h3>
-                          {p.updated && <small>Updated {new Date(p.updated).toLocaleString()}</small>}
-                          <span className="wingActivity">{days.map(d => {
-                            const count = reports.filter(r => r.projectId === p.id && dayKey(r.created) === d.detail).length;
-                            return <i key={d.detail} data-active={count > 0} title={d.detail + " · " + count + " saved reports"} />;
-                          })}</span>
-                          <small>Saved report activity · last 7 days</small>
-                            {p.url && <p className="mono dim">{p.url}</p>}
-                            {p.repo && <p className="mono dim" style={{ fontSize: 11 }}>{p.repo}</p>}
-                            <span className="textLink">Open workspace <ArrowRight size={14} /></span>
-                          </button>
-                        </article>
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="empty">
-                      <Globe size={34} className="orange" />
-                      <h2>Create your first project</h2>
-                      <p>Attach a URL, GitHub repository, or local folder to run real inspections.</p>
-                    </div>
-                  )}
+                  <DraggableWidgetGrid
+                    items={hubWidgets}
+                    renderItem={renderHubWidget}
+                    storageKey="wingos.hub.widgets.v1"
+                    resetSignal={layoutReset}
+                    maxColumns={3}
+                    cellSize={265}
+                    gap={14}
+                  />
                 </div>
               )}
 
