@@ -83,10 +83,12 @@ export async function runDeepSeoAnalysis(rawUrl) {
 
   // Heading hierarchy outline & order skips
   const headings = [];
+  const counts = [0, 0, 0, 0, 0, 0];
   let prevLevel = 0;
   const hierarchyIssues = [];
   $("h1,h2,h3,h4,h5,h6").each((_, el) => {
     const level = Number(el.tagName[1]);
+    counts[level - 1]++;
     const text = $(el).text().trim().slice(0, 120);
     if (prevLevel > 0 && level > prevLevel + 1) {
       hierarchyIssues.push(`Skipped heading level from <h${prevLevel}> to <h${level}> ("${text}")`);
@@ -161,7 +163,7 @@ export async function runDeepSeoAnalysis(rawUrl) {
   const xRobotsNoindex = /noindex/i.test(main.headers?.get("x-robots-tag") || "");
   const sitemapUrlCount = ((sitemapRes.text || "").match(/<loc>/gi) || []).length;
 
-  const h1Count = headings.filter((h) => h.level === 1).length;
+  const h1Count = counts[0];
   const missingAltCount = images.filter((i) => !i.hasAlt).length;
   const isHttps = safe.protocol === "https:";
   const technicallyIndexable =
@@ -223,7 +225,7 @@ export async function runDeepSeoAnalysis(rawUrl) {
     isHttps,
     meta: { title, titleLength: title.length, description, descriptionLength: description.length, canonical, robotsMeta, viewport, lang, charset },
     social: { og, twitter },
-    headings: { count: headings.length, h1Count, outline: headings, hierarchyIssues },
+    headings: { count: counts.reduce((sum, n) => sum + n, 0), counts, h1Count, outline: headings, hierarchyIssues },
     structuredData,
     images: { total: images.length, missingAltCount, list: images.slice(0, 40) },
     links: { internalCount: internalLinks.size, externalCount: externalLinks.size, sampledBroken: brokenLinks },

@@ -44,7 +44,7 @@ import TrafficTestingWorkspace from "../features/traffic-testing/TrafficTestingW
 import { api, auditJob, analysisJob, pendingJob, trackJob } from "../lib/api.mjs";
 import { insights, eventRow, requestRow, readReport } from "../lib/inspect.mjs";
 import { computeAudits } from "../lib/outcomes.mjs";
-import { buildCentralFindings, buildPerformanceMetricsGuide } from "../lib/findings.mjs";
+import { buildCentralFindings } from "../lib/findings.mjs";
 import { buildCategorizedRecommendations, RECOMMENDATION_CATEGORIES } from "../lib/recommendations.mjs";
 import { downloadProjectPdf } from "../lib/project-pdf.mjs";
 import { fromFolder } from "../lib/source.mjs";
@@ -61,8 +61,7 @@ const RepoMindmap = dynamic(() => import("./RepoMindmap"), {
 });
 const ChartCard = dynamic(() => import("./charts/ChartsSuite").then((m) => m.ChartCard), { ssr: false });
 const ResourceSizeChart = dynamic(() => import("./charts/ChartsSuite").then((m) => m.ResourceSizeChart), { ssr: false });
-const JsExecutionTimeline = dynamic(() => import("./charts/ChartsSuite").then((m) => m.JsExecutionTimeline), { ssr: false });
-const PageLoadingTimeline = dynamic(() => import("./charts/ChartsSuite").then((m) => m.PageLoadingTimeline), { ssr: false });
+const MetricsLab = dynamic(() => import("./MetricsLab"), { ssr: false });
 const MonitorHistoryCharts = dynamic(() => import("./charts/ChartsSuite").then((m) => m.MonitorHistoryCharts), { ssr: false });
 const StatusDistributionChart = dynamic(() => import("./charts/AnalyticsCharts").then((m) => m.StatusDistributionChart), { ssr: false });
 const SeverityChart = dynamic(() => import("./charts/AnalyticsCharts").then((m) => m.SeverityChart), { ssr: false });
@@ -72,7 +71,7 @@ export const PROJECT_SECTIONS = [
   { id: "overview", label: "Overview", icon: LayoutGrid },
   { id: "devtools", label: "Website DevTools", icon: TerminalSquare },
   { id: "api-testing", label: "API Testing", icon: Send },
-  { id: "performance", label: "Performance & SEO", icon: Gauge },
+  { id: "performance", label: "Metrics & SEO", icon: Gauge },
   { id: "security", label: "Security", icon: ShieldCheck },
   { id: "traffic-testing", label: "Traffic Testing", icon: Users },
   { id: "monitoring-sdk", label: "Monitoring SDK", icon: PlugZap },
@@ -356,7 +355,6 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
       setLhAudit(res.audit);
       if (res.audit.runtimeError) throw Error("The browser could not measure this page. Check its URL and availability.");
       setNotice(`Lighthouse complete${res.audit.reusedCache ? " (reused cache)" : ""} — Performance ${res.audit.scores?.performance ?? "—"}, LCP ${res.audit.metrics?.lcpMs ?? "—"} ms.`);
-      loadMonitors();
     });
 
   function applyFull(res) {
@@ -423,7 +421,6 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
     () => buildCategorizedRecommendations({ findings, lighthouse: lhAudit }),
     [findings, lhAudit],
   );
-  const perfGuide = useMemo(() => buildPerformanceMetricsGuide(deep, page, network), [deep, page, network]);
 
   const overviewStats = useMemo(() => {
     const last = monitors[0];
@@ -607,7 +604,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
           {busy && <div role="status" className="wingToast"><Loader2 size={14} className="spin orange" /><strong>{lifecycle.status}</strong><span className="dim">{lifecycle.stage || busy}</span></div>}
           {notice && !busy && <div role="status" className={"wingToast "+(error||lifecycle.status!=="COMPLETED"?"auditWarning":"auditSuccess")}>{error||lifecycle.status!=="COMPLETED"?<AlertCircle size={18}/>:<CheckCircle2 size={18}/>}<span>{notice}</span><button type="button" className="toastClose" aria-label="Dismiss status" onClick={()=>setNotice("")}>×</button></div>}
 
-          {section!=="overview" && section!=="devtools" && <div className="auditPageGuide">{{ "api-testing":"Send real API requests and inspect response status, body and latency.", performance:"Measure HTTP response, inspect SEO evidence and optionally run browser-only lab checks.", security:"Inspect TLS and real response headers; not a complete penetration test.", "traffic-testing":"Run authorized bounded traffic tests; browser and k6 capabilities are conditional.", "monitoring-sdk":"View recorded checks and connect authorized runtime telemetry. Automatic checks run while this page is open.", "source-mindmap":"Inspect repository files, declared packages and static routes.", reports:"Export saved evidence and measured findings."}[section]}</div>}
+          {section!=="overview" && section!=="devtools" && section!=="performance" && <div className="auditPageGuide">{{ "api-testing":"Send real API requests and inspect response status, body and latency.", security:"Inspect TLS and real response headers; not a complete penetration test.", "traffic-testing":"Run authorized bounded traffic tests; browser and k6 capabilities are conditional.", "monitoring-sdk":"View recorded checks and connect authorized runtime telemetry. Automatic checks run while this page is open.", "source-mindmap":"Inspect repository files, declared packages and static routes.", reports:"Export saved evidence and measured findings."}[section]}</div>}
           {/* 1. OVERVIEW */}
           {section === "overview" && (
             <div className="flow">
@@ -716,70 +713,11 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
             />
           )}
 
-          {/* 4. PERFORMANCE & LIGHTHOUSE */}
           {section === "performance" && (
-            <div className="flow">
-              <div className="flatBar">
-                <div>
-                  <h1>Performance &amp; SEO</h1>
-                  <p className="dim" style={{ fontSize: 12.5 }}>Technical SEO and measured HTTP response timings. Optional browser lab metrics are separate.</p>
-                </div>
-                <select aria-label="Audit device" style={{width:130}} value={device} onChange={e=>setDevice(e.target.value)} disabled={!!busy}>
-                  <option value="desktop">Desktop</option><option value="mobile">Mobile</option>
-                </select>
-                <button type="button" className="btn small" disabled={!project.url || Boolean(busy)} onClick={runFullAudit}><Gauge size={13}/> Analyze HTTP & SEO</button>
-                <button type="button" className="btn small secondary" disabled={!project.url || Boolean(busy)} onClick={() => runPerformanceAudit(false)}>Optional Lighthouse lab</button>
-              </div>
-              {lhAudit ? (
-                <div className="statStrip mono">
-                  <div><small>Performance</small><strong>{lhAudit.scores?.performance ?? "—"}/100</strong></div>
-                  <div><small>SEO</small><strong>{lhAudit.scores?.seo ?? "—"}/100</strong></div>
-                  <div><small>Accessibility</small><strong>{lhAudit.scores?.accessibility ?? "—"}/100</strong></div>
-                  <div><small>Best Practices</small><strong>{lhAudit.scores?.bestPractices ?? "—"}/100</strong></div>
-                  <div><small>FCP / LCP</small><strong>{lhAudit.metrics?.fcpMs ?? "—"} / {lhAudit.metrics?.lcpMs ?? "—"} ms</strong></div>
-                  <div><small>TBT / CLS</small><strong>{lhAudit.metrics?.tbtMs ?? "—"} ms / {lhAudit.metrics?.cls ?? "—"}</strong></div>
-                  <div><small>INP (Field)</small><strong className="dim">N/A</strong></div>
-                </div>
-              ) : (
-                <div className="flatEmpty">Browser lab metrics have not been measured. HTTP timing and technical SEO are available without a browser.</div>
-              )}
-              <SeoEvidence seo={seo} page={page}/>
-              {page && <section className="auditPanel"><h3>Measured HTTP response</h3><div className="seoEvidenceGrid">{[["Status",page.status],["TTFB (ms)",page.ttfbMs],["Total response (ms)",page.ms],["HTML body bytes",page.bytes],["Content type",page.type],["Redirects",page.redirects?.length]].map(([label,v])=><div key={label}><small>{label}</small><strong>{v??"Not measured"}</strong></div>)}</div></section>}
-              {lhAudit && <section className="flow">
-                <h2>Audit results · {lhAudit.formFactor} · {new Date(lhAudit.fetchedAt).toLocaleString()}</h2>
-                {Object.values(lhAudit.categories || {}).map(cat => <details key={cat.id} className="wingDetails">
-                  <summary>{cat.label} · {cat.passedCount} passed · {cat.failedCount} failed · {cat.manualCount} manual checks</summary>
-                  {cat.audits.map(a => <div key={a.id} className="wingCheck">
-                    <strong className={a.status === "passed" ? "green" : "orange"}>{a.status} · {a.title} {a.displayValue}</strong>
-                    <p className="hint">{a.description}</p>
-                  </div>)}
-                </details>)}
-              </section>}
-              <div className="twoColCharts">
-                <ChartCard title="Page Loading Timeline" unit="ms" source={lhAudit ? "Lighthouse Lab" : deep ? "Navigation API" : "HTTP only — browser not measured"} period="Single run" updatedAt={lhAudit?.fetchedAt || deep?.observedAt}>
-                  <PageLoadingTimeline perf={lhAudit?.metrics || deep?.performance || null} />
-                </ChartCard>
-                <ChartCard title="Main-Thread Long Tasks" unit="ms" source="PerformanceObserver" period="Single run" updatedAt={deep?.observedAt}>
-                  {deep?.performance ? <JsExecutionTimeline longTasks={deep.performance.longTasks || []} /> :
-                    <button type="button" className="btn small secondary" disabled={!!busy || !project.url} onClick={()=>runLiveBrowserCapture({device})}>Capture browser tasks</button>}
-                </ChartCard>
-              </div>
-              <div className="flatSection flow">
-                <h2 className="sectionHeading" style={{ margin: 0 }}>Measured metrics</h2>
-                {!lhAudit && !deep && <p>Run an audit to see timings and recommended improvements.</p>}
-                <div className="flatList">
-                  {perfGuide.filter(m=>m.status !== "unavailable").map((m) => (
-                    <div key={m.id} className="flatListRow" style={{ flexDirection: "column", alignItems: "flex-start", gap: 3 }}>
-                      <div className="row spread wrap gap" style={{ width: "100%" }}>
-                        <strong>{m.label}</strong>
-                        <span className="mono">{m.measured} · <span className={m.status === "good" ? "green" : m.status === "unavailable" ? "dim" : "orange"}>{m.verdict}</span></span>
-                      </div>
-                      <span className="dim" style={{ fontSize: 12 }}>{m.meaning} — {m.improve}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
+            <MetricsLab audit={lhAudit} device={device} setDevice={setDevice}
+              disabled={!!busy || !project.url} runLab={runPerformanceAudit}
+              runHttp={runFullAudit} deep={deep} capture={() => runLiveBrowserCapture({device})}
+              page={page} seo={seo} security={audits.security} ssl={sslInfo} />
           )}
 
           {/* 5. SECURITY */}

@@ -51,18 +51,18 @@ function mapAuditItem(a, category) {
   const sampleItems = items.map((it) => {
     const out = {};
     if (!it) return out;
-    if (it.url) out.url = scrub(String(it.url)).slice(0, 260);
+    if (it.url) out.url = scrub(String(it.url).split(/[?#]/)[0]).slice(0, 260);
     if (it.node?.selector) out.selector = String(it.node.selector).slice(0, 180);
-    if (it.node?.snippet) out.snippet = scrub(String(it.node.snippet)).slice(0, 180);
+    if (it.node?.explanation) out.reason = scrub(String(it.node.explanation)).slice(0, 240);
     if (typeof it.wastedBytes === "number") out.wastedBytes = Math.round(it.wastedBytes);
     if (typeof it.wastedMs === "number") out.wastedMs = Math.round(it.wastedMs);
     if (typeof it.totalBytes === "number") out.totalBytes = Math.round(it.totalBytes);
-    if (it.source?.url) out.sourceUrl = scrub(String(it.source.url)).slice(0, 220);
+    if (it.source?.url) out.sourceUrl = scrub(String(it.source.url).split(/[?#]/)[0]).slice(0, 220);
     return out;
   });
 
   const status =
-    a.scoreDisplayMode === "manual"
+    a.scoreDisplayMode === "error" ? "error" : a.scoreDisplayMode === "manual"
       ? "manual"
       : a.scoreDisplayMode === "notApplicable" || a.scoreDisplayMode === "informative"
         ? "info"
@@ -89,7 +89,8 @@ function mapAuditItem(a, category) {
     displayValue: a.displayValue || "",
     description: cleanDesc,
     docUrl: docMatch ? docMatch[1] : "",
-    items: sampleItems,
+    items: sampleItems.filter(item => Object.keys(item).length),
+    itemCount: Array.isArray(details.items) ? details.items.length : null,
   };
 }
 
