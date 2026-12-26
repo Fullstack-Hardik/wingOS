@@ -24,10 +24,21 @@ if (process.argv[2] === "build") {
         HOME: process.env.HOME,
       },
     });
-    if (process.env.PLAYWRIGHT_INSTALL_BROWSER === "true" && !process.env.BROWSER_WS_ENDPOINT?.trim()) {
+    if (process.env.PLAYWRIGHT_INSTALL_BROWSER !== "false" && !process.env.BROWSER_WS_ENDPOINT?.trim()) {
       execFileSync(process.platform === "win32" ? "npm.cmd" : "npm", ["exec", "--workspace=server", "--", "playwright", "install", "chromium"], {
         cwd: root, stdio: "inherit", env: process.env,
       });
+      // Verify the same binary used by the inspector, not just its download.
+      const { chromium } = await import("playwright");
+      const browser = await chromium.launch({ executablePath: chromium.executablePath(), headless: true });
+      try {
+        const page = await browser.newPage();
+        const cdp = await page.context().newCDPSession(page);
+        await cdp.send("Network.enable");
+        console.log("[capture] Chromium CDP ready", browser.version());
+      } finally {
+        await browser.close();
+      }
     }
     const clientNextBin = resolve(clientDir, "node_modules/next/dist/bin/next");
     const rootNextBin = resolve(root, "node_modules/next/dist/bin/next");

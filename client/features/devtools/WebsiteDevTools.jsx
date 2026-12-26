@@ -201,6 +201,8 @@ export default function WebsiteDevTools({
       {tab === "network" && (
         <div className="flow">
           <NetworkPanel
+            key={deep?.observedAt}
+            capture={deep}
             requests={network}
             projectName={project.name}
             busy={busy}

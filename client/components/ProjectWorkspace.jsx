@@ -321,7 +321,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
         const current=(result.network||[]).map(r=>({...r,id:group+":"+r.id,timingGroup:group}));
         setDeep(prev=>({...result,network:preserve?[...(prev?.network||[]),...current].slice(-600):current}));
         setEvents((prev) => (preserve ? [...prev, ...(result.console || [])].slice(-300) : result.console || []));
-        setNotice(`Captured ${result.network.length} requests and ${result.console.length} console events (${device}, ${throttle}).`);
+        setNotice(result.warning || `Captured ${result.network.length} requests and ${result.console.length} console events (${device}, ${throttle}).`);
       });
     } finally {
       capturePending.current = false;

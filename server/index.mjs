@@ -945,7 +945,7 @@ const server = createServer(async (req, res) => {
       const id = randomUUID(); const job = { owner, created: Date.now(), state: "running" };
       inspectionJobs.set(id, job);
       const options = { device: body?.device === "mobile" ? "mobile" : "desktop", throttle: ["none","fast4g","slow4g","offline"].includes(body?.throttle) ? body.throttle : "none", disableCache: body?.disableCache === true };
-      Promise.resolve().then(() => kind === "network" ? scanNetwork(url) : kind === "deep" ? runDeepWebsiteInspection(url, options) : kind === "seo" ? runDeepSeoAnalysis(url) : runLighthouseAudit(url, { owner, formFactor: options.device })).then(result => { job.result = result; job.state = "done"; }).catch(e => { job.error = kind === "deep" || kind === "lighthouse" ? "Optional browser capture unavailable. Use HTTP analysis or import a HAR/console log." : scrub(String(e.message || "Analysis failed")).slice(0,250); job.state = "failed"; console.error("[analysis]", kind, e.name); });
+      Promise.resolve().then(() => kind === "network" ? scanNetwork(url) : kind === "deep" ? runDeepWebsiteInspection(url, options) : kind === "seo" ? runDeepSeoAnalysis(url) : runLighthouseAudit(url, { owner, formFactor: options.device })).then(result => { job.result = result; job.state = "done"; }).catch(e => { job.error = kind === "lighthouse" ? "Lighthouse failed to measure this page." : scrub(String(e.message || "Analysis failed")).slice(0,250); job.state = "failed"; console.error("[analysis]", kind, e.name); });
       return sendJson(res, { id, state: "running" }, 202);
     }
 

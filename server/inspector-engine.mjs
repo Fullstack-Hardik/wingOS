@@ -55,14 +55,8 @@ async function launchInspectorBrowser() {
   if (remoteWs) {
     return { browser: await chromium.connectOverCDP(remoteWs), mode: "remote-cdp" };
   }
-  const bundled = chromium.executablePath();
-  if (bundled && existsSync(bundled)) {
-    return {
-      browser: await chromium.launch({ headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage"] }),
-      mode: "local-playwright",
-    };
-  }
   const chromeCandidates = [
+    chromium.executablePath(),
     process.env.CHROME_PATH?.trim(),
     "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
     "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
@@ -71,13 +65,17 @@ async function launchInspectorBrowser() {
     "/usr/bin/chromium-browser",
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   ];
-  const chromePath = chromeCandidates.find((p) => existsSync(p));
-  if (chromePath) {
-    return {
-      browser: await chromium.launch({ headless: true, executablePath: chromePath, args: ["--no-sandbox"] }),
-      mode: "local-chrome",
-    };
+  let launchError;
+  for (const executablePath of new Set(chromeCandidates.filter(p => p && existsSync(p)))) {
+    try {
+      const browser = await chromium.launch({ headless: true, executablePath, timeout: 12000,
+        args: ["--disable-dev-shm-usage"] });
+      return { browser, mode: executablePath === chromium.executablePath() ? "local-playwright" : "local-chrome" };
+    } catch (err) { launchError ??= err; }
   }
+  try {
+    return { browser: await chromium.launch({ headless: true, timeout: 12000 }), mode: "headless-shell" };
+  } catch (err) { launchError ??= err; }
   const edgeCandidates = [
     "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
     "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
@@ -88,7 +86,7 @@ async function launchInspectorBrowser() {
       mode: "local-edge",
     };
   }
-  throw Error("Browser inspection is unavailable. HTTP and SEO checks can still run. Contact the WingOS administrator to enable the browser worker.");
+  throw launchError;
 }
 
 function isUrlBlockedForSubrequest(urlStr, allowLoopback) {
@@ -132,6 +130,9 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
   const startedAt = Date.now();
   const networkMap = new Map();
   const networkList = [];
+  let dropped = 0;
+  let stage = "launch";
+  const snapshot = () => networkList.map(({tsStart,tsResponse,...row}) => row);
   const consoleEvents = [];
   const redirects = [];
   const responseBodyPromises = [];
@@ -156,10 +157,10 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
   try {
     const launched = await launchInspectorBrowser();
     browser = launched.browser;
+    stage = "context";
     context = await browser.newContext({
       viewport: options.device === "mobile" ? { width: 390, height: 844 } : { width: 1440, height: 900 },
       isMobile: options.device === "mobile", hasTouch: options.device === "mobile",
-      userAgent: "WingOS-Inspector/2.0 ChromeDevTools",
       ignoreHTTPSErrors: false,
       serviceWorkers: "block",
     });
@@ -180,14 +181,15 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
     page.setDefaultTimeout(20000);
 
     // Attach Chrome DevTools Protocol session for real timings, WS, JS/CSS coverage.
+    stage = "protocol";
     const cdp = await context.newCDPSession(page);
     await cdp.send("Network.enable");
     await cdp.send("Network.setCacheDisabled", { cacheDisabled: Boolean(options.disableCache) });
     const profiles = { fast4g: { offline:false, latency:60, downloadThroughput:500000, uploadThroughput:375000 }, slow4g:{offline:false,latency:150,downloadThroughput:200000,uploadThroughput:93750}, offline:{offline:true,latency:0,downloadThroughput:0,uploadThroughput:0} };
     if (profiles[options.throttle]) await cdp.send("Network.emulateNetworkConditions", profiles[options.throttle]);
     await cdp.send("Page.enable");
-    await cdp.send("CSS.enable").catch(() => {});
     await cdp.send("DOM.enable").catch(() => {});
+    await cdp.send("CSS.enable").catch(() => {});
     await cdp.send("Profiler.enable").catch(() => {});
     await cdp.send("Profiler.startPreciseCoverage", { callCount: false, detailed: false }).catch(() => {});
     await cdp.send("CSS.startRuleUsageTracking").catch(() => {});
@@ -266,6 +268,11 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
           to: scrub(ev.request.url).slice(0, 400),
           status: ev.redirectResponse.status,
         });
+      }
+      if (networkList.length >= 300) {
+        networkMap.delete(ev.requestId);
+        dropped++;
+        return;
       }
       const startOffsetMs = recordStartOffset(ev.timestamp);
       const entry = {
@@ -419,7 +426,7 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
     });
 
     cdp.on("Network.webSocketCreated", ev => {
-      if(networkList.length>=300)return;
+      if(networkList.length>=300){ dropped++; return; }
       const entry={id:ev.requestId+":ws",name:"WebSocket",url:scrub(ev.url),method:"GET",resourceType:"WebSocket",rawType:"WebSocket",status:null,startOffsetMs:null,durationMs:null,transferSize:null,resourceSize:null,failed:false,initiator:ev.initiator?.url?scrub(ev.initiator.url):"WebSocket",requestHeaders:{},responseHeaders:{},timings:{}};
       networkMap.set(ev.requestId,entry);networkList.push(entry);
     });
@@ -483,14 +490,17 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
     });
 
     onStage?.("Opening target website");
+    stage = "navigation";
     const navRes = await page.goto(safeUrl.href, { waitUntil: "domcontentloaded", timeout: 18000 });
     await page.waitForLoadState("load", { timeout: 4500 }).catch(() => {});
 
     onStage?.("Capturing network activity");
-    await page.waitForTimeout(800);
+    stage = "collection";
+    await page.waitForTimeout(1500);
     await Promise.allSettled(responseBodyPromises);
     onStage?.("Collecting console messages");
 
+    stage = "snapshot";
     // Collect JS/CSS unused byte estimates from CDP coverage.
     const jsCoverage = await cdp.send("Profiler.takePreciseCoverage").catch(() => ({ result: [] }));
     const cssUsage = await cdp.send("CSS.stopRuleUsageTracking").catch(() => ({ ruleUsage: [] }));
@@ -785,7 +795,7 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
     const totalTransferBytes = networkList.reduce((s, r) => s + (r.transferSize || 0), 0);
 
     // Strip internal tsStart fields before returning
-    const cleanNetwork = networkList.map(({ tsStart, tsResponse, ...rest }) => rest);
+    const cleanNetwork = snapshot();
 
     return {
       mode: launched.mode,
@@ -824,6 +834,7 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
         list: domAndPerf.links.slice(0, 60),
       },
       network: cleanNetwork,
+      dropped,
       console: consoleEvents,
       resources: {
         cookies,
@@ -884,9 +895,28 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
       },
       accessibility,
     };
+  } catch (error) {
+    const reason = captureMessage(error, stage);
+    console.warn("[capture]", stage, reason);
+    if (networkList.length) {
+      return { mode:"partial-cdp", partial:true, warning:reason, observedAt:Date.now(),
+        url:safeUrl.href, durationMs:Date.now()-startedAt, network:snapshot(), dropped, console:consoleEvents };
+    }
+    throw Error(reason);
   } finally {
     await context?.close().catch(() => {});
     await browser?.close().catch(() => {});
     activeInspections = Math.max(0, activeInspections - 1);
   }
+}
+
+function captureMessage(error, stage) {
+  const detail = String(error?.message || "");
+  const code = detail.match(/net::ERR_[A-Z_]+/)?.[0];
+  if (code) return "Page navigation failed (" + code + "). Check the target URL and connection.";
+  if (/timeout/i.test(detail)) return "Browser capture timed out during " + stage + ".";
+  if (/executable doesn't exist|not found/i.test(detail)) return "Chromium is missing on this worker. Rebuild the browser installation.";
+  if (/shared librar|missing dependencies/i.test(detail)) return "Chromium runtime libraries are missing on this worker.";
+  if (/closed|crash/i.test(detail)) return "Chromium closed during " + stage + ". Check worker resources.";
+  return "Browser capture failed during " + stage + ". Check the worker configuration.";
 }
