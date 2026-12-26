@@ -58,10 +58,11 @@ export default function WebsiteDevTools({
   const [device, setDevice] = useState("desktop");
   const [throttle, setThrottle] = useState("none");
   const [disableCache, setDisableCache] = useState(false);
+  const [keepLog, setKeepLog] = useState(false);
   const [selectedNode, setSelectedNode] = useState(null);
 
   const runCapture = (opts = {}) =>
-    onCapture?.({ device, throttle, disableCache, preserve: Boolean(opts.preserve) });
+    onCapture?.({ device, throttle, disableCache, preserve: Boolean(opts.preserve ?? keepLog) });
 
   const consoleErrCount = events.filter((c) => c.level === "error" || ["error", "exception", "rejection"].includes(c.kind)).length;
 
@@ -152,9 +153,16 @@ export default function WebsiteDevTools({
         <div className="flow">
           <NetworkPanel
             requests={network}
+            perf={deep?.performance || null}
             projectName={project.name}
             busy={busy}
             canCapture={Boolean(project.url)}
+            keepLog={keepLog}
+            onKeepLogChange={setKeepLog}
+            disableCache={disableCache}
+            onDisableCacheChange={setDisableCache}
+            throttle={throttle}
+            onThrottleChange={setThrottle}
             onCapture={() => runCapture()}
             onClear={onClearNetwork}
             onImportHar={onImportHar}

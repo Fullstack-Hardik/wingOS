@@ -4147,3 +4147,241 @@ summary {
   .bentoStats { grid-template-columns: repeat(2, 1fr); }
   .statStrip { gap: 12px 18px; }
 }
+
+/* === Chrome DevTools-grade Network Panel === */
+.cdNet {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+}
+.cdNetBar,
+.cdNetFilterBar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 5px 8px;
+  background: var(--sidebar);
+  border-bottom: 1px solid var(--line);
+  font-size: 11.5px;
+}
+.cdIconBtn {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border-radius: 4px;
+  color: var(--dim);
+}
+.cdIconBtn:hover:not(:disabled) { background: var(--elevated); color: var(--ink); }
+.cdRecDot {
+  width: 10px;
+  height: 10px;
+  border-radius: 99px;
+  background: #ef4444;
+  box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.25);
+}
+.cdSep { width: 1px; height: 15px; background: var(--line); flex: none; }
+.cdCheck {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--dim);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.cdCheck input { width: 12px; height: 12px; accent-color: var(--copper); }
+.cdSelect {
+  padding: 2px 6px !important;
+  font-size: 11.5px !important;
+  background: var(--surface) !important;
+  border: 1px solid var(--line) !important;
+  border-radius: 4px !important;
+  width: auto !important;
+}
+.cdFilterInput {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  padding: 2px 9px;
+  min-width: 150px;
+}
+.cdFilterInput input {
+  border: 0 !important;
+  background: transparent !important;
+  padding: 1px 0 !important;
+  font-size: 11.5px !important;
+  outline: none !important;
+  width: 120px;
+}
+.cdChipRow {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  overflow-x: auto;
+}
+.cdChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 11px;
+  color: var(--dim);
+  white-space: nowrap;
+}
+.cdChip:hover { color: var(--ink); background: var(--elevated); }
+.cdChip.active {
+  background: rgba(249, 115, 22, 0.16);
+  color: var(--copper);
+  font-weight: 560;
+}
+.cdChipCount { font: 10px var(--mono); opacity: 0.72; }
+.cdOverviewStrip {
+  position: relative;
+  height: 46px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+  overflow: hidden;
+}
+.cdTick {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-left: 1px solid var(--line);
+  pointer-events: none;
+}
+.cdTick span {
+  position: absolute;
+  top: 2px;
+  left: 4px;
+  font: 9.5px var(--mono);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.cdMarker {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  z-index: 2;
+}
+.cdMarker.dcl { background: #60a5fa; }
+.cdMarker.load { background: #f87171; }
+.cdOverviewBars {
+  position: absolute;
+  inset: 16px 0 4px 0;
+}
+.cdOverviewBar {
+  position: relative;
+  height: 2px;
+  margin-bottom: 1px;
+  border-radius: 1px;
+  opacity: 0.85;
+}
+.cdNetMain {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 260px;
+  max-height: 440px;
+}
+.cdNetMain.has-drawer { grid-template-columns: minmax(0, 1.3fr) minmax(290px, 0.9fr); }
+.cdTableScroll { overflow: auto; }
+.cdTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11px;
+}
+.cdTable th,
+.cdTable td {
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+  text-align: left;
+  white-space: nowrap;
+}
+.cdTable th:last-child,
+.cdTable td:last-child { border-right: 0; }
+.cdTable th {
+  position: sticky;
+  top: 0;
+  background: var(--sidebar);
+  color: var(--dim);
+  font-weight: 500;
+  z-index: 2;
+}
+.cdTable th button { display: inline-flex; align-items: center; gap: 3px; font: inherit; color: inherit; }
+.cdTable tbody tr { cursor: pointer; }
+.cdTable tbody tr:hover { background: var(--elevated); }
+.cdTable tbody tr.selected { background: rgba(249, 115, 22, 0.14); }
+.cdTable tbody tr.is-bad { color: #f87171; }
+.cdNameCell { max-width: 240px; }
+.cdEllipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cdBad { color: #f87171; font-weight: 600; }
+.cdDrawer {
+  border-left: 1px solid var(--line);
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.cdDrawerHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line);
+  background: var(--sidebar);
+  padding: 0 6px 0 2px;
+}
+.cdDrawerTabs { display: flex; overflow-x: auto; }
+.cdDrawerTab {
+  padding: 6px 9px;
+  font-size: 11px;
+  color: var(--dim);
+  border-bottom: 2px solid transparent;
+  white-space: nowrap;
+}
+.cdDrawerTab.active { color: var(--copper); border-bottom-color: var(--copper); }
+.cdDrawerBody {
+  flex: 1;
+  overflow: auto;
+  padding: 10px;
+  font-size: 11px;
+}
+.cdDrawerLabel {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ink);
+  margin-bottom: 5px;
+}
+.cdStatusBar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 5px 10px;
+  background: var(--sidebar);
+  border-top: 1px solid var(--line);
+  font-size: 10.5px;
+  color: var(--dim);
+}
+.cdBlue { color: #60a5fa; }
+.cdRed { color: #f87171; }
+.cdSkeletonList { padding: 10px; display: flex; flex-direction: column; gap: 6px; }
+.cdSkeletonRow {
+  height: 18px;
+  border-radius: 3px;
+  background: linear-gradient(90deg, var(--sidebar), var(--elevated), var(--sidebar));
+  background-size: 200% 100%;
+  animation: cdShimmer 1.2s infinite;
+}
+@keyframes cdShimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+@media (max-width: 900px) {
+  .cdNetMain.has-drawer { grid-template-columns: 1fr; max-height: none; }
+  .cdDrawer { border-left: 0; border-top: 1px solid var(--line); max-height: 300px; }
+}
