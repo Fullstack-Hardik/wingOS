@@ -34,7 +34,7 @@ test("polling recovers from 503, 502 and transient 404 without another POST",asy
 });
 
 test("directory scan preserves import edges, route location and middleware",async()=>{
- const files=["import h from './handler.js';\napp.use(helmet());\napp.get('/api/data',h);","export default function h(){}"].map((text,i)=>({size:text.length,webkitRelativePath:"demo/"+(i?"handler.js":"server.js"),text:async()=>text}));
+ const files=["import h from '"+"./handler.js';\napp.use(helmet());\napp.get('/api/data',h);","export default function h(){}"].map((text,i)=>({size:text.length,webkitRelativePath:"demo/"+(i?"handler.js":"server.js"),text:async()=>text}));
  const code=await fromFolder(files);
  assert.equal(code.middleware[0].name,"helmet");
  assert.equal(code.routes[0].line,3);
