@@ -4396,7 +4396,7 @@ summary {
 .flatWorkspace .wsNavItem.active {background:color-mix(in srgb,#fa8846 14%,transparent);font-weight:650}
 .flatWorkspace .wsContent { min-width:0; padding-bottom:90px; }
 .flatWorkspace .statStrip strong {font-size:clamp(17px,1.5vw,24px);letter-spacing:-.03em}
-.wingToast { position:fixed; z-index:80; bottom:22px; right:20px; display:flex; gap:10px; align-items:center; background:var(--tile); padding:15px; max-width:min(480px,90vw); border-radius:12px; box-shadow:0 8px 36px #0004; border-left:3px solid #ff914d; font-size:13px; }
+.wingToast { position:fixed; z-index:80; bottom:76px; right:22px; display:flex; gap:10px; align-items:center; background:var(--tile); padding:13px 15px; max-width:min(460px, calc(100vw - 32px)); border-radius:12px; box-shadow:0 8px 36px #0004; border-left:3px solid #ff914d; font-size:13px; }
 @property --wing-shine-angle {
   syntax: "<angle>";
   initial-value: 0deg;
@@ -4575,7 +4575,7 @@ summary {
 .flatWorkspace .bentoStats {grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr))}
 .flatWorkspace .devSubTabs {flex-wrap:wrap;gap:3px}
 .flatWorkspace .devSubTab {font-size:12px;padding:7px 9px}
-.flatWorkspace .wingToast {background:#124333;color:#e1fff4;border-color:#4ade98;bottom:16px}
+.flatWorkspace .wingToast {background:#124333;color:#e1fff4;border-color:#4ade98;bottom:76px}
 .flatWorkspace .wingToast .dim {color:#cdf2e8}
 .flatWorkspace .wingDetails a {color:var(--accent)}
 
@@ -5373,5 +5373,358 @@ summary {
   .dwgCard,
   .fbCapTrack i {
     transition: none;
+  }
+}
+
+/* =====================================================================
+ * Sixpence-inspired Sliding Navigation Rail + Collapsible AI Toggle
+ * ===================================================================== */
+
+.wsSidebar.sxpRail {
+  background: color-mix(in oklab, var(--bg) 94%, var(--ink));
+  border-right: 0;
+  box-shadow: inset -1px 0 0 var(--line);
+  padding: 12px 10px;
+  scrollbar-width: none;
+}
+.wsSidebar.sxpRail::-webkit-scrollbar {
+  display: none;
+}
+.sxpRailNav {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.sxpNavPill {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-radius: 12px;
+  background: var(--elevated);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--line) 82%, var(--ink) 18%),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 6px 18px -10px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+  z-index: 0;
+}
+.sxpNavPill::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 24%;
+  bottom: 24%;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--copper);
+}
+.sxpNavPill.is-ready {
+  transition:
+    transform 420ms cubic-bezier(0.16, 1, 0.3, 1),
+    width 420ms cubic-bezier(0.16, 1, 0.3, 1),
+    height 420ms cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 180ms linear;
+}
+:root[data-theme="light"] .sxpNavPill {
+  background: #ffffff;
+  box-shadow:
+    inset 0 0 0 1px rgba(24, 24, 27, 0.1),
+    0 4px 12px -6px rgba(0, 0, 0, 0.12);
+}
+.wsSidebar.sxpRail .wsNavItem.sxpRailItem,
+.flatWorkspace .wsSidebar.sxpRail .wsNavItem.sxpRailItem {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-height: 40px;
+  padding: 0 12px;
+  border-radius: 12px;
+  background: transparent !important;
+  color: var(--dim);
+  font-size: 13px;
+  font-weight: 510;
+  transition: color 200ms ease, transform 140ms ease;
+}
+.wsSidebar.sxpRail .wsNavItem.sxpRailItem:hover {
+  background: transparent !important;
+  color: var(--ink);
+}
+.wsSidebar.sxpRail .wsNavItem.sxpRailItem:active {
+  transform: scale(0.98);
+}
+.wsSidebar.sxpRail .wsNavItem.sxpRailItem.active {
+  background: transparent !important;
+  color: var(--ink);
+  font-weight: 600;
+}
+.wsSidebar.sxpRail .wsNavItem.sxpRailItem svg {
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+  transition: transform 220ms cubic-bezier(0.16, 1, 0.3, 1), opacity 180ms ease;
+}
+.wsSidebar.sxpRail .wsNavItem.sxpRailItem:not(.active) svg {
+  opacity: 0.78;
+}
+.wsSidebar.sxpRail .wsNavItem.sxpRailItem.active svg {
+  opacity: 1;
+  transform: scale(1.04);
+}
+.wsShell.is-collapsed .wsSidebar.sxpRail {
+  padding: 12px 6px;
+}
+.wsShell.is-collapsed .wsSidebar.sxpRail .wsNavItem.sxpRailItem {
+  justify-content: center;
+  padding: 0;
+  min-height: 40px;
+}
+.wsShell.is-collapsed .sxpNavPill::before {
+  display: none;
+}
+.sxpRailFooter {
+  margin-top: auto;
+  padding-top: 12px;
+}
+@media (min-width: 701px) {
+  .flatWorkspace .wsBody {
+    grid-template-columns: 204px minmax(0, 1fr);
+  }
+  .flatWorkspace.is-collapsed .wsBody {
+    grid-template-columns: 56px minmax(0, 1fr);
+  }
+  .flatWorkspace .wsSidebar.sxpRail {
+    padding: 12px 10px;
+  }
+}
+@media (max-width: 960px) {
+  .wsSidebar.sxpRail {
+    position: sticky;
+    top: 52px;
+    z-index: 25;
+    padding: 8px 10px;
+    border-right: 0;
+    box-shadow: inset 0 -1px 0 var(--line);
+    background: color-mix(in oklab, var(--bg) 82%, transparent);
+    backdrop-filter: blur(18px) saturate(1.5);
+  }
+  .sxpRailNav {
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    width: max-content;
+    min-width: 100%;
+  }
+  .wsSidebar.sxpRail .wsNavItem.sxpRailItem,
+  .flatWorkspace .wsSidebar.sxpRail .wsNavItem.sxpRailItem {
+    min-height: 36px;
+    padding: 0 13px;
+    border-radius: 999px;
+    font-size: 12.5px;
+    white-space: nowrap;
+  }
+  .sxpNavPill {
+    border-radius: 999px;
+  }
+  .sxpNavPill::before {
+    left: 26%;
+    right: 26%;
+    top: auto;
+    bottom: 0;
+    width: auto;
+    height: 2.5px;
+    border-radius: 3px 3px 0 0;
+  }
+}
+
+/* --- Collapsible AI Review Card (closed by default, click pill to open) --- */
+.wingNextOpen {
+  animation: wingNextPop 240ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+@keyframes wingNextPop {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.wingNextHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+}
+.wingNextTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.wingNextClose {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  color: rgba(244, 244, 245, 0.65);
+  transition: background 0.14s ease, color 0.14s ease;
+}
+.wingNextClose:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+}
+:root[data-theme="light"] .wingNextClose {
+  color: #52525b;
+}
+:root[data-theme="light"] .wingNextClose:hover {
+  background: rgba(24, 24, 27, 0.08);
+  color: #18181b;
+}
+.wingNextActions {
+  display: flex;
+  justify-content: flex-end;
+  width: 100%;
+}
+.wingNextToggle {
+  position: fixed;
+  right: 22px;
+  bottom: 22px;
+  z-index: 35;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 42px;
+  padding: 0 16px;
+  border-radius: 999px;
+  overflow: hidden;
+  isolation: isolate;
+  color: #f4f4f5;
+  font-size: 13px;
+  font-weight: 560;
+  letter-spacing: -0.01em;
+  background:
+    radial-gradient(120% 100% at 15% 110%, rgba(236, 72, 153, 0.24), transparent 55%),
+    radial-gradient(120% 100% at 55% 110%, rgba(6, 182, 212, 0.24), transparent 58%),
+    radial-gradient(120% 100% at 92% 110%, rgba(245, 158, 11, 0.26), transparent 56%),
+    rgba(20, 21, 25, 0.94);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(14px);
+  transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.wingNextToggle::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  padding: 1.25px;
+  border-radius: 999px;
+  background: conic-gradient(
+    from var(--wing-shine-angle),
+    rgba(255, 255, 255, 0.1) 0deg,
+    rgba(255, 255, 255, 0.1) 210deg,
+    rgba(236, 72, 153, 0.78) 255deg,
+    rgba(56, 189, 248, 0.85) 300deg,
+    rgba(251, 146, 60, 0.92) 338deg,
+    rgba(255, 255, 255, 0.1) 360deg
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+  z-index: -1;
+  animation: wingBorderShine 4.8s linear infinite;
+}
+.wingNextToggle:hover {
+  transform: translateY(-2px);
+}
+.wingNextToggle:active {
+  transform: scale(0.97);
+}
+.wingNextToggle svg {
+  color: #fb923c;
+}
+.wingNextDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #fb923c;
+  box-shadow: 0 0 8px rgba(251, 146, 60, 0.75);
+}
+:root[data-theme="light"] .wingNextToggle {
+  color: #18181b;
+  background:
+    radial-gradient(120% 100% at 15% 110%, rgba(236, 72, 153, 0.14), transparent 55%),
+    radial-gradient(120% 100% at 55% 110%, rgba(6, 182, 212, 0.16), transparent 58%),
+    radial-gradient(120% 100% at 92% 110%, rgba(245, 158, 11, 0.18), transparent 56%),
+    rgba(255, 255, 255, 0.95);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.14);
+}
+@media (max-width: 640px) {
+  .wingNextToggle {
+    right: 14px;
+    bottom: 14px;
+    height: 40px;
+    padding: 0 14px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sxpNavPill.is-ready,
+  .wingNextToggle,
+  .wingNextOpen,
+  .wsViewIn {
+    transition: none;
+    animation: none;
+  }
+  .wingNextToggle::before {
+    animation: none;
+  }
+}
+
+/* --- Subtle view entrance & polished cards across Hub tabs --- */
+.wsViewIn {
+  animation: wsViewEnter 240ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+@keyframes wsViewEnter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.libraryGrid article,
+.branchCard {
+  border-radius: 16px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045);
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), border-color 180ms ease, box-shadow 180ms ease;
+}
+.libraryGrid article:hover,
+.branchCard:hover {
+  transform: translateY(-2px);
+  border-color: color-mix(in srgb, var(--copper) 48%, var(--line));
+  box-shadow: 0 12px 28px -18px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+:root[data-theme="light"] .libraryGrid article:hover,
+:root[data-theme="light"] .branchCard:hover {
+  box-shadow: 0 10px 24px -14px rgba(0, 0, 0, 0.16);
+}
+.wsContent .steps strong,
+.wsContent .statStrip strong,
+.wsContent .auditKpi strong {
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 640px) {
+  .wingToast,
+  .flatWorkspace .wingToast {
+    bottom: 66px;
+    right: 12px;
+    left: 12px;
+    max-width: none;
   }
 }

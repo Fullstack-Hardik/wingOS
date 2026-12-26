@@ -30,9 +30,12 @@ import {
   Clock3,
   FileText,
   RotateCcw,
+  Command,
 } from "lucide-react";
 import { Brand } from "../../components/Brand";
 import { useTheme } from "../../components/ThemeProvider";
+import CommandPalette from "../../components/CommandPalette";
+import { SlidingNavRail } from "../../components/ui/SlidingNavRail";
 import { DraggableWidgetGrid } from "../../components/ui/draggable-widget-grid";
 import {
   EditorialStatStrip,
@@ -89,6 +92,7 @@ export default function WorkspaceHubPage() {
   const [newsBusy, setNewsBusy] = useState(false);
   const [rangeDays, setRangeDays] = useState(7);
   const [layoutReset, setLayoutReset] = useState(0);
+  const [cmdOpen, setCmdOpen] = useState(false);
 
   const modal = useRef(null);
   const folderRef = useRef(null);
@@ -602,6 +606,9 @@ export default function WorkspaceHubPage() {
           {aiHealth && (
             <span className="aiHealthChip"><i data-state={aiHealth.planner === "Available" && (aiHealth.executor || aiHealth.manager) === "Available" ? "Available" : "Unavailable"} /> AI {aiHealth.planner === "Available" && (aiHealth.executor || aiHealth.manager) === "Available" ? "Available" : "Unavailable"}</span>
           )}
+          <button type="button" className="cmdTrigger" onClick={() => setCmdOpen(true)} aria-label="Command palette">
+            <Command size={13} /><kbd>⌘K</kbd>
+          </button>
           <button type="button" className="icon" onClick={toggleTheme} aria-label="Toggle theme">
             {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
           </button>
@@ -624,19 +631,12 @@ export default function WorkspaceHubPage() {
       </header>
 
       <div className="wsBody">
-        <aside className="wsSidebar" aria-label="Main navigation">
-          {MAIN_NAV.map(({ id, label, icon: Icon }) => (
-            <button
-              key={id}
-              type="button"
-              className={"wsNavItem " + (nav === id ? "active" : "")}
-              onClick={() => setNav(id)}
-            >
-              <Icon size={16} />
-              <span className="wsNavLabel">{label}</span>
-            </button>
-          ))}
-        </aside>
+        <SlidingNavRail
+          items={MAIN_NAV}
+          activeId={nav}
+          onSelect={setNav}
+          ariaLabel="Main navigation"
+        />
 
         <section className="wsContent flow">
           {msg && !modal.current?.open && (
@@ -649,7 +649,7 @@ export default function WorkspaceHubPage() {
             <>
               {/* OVERVIEW */}
               {nav === "overview" && (
-                <div className="flow">
+                <div className="flow wsViewIn">
                   <div className="row spread wrap gap">
                     <div>
                       <h1>Overview</h1>
@@ -821,7 +821,7 @@ export default function WorkspaceHubPage() {
 
               {/* PROJECTS */}
               {nav === "projects" && (
-                <div className="flow">
+                <div className="flow wsViewIn">
                   <div className="row spread wrap gap">
                     <h1>Projects</h1>
                     <div className="row gap wrap">
@@ -911,7 +911,7 @@ export default function WorkspaceHubPage() {
 
               {/* OTHER TOOLS */}
               {nav === "tools" && (
-                <div className="flow">
+                <div className="flow wsViewIn">
                   <div>
                     <h1>Other Tools</h1>
                     <p className="hint">Independent utility branches separated from the main project debugging dashboard.</p>
@@ -956,7 +956,7 @@ export default function WorkspaceHubPage() {
 
               {/* SETTINGS */}
               {nav === "settings" && (
-                <div className="flow">
+                <div className="flow wsViewIn">
                   <h1>Settings</h1>
                   <div className="twoColCharts">
                     <section className="surface pad flow">
@@ -1115,6 +1115,26 @@ export default function WorkspaceHubPage() {
           </button>
         </form>
       </dialog>
+      <CommandPalette
+        open={cmdOpen}
+        onOpenChange={setCmdOpen}
+        modules={MAIN_NAV.map(({ id, label, icon }) => ({ id, title: label, icon }))}
+        actions={[
+          { id: "new-project", label: "New Project", icon: Plus, run: () => openModal("new") },
+          { id: "inspect-folder", label: "Inspect Local Folder", icon: FolderOpen, run: () => folderRef.current?.click() },
+          { id: "import-repo", label: "Import GitHub Repo", icon: FolderCode, run: () => openModal("repo") },
+          { id: "open-browser", label: "Open Fullscreen Browser", icon: Compass, run: () => location.assign("/browser") },
+          { id: "open-youtube", label: "Open YouTube Hub", icon: MonitorPlay, run: () => location.assign("/youtube") },
+          { id: "toggle-theme", label: `Switch to ${theme === "dark" ? "Light" : "Dark"} Theme`, icon: theme === "dark" ? Sun : Moon, run: toggleTheme },
+          ...projects.slice(0, 8).map((p) => ({
+            id: `proj-${p.id}`,
+            label: `Open project: ${p.name}`,
+            icon: Box,
+            run: () => enterProject(p),
+          })),
+        ]}
+        onSelectModule={setNav}
+      />
     </main>
   );
 }

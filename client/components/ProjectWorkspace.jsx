@@ -31,9 +31,11 @@ import {
   Box,
   Lock,
   ExternalLink,
+  X,
 } from "lucide-react";
 import { Brand } from "./Brand";
 import { useTheme } from "./ThemeProvider";
+import { SlidingNavRail } from "./ui/SlidingNavRail";
 import CommandPalette from "./CommandPalette";
 import DataTable from "./DataTable";
 import ProjectConnectionView from "./ProjectConnectionView";
@@ -128,6 +130,16 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
   const [wingAiOpen, setWingAiOpen] = useState(false);
+  const [nextCardOpen, setNextCardOpen] = useState(false);
+
+  useEffect(() => {
+    if (!nextCardOpen) return;
+    const onKey = (e) => {
+      if (e.key === "Escape" && !cmdOpen && !wingAiOpen) setNextCardOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [nextCardOpen, cmdOpen, wingAiOpen]);
 
   // Real observed telemetry state (zero fake/random defaults!)
   const [page, setPage] = useState(initial?.page || null);
@@ -610,15 +622,15 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
       </header>
 
       <div className="wsBody">
-        <aside className="wsSidebar" aria-label="Workspace sections">
-          {PROJECT_SECTIONS.map(({ id, label, icon: Icon }) => (
-            <button key={id} type="button" className={"wsNavItem " + (section === id ? "active" : "")} onClick={() => setSection(id)} title={label} aria-label={label}>
-              <Icon size={15} />
-              <span className="wsNavLabel">{label}</span>
-              {id === "devtools" && consoleErrBadge > 0 && <em className="badgeCount">{consoleErrBadge}</em>}
-            </button>
-          ))}
-        </aside>
+        <SlidingNavRail
+          items={PROJECT_SECTIONS.map((item) => ({
+            ...item,
+            badge: item.id === "devtools" ? consoleErrBadge : 0,
+          }))}
+          activeId={section}
+          onSelect={setSection}
+          ariaLabel="Workspace sections"
+        />
 
         <section className="wsContent flow">
           {error && section === "devtools" && (
@@ -930,11 +942,45 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
               </div>
             </div>
           )}
-          {!["performance","traffic-testing"].includes(section) && <footer className="wingNext no-print">
-            <WingAiIcon size={24} />
-            <div><b>Next step</b><p className="hint">{reviewItems[0]?.suggestedFix || reviewItems[0]?.title || "Run a check or import a project for an evidence-based review."}</p></div>
-            <button className="btn small secondary" onClick={() => setWingAiOpen(true)}>AI review</button>
-          </footer>}
+          {!["performance","traffic-testing"].includes(section) && (
+            nextCardOpen ? (
+              <footer className="wingNext wingNextOpen no-print" role="region" aria-label="AI review suggestion">
+                <div className="wingNextHead">
+                  <span className="wingNextTitle">
+                    <WingAiIcon size={20} />
+                    <b>Next step</b>
+                  </span>
+                  <button
+                    type="button"
+                    className="wingNextClose"
+                    onClick={() => setNextCardOpen(false)}
+                    aria-label="Hide AI review card"
+                    title="Close"
+                  >
+                    <X size={15} />
+                  </button>
+                </div>
+                <div>
+                  <p className="hint">{reviewItems[0]?.suggestedFix || reviewItems[0]?.title || "Run a check or import a project for an evidence-based review."}</p>
+                </div>
+                <div className="wingNextActions">
+                  <button type="button" className="btn small secondary" onClick={() => setWingAiOpen(true)}>AI review</button>
+                </div>
+              </footer>
+            ) : (
+              <button
+                type="button"
+                className="wingNextToggle no-print"
+                onClick={() => setNextCardOpen(true)}
+                aria-expanded={false}
+                aria-label="Show AI review card"
+              >
+                <WingAiIcon size={18} />
+                <span>AI review</span>
+                {reviewItems.length > 0 && <i className="wingNextDot" aria-hidden="true" />}
+              </button>
+            )
+          )}
         </section>
       </div>
 
