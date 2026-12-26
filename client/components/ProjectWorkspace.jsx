@@ -32,10 +32,22 @@ import {
   Lock,
   ExternalLink,
   X,
+  AlertTriangle,
+  Clock3,
+  Globe,
+  Activity,
 } from "lucide-react";
 import { Brand } from "./Brand";
 import { useTheme } from "./ThemeProvider";
 import { SlidingNavRail } from "./ui/SlidingNavRail";
+import {
+  EditorialStatStrip,
+  TintedBentoGrid,
+  MiniDotMatrix,
+  MiniUptimeStrip,
+  MiniHistogram,
+  HalfGaugeTicks,
+} from "./DashboardBento";
 import CommandPalette from "./CommandPalette";
 import DataTable from "./DataTable";
 import ProjectConnectionView from "./ProjectConnectionView";
@@ -164,6 +176,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
 
   // Recommendations filter
   const [recCat, setRecCat] = useState("All");
+  const [showAllFindings, setShowAllFindings] = useState(false);
 
   // Source & Mindmap state
   const [sourceSubTab, setSourceSubTab] = useState("mindmap");
@@ -668,43 +681,136 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
               <SeoEvidence page={page} seo={seo}/>
               {deep && <div className="wingDetails">Captured {new Date(deep.observedAt).toLocaleString()} · {deep.dom?.totalNodes} DOM nodes · {deep.images?.total} images · {deep.links?.total} links
                 <p>HTTP status groups show which requests succeeded or failed. Transfer size shows which resource types consumed bandwidth.</p></div>}
-              <section className="flatSection flow">
-                <div className="flatBar">
-                  <h2 className="sectionHeading" style={{ margin: 0 }}>Actionable Findings ({allRecItems.length})</h2>
-
+              <section className="auditPanel flow">
+                <div className="auditPanelHead wrap gap">
+                  <div>
+                    <h3>Overall missings, errors &amp; findings ({allRecItems.length})</h3>
+                    <p>Grouped by severity and evidence source across performance, SEO, security, and accessibility.</p>
+                  </div>
+                  <div className="row gap">
+                    <button type="button" className="btn small" onClick={exportPdf} disabled={!hasAny}>
+                      <FileDown size={13} /> Export PDF
+                    </button>
+                    <button type="button" className="btn small secondary" onClick={() => setSection("reports")}>
+                      Saved reports
+                    </button>
+                  </div>
                 </div>
+
+                {/* Tinted severity breakdown strip */}
+                <div className="techStatRow">
+                  {[
+                    { key: "critical", label: "Critical", tint: "red" },
+                    { key: "high", label: "High priority", tint: "copper" },
+                    { key: "medium", label: "Medium", tint: "amber" },
+                    { key: "low", label: "Low / info", tint: "blue" },
+                  ].map(({ key, label, tint }) => {
+                    const count = allRecItems.filter((it) => {
+                      const s = String(it.severity || "low").toLowerCase();
+                      return key === "low" ? s === "low" || s === "info" : s === key;
+                    }).length;
+                    return (
+                      <div key={key} className={`tbCard tint-${tint} techMiniStat`}>
+                        <div className="tbCardTop">
+                          <AlertTriangle size={15} className="tbIcon" />
+                          <span className="tbBadge">{key}</span>
+                        </div>
+                        <div className="tbMetric">{count}</div>
+                        <div className="tbLabel">{label}</div>
+                      </div>
+                    );
+                  })}
+                </div>
+
                 <div className="row gap wrap">
                   {["All", ...RECOMMENDATION_CATEGORIES].map((cat) => (
-                    <button key={cat} type="button" className={"pillBtn " + (recCat === cat ? "active" : "")} style={{ fontSize: 10.5 }} onClick={() => setRecCat(cat)}>
+                    <button
+                      key={cat}
+                      type="button"
+                      className={"pillBtn " + (recCat === cat ? "active" : "")}
+                      style={{ fontSize: 11 }}
+                      onClick={() => {
+                        setRecCat(cat);
+                        setShowAllFindings(false);
+                      }}
+                    >
                       {cat} {cat !== "All" && <span className="pillCount">{categorizedRecs[cat]?.length || 0}</span>}
                     </button>
                   ))}
                 </div>
+
                 {allRecItems.length === 0 ? (
-                  <p className="hint" style={{ margin: 0 }}>No issues measured yet. Click <strong>Run website analysis</strong> to inspect this site.</p>
+                  <p className="auditEmpty">
+                    No issues measured yet. Click <strong>Run website analysis</strong> to inspect this site.
+                  </p>
                 ) : (
-                  <div className="flatList">
-                    {allRecItems.slice(0, 12).map((it) => (
-                      <div key={it.id} className="flatListRow" style={{ flexDirection: "column", alignItems: "flex-start", gap: 4 }}>
-                        <div className="row spread wrap gap" style={{ width: "100%" }}>
-                          <div className="row gap wrap">
-                            <span className={"sevTag " + it.severity}>{it.severity}</span>
-                            <span className="dim mono" style={{ fontSize: 10.5 }}>{it.bucket}</span>
-                            <strong style={{ fontSize: 13 }}>{it.title}</strong>
+                  <>
+                    <div className="findingCardList">
+                      {(showAllFindings ? allRecItems : allRecItems.slice(0, 8)).map((it) => (
+                        <article key={it.id} className={`findingCard sev-${String(it.severity || "low").toLowerCase()}`}>
+                          <div className="findingCardHead">
+                            <div className="row gap wrap">
+                              <span className={"sevTag " + it.severity}>{it.severity}</span>
+                              <span className="tbBadge">{it.bucket}</span>
+                              <strong>{it.title}</strong>
+                            </div>
+                            {it.docUrl && (
+                              <a href={it.docUrl} target="_blank" rel="noreferrer" className="textLink mono" style={{ fontSize: 11 }}>
+                                Docs <ExternalLink size={11} />
+                              </a>
+                            )}
                           </div>
-                          {it.docUrl && <a href={it.docUrl} target="_blank" rel="noreferrer" className="textLink mono" style={{ fontSize: 10.5 }}>Docs <ExternalLink size={10} /></a>}
-                        </div>
-                        <div className="mono dim" style={{ fontSize: 11 }}>{it.resource}</div>
-                        <div style={{ fontSize: 12 }}>{it.evidence} — <span className="orange">{it.fix}</span></div>
+                          {it.resource && <p className="findingEvidence mono">{it.resource}</p>}
+                          {it.evidence && <p className="findingDesc">{it.evidence}</p>}
+                          {it.fix && (
+                            <div className="findingFix">
+                              <span>Suggested fix</span>
+                              <p>{it.fix}</p>
+                            </div>
+                          )}
+                        </article>
+                      ))}
+                    </div>
+                    {allRecItems.length > 8 && (
+                      <div className="techExpandRow">
+                        <button
+                          type="button"
+                          className="btn small secondary"
+                          onClick={() => setShowAllFindings((v) => !v)}
+                        >
+                          {showAllFindings
+                            ? "Show compact list"
+                            : `Show all ${allRecItems.length} findings (+${allRecItems.length - 8})`}
+                        </button>
+                      </div>
+                    )}
+                  </>
+                )}
+              </section>
+
+              {activity.length > 0 && (
+                <details className="auditPanel timelineCard">
+                  <summary className="timelineSummary">
+                    <span className="row gap">
+                      <Clock3 size={16} className="orange" />
+                      <strong>Recent activity · this session</strong>
+                    </span>
+                    <span className="tbBadge">{activity.length} events</span>
+                  </summary>
+                  <div className="timelineList">
+                    {activity.map((a, i) => (
+                      <div key={i} className="timelineRow">
+                        <span
+                          className="timelineDot"
+                          data-tone={/fail|error|exceeded|unavailable/i.test(a.text) ? "bad" : /ready|completed/i.test(a.text) ? "good" : "neutral"}
+                        />
+                        <span className="mono dim timelineTime">{new Date(a.at).toLocaleTimeString()}</span>
+                        <span className="timelineText">{a.text}</span>
                       </div>
                     ))}
                   </div>
-                )}
-              </section>
-              <details className="wingDetails"><summary>Recent activity · this session</summary>
-                {activity.map((a,i)=><div key={i}>{new Date(a.at).toLocaleTimeString()} · {a.text}</div>)}
-              </details>
-              <div className="row gap"><button className="btn small" onClick={exportPdf} disabled={!hasAny}>Export PDF</button><button className="textLink" onClick={()=>setSection("reports")}>View saved reports</button></div>
+                </details>
+              )}
             </div>
           )}
 
@@ -754,54 +860,202 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
           )}
 
           {/* 5. SECURITY */}
-          {section === "security" && (
-            <div className="flow">
-              <div className="flatBar">
-                <div>
-                  <h1>Security</h1>
-                  <p className="dim" style={{ fontSize: 12.5 }}>Review imported source, TLS and response headers.</p>
-                </div>
-                {(project.url || code.files || repoInput) && (
-                  <button type="button" className="btn small" disabled={Boolean(busy)} onClick={runAvailabilityAndSsl}>
-                    <Lock size={13} /> Deep Security
-                  </button>
-                )}
-              </div>
-              <div className="statStrip mono">
-                <div><small>Header checklist <MetricInfo label="Header checklist">Share of configured HTTP header checks passed. This is not an overall security score.</MetricInfo></small><strong>{audits.security ? `${audits.security.score}%` : "Not checked"}</strong></div>
-                <div><small>SSL Certificate</small><strong>{sslInfo ? (sslInfo.applicable === false ? "N/A (HTTP)" : sslInfo.valid ? `Valid (${sslInfo.daysRemaining}d)` : "Invalid") : "Not checked"}</strong></div>
-                <div><small>Connection</small><strong>{sslInfo?.protocol || "Not measured"}</strong></div>
-                <div><small>Security Findings</small><strong>{findings.filter((f) => f.category === "Security").length}</strong></div>
-              </div>
-              <SourceReview code={code} treeFiles={explorerFiles} openFile={openFileInEditor}/>
-              <div className="twoColCharts">
-                <div className="flatSection">
-                  <h2 className="sectionHeading">HTTP Security Headers</h2>
-                  {audits.security ? audits.security.checks.map((c) => (
-                    <div key={c.id} className="flatListRow mono" style={{ fontSize: 13, overflowWrap: "anywhere", flexWrap: "wrap" }}>
-                      <span className="row gap">{c.pass ? <CheckCircle2 size={19} className="green" /> : <AlertCircle size={19} className="orange" />} {c.pass ? "Pass" : "Review"} · {c.label}</span>
-                      <span className="dim">{c.detail}</span>
+          {section === "security" && (() => {
+            const secChecks = audits.security?.checks || [];
+            const secPass = secChecks.filter((c) => c.pass).length;
+            const secReview = secChecks.filter((c) => !c.pass);
+            const secFindings = findings.filter((f) => f.category === "Security");
+            const headerHelp = {
+              csp: "Restricts where scripts, styles, and resources can load to reduce XSS risk.",
+              hsts: "Instructs browsers to enforce HTTPS on future visits.",
+              xfo: "Prevents framing attacks (clickjacking) via frame-ancestors or X-Frame-Options.",
+              xcto: "Forces browsers to respect declared MIME types using nosniff.",
+              ref: "Controls how much referrer URL information leaks on navigation.",
+              perm: "Restricts access to sensitive browser/device APIs.",
+              powered: "Avoids unnecessarily exposing backend framework signatures.",
+              cors: "Controls which cross-origin websites may read HTTP responses.",
+              transport: "Encrypts traffic in transit using HTTPS / TLS.",
+            };
+            const secTicks = secChecks.length
+              ? secChecks.map((c) => (c.pass ? "up" : "down"))
+              : Array(12).fill("idle");
+            return (
+              <div className="flow">
+                <div className="auditTop">
+                  <div>
+                    <div className="auditEyebrow">
+                      <span className="auditDot" /> SECURITY &amp; HEADERS
                     </div>
-                  )) : <p className="hint">Run website analysis to inspect response security headers.</p>}
+                    <h2>Security posture</h2>
+                    <p>Public HTTP response headers, TLS certificate health, and static repository review.</p>
+                  </div>
+                  {(project.url || code.files || repoInput) && (
+                    <button type="button" className="btn" disabled={Boolean(busy)} onClick={runAvailabilityAndSsl}>
+                      <Lock size={15} /> {busy ? "Checking…" : "Deep Security"}
+                    </button>
+                  )}
                 </div>
-                <div className="wingDetails">
-                  <h2>What needs attention?</h2>
-                  {audits.security?.checks.filter(c => !c.pass).map(c => <p key={c.id}><b>{c.label}</b> · {({
-                    csp:"Restrict where scripts can load from to limit unwanted code.",
-                    hsts:"Tell browsers to use HTTPS for future visits.",
-                    xfo:"Check frame restrictions to protect against clickjacking.",
-                    xcto:"Use nosniff so browsers respect declared content types.",
-                    ref:"Limit how much URL information travels with links.",
-                    perm:"Limit access to device capabilities.",
-                    powered:"Remove unnecessary framework identification.",
-                    cors:"Check which sites may read this response.",
-                    transport:"Use HTTPS to protect traffic in transit."
-                  })[c.id]} <a className="textLink" target="_blank" rel="noreferrer" href={"https://developer.mozilla.org/en-US/search?q="+encodeURIComponent(c.label)}>MDN ↗</a></p>)}
-                  {!audits.security && <p>Run the header check to see recommendations.</p>}
-                </div>
+
+                <EditorialStatStrip
+                  items={[
+                    {
+                      id: "sec-hdr",
+                      value: audits.security ? String(audits.security.score) : "—",
+                      unit: audits.security ? "%" : "",
+                      title: "Header checklist",
+                      subtitle: secChecks.length ? `${secPass}/${secChecks.length} checks passed` : "Not checked yet",
+                      chart: (
+                        <MiniDotMatrix
+                          filled={audits.security ? Math.round((audits.security.score / 100) * 24) : 0}
+                          total={24}
+                        />
+                      ),
+                    },
+                    {
+                      id: "sec-tls",
+                      value: sslInfo
+                        ? sslInfo.applicable === false
+                          ? "N/A"
+                          : sslInfo.valid
+                            ? String(sslInfo.daysRemaining ?? "OK")
+                            : "ERR"
+                        : "—",
+                      unit: sslInfo?.valid && sslInfo?.daysRemaining != null ? "d" : "",
+                      title: "TLS certificate",
+                      subtitle: sslInfo
+                        ? sslInfo.applicable === false
+                          ? "HTTP target (no TLS)"
+                          : sslInfo.valid
+                            ? "Valid certificate remaining"
+                            : "Invalid or unreachable"
+                        : "Awaiting TLS probe",
+                      chart: <MiniUptimeStrip ticks={secTicks} />,
+                    },
+                    {
+                      id: "sec-proto",
+                      value: sslInfo?.protocol || "—",
+                      unit: "",
+                      title: "Connection protocol",
+                      subtitle: "Negotiated transport cipher",
+                      chart: <Lock size={19} className={sslInfo?.protocol ? "green" : "dim"} />,
+                    },
+                    {
+                      id: "sec-find",
+                      value: String(secFindings.length),
+                      unit: "",
+                      title: "Security findings",
+                      subtitle: secReview.length ? `${secReview.length} header(s) to review` : "No header gaps flagged",
+                      chart: <MiniHistogram values={secFindings.length ? secFindings.map((_, i) => i + 1) : []} />,
+                    },
+                  ]}
+                />
+
+                <TintedBentoGrid
+                  cards={[
+                    {
+                      id: "sc-pass",
+                      tint: "green",
+                      icon: CheckCircle2,
+                      badge: "Passed",
+                      value: secChecks.length ? secPass : "—",
+                      label: "Passing headers",
+                      hint: secChecks.length ? `Out of ${secChecks.length} configured checks` : "Run Deep Security to inspect",
+                    },
+                    {
+                      id: "sc-rev",
+                      tint: secReview.length ? "amber" : "green",
+                      icon: AlertTriangle,
+                      badge: secReview.length ? "Review" : "Clean",
+                      value: secChecks.length ? secReview.length : "—",
+                      label: "Headers to review",
+                      hint: secReview.length ? "Missing or permissive directives" : "No missing headers detected",
+                    },
+                    {
+                      id: "sc-tls",
+                      tint: sslInfo?.valid ? "blue" : sslInfo?.error ? "red" : "violet",
+                      icon: ShieldCheck,
+                      badge: sslInfo?.valid ? "Valid" : sslInfo?.applicable === false ? "HTTP" : "Check",
+                      value: sslInfo?.valid ? "HTTPS" : sslInfo?.applicable === false ? "HTTP" : "—",
+                      label: "Transport security",
+                      hint: sslInfo?.protocol || "Run analysis to verify TLS",
+                    },
+                    {
+                      id: "sc-src",
+                      tint: "violet",
+                      icon: FolderCode,
+                      badge: code.files ? "Loaded" : "Empty",
+                      value: code.files || 0,
+                      label: "Source files reviewed",
+                      hint: `${code.middleware?.length || 0} middleware refs found`,
+                    },
+                  ]}
+                  feature={{
+                    tint: audits.security?.score >= 80 ? "green" : audits.security ? "amber" : "blue",
+                    icon: ShieldCheck,
+                    eyebrow: "Checklist ratio",
+                    value: audits.security ? `${audits.security.score}%` : "—",
+                    label: "HTTP Header Coverage",
+                    description: "Share of configured response header checks passed. Not a penetration test or full security certification.",
+                    actions: (
+                      <div style={{ width: "100%", marginTop: 4 }}>
+                        <HalfGaugeTicks
+                          percent={audits.security ? audits.security.score : null}
+                          label="Header checks"
+                          sublabel={secChecks.length ? `${secPass}/${secChecks.length} passed` : "Not run yet"}
+                          warnColor="#f59e0b"
+                        />
+                      </div>
+                    ),
+                  }}
+                />
+
+                <section className="auditPanel flow">
+                  <div className="auditPanelHead">
+                    <div>
+                      <h3>
+                        HTTP Security Headers{" "}
+                        <MetricInfo label="Header checklist">
+                          Share of configured HTTP header checks passed. This is not an overall security score.
+                        </MetricInfo>
+                      </h3>
+                      <p>Each response header check paired with measured evidence and plain-English guidance.</p>
+                    </div>
+                    <Globe size={19} />
+                  </div>
+                  {audits.security ? (
+                    <div className="secHeaderGrid">
+                      {secChecks.map((c) => (
+                        <div key={c.id} className={`tbCard tint-${c.pass ? "green" : "amber"} secHeaderCard`}>
+                          <div className="tbCardTop">
+                            <span className="row gap" style={{ gap: 7 }}>
+                              {c.pass ? <CheckCircle2 size={16} className="green" /> : <AlertCircle size={16} className="orange" />}
+                              <strong style={{ fontSize: 13 }}>{c.label}</strong>
+                            </span>
+                            <span className="tbBadge">{c.pass ? "Pass" : "Review"}</span>
+                          </div>
+                          <div className="mono dim" style={{ fontSize: 11.5, overflowWrap: "anywhere" }}>{c.detail}</div>
+                          {headerHelp[c.id] && <p className="secHeaderDesc">{headerHelp[c.id]}</p>}
+                          <a
+                            className="textLink mono"
+                            style={{ fontSize: 11, marginTop: "auto" }}
+                            target="_blank"
+                            rel="noreferrer"
+                            href={"https://developer.mozilla.org/en-US/search?q=" + encodeURIComponent(c.label)}
+                          >
+                            MDN Docs <ExternalLink size={10} />
+                          </a>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="auditEmpty">Run website analysis or Deep Security to inspect live response headers.</p>
+                  )}
+                </section>
+
+                <SourceReview code={code} treeFiles={explorerFiles} openFile={openFileInEditor} />
               </div>
-            </div>
-          )}
+            );
+          })()}
 
           {/* 6. TRAFFIC TESTING */}
           {section === "traffic-testing" && <section className="flatEmpty"><h1>404 · Coming soon</h1><p>Traffic testing is paused.</p></section>}
