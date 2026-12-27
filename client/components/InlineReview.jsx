@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { Loader2, ArrowUpRight } from "lucide-react";
+import { Loader2, ArrowUpRight, Pencil } from "lucide-react";
 import { api } from "../lib/api.mjs";
 
 export default function InlineReview({
@@ -34,6 +34,20 @@ export default function InlineReview({
     return () => window.removeEventListener("keydown", onKey);
   }, [open, onClose, pending]);
 
+  function focusPrompt() {
+    const el = promptRef.current;
+    if (!el) return;
+    el.focus();
+    try {
+      const range = document.createRange();
+      const sel = window.getSelection();
+      range.selectNodeContents(el);
+      range.collapse(false);
+      sel.removeAllRanges();
+      sel.addRange(range);
+    } catch {}
+  }
+
   async function review() {
     const trimmed = question.trim();
     if (!trimmed || pending) return;
@@ -64,7 +78,7 @@ export default function InlineReview({
       aria-label={`${category} AI review`}
     >
       <div className="wingAiCardHead">
-        <span className="wingAiCardEyebrow">Wing AI · {category} Review</span>
+        <span className="wingAiCardEyebrow">Wing AI · {category}</span>
         {!initiallyOpen && (
           <button
             type="button"
@@ -80,29 +94,41 @@ export default function InlineReview({
 
       {open && (
         <div className="wingAiCardBody">
-          <div
-            ref={promptRef}
-            className="wingAiInlinePrompt"
-            role="textbox"
-            aria-multiline="true"
-            aria-label="Editable review prompt"
-            contentEditable={!pending}
-            suppressContentEditableWarning
-            data-placeholder="Write or refine what you want Wing AI to review…"
-            onInput={(e) => setQuestion(e.currentTarget.textContent || "")}
-            onPaste={(e) => {
-              e.preventDefault();
-              const text = e.clipboardData.getData("text/plain");
-              document.execCommand("insertText", false, text);
-            }}
-            onKeyDown={(e) => {
-              if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+          <div className="wingAiPromptRow">
+            <div
+              ref={promptRef}
+              className="wingAiInlinePrompt"
+              role="textbox"
+              aria-multiline="true"
+              aria-label="Editable review prompt"
+              contentEditable={!pending}
+              suppressContentEditableWarning
+              data-placeholder="Ask anything about this page or response…"
+              onInput={(e) => setQuestion(e.currentTarget.textContent || "")}
+              onPaste={(e) => {
                 e.preventDefault();
-                review();
-              }
-            }}
-          >
-            {suggestion || ""}
+                const text = e.clipboardData.getData("text/plain");
+                document.execCommand("insertText", false, text);
+              }}
+              onKeyDown={(e) => {
+                if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                  e.preventDefault();
+                  review();
+                }
+              }}
+            >
+              {suggestion || ""}
+            </div>
+            <button
+              type="button"
+              className="wingAiEditBtn"
+              title="Edit prompt"
+              aria-label="Edit prompt"
+              onClick={focusPrompt}
+              disabled={pending}
+            >
+              <Pencil size={13} />
+            </button>
           </div>
 
           <div className="wingAiCardActions">

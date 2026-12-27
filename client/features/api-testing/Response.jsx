@@ -1,5 +1,6 @@
 "use client";
 import { createElement, useEffect, useMemo, useState } from "react";
+import dynamic from "next/dynamic";
 import {
   useReactTable,
   getCoreRowModel,
@@ -116,33 +117,82 @@ function present(reply, format) {
   }
 }
 
-export function Code({ text, format, wrap = false, query = "" }) {
-  const language = { HTML: "xml", BSON: "json" }[format] || format.toLowerCase();
-  const lines = useMemo(() => {
-    const color = hljs.getLanguage(language) && text.length <= 65536;
+const CodeMirror = dynamic(() => import("@uiw/react-codemirror"), {
+  ssr: false,
+  loading: () => <div className="labEmptyState">Loading editor…</div>,
+});
+import { json as cmJson } from "@codemirror/lang-json";
+import { html as cmHtml } from "@codemirror/lang-html";
+import { javascript as cmJs } from "@codemirror/lang-javascript";
+import { markdown as cmMd } from "@codemirror/lang-markdown";
+import { css as cmCss } from "@codemirror/lang-css";
+import { python as cmPy } from "@codemirror/lang-python";
+
+export function Code({ text, format, wrap = true, query = "" }) {
+  const f = String(format || "").toLowerCase();
+  const displayText = useMemo(() => {
+    if (!query) return text;
     return text
       .split("\n")
-      .map((value, i) => ({ value, i }))
-      .filter((l) => !query || l.value.toLowerCase().includes(query.toLowerCase()))
-      .slice(0, 2000)
-      .map((l) => ({
-        ...l,
-        html:
-          color && l.value.length < 4096
-            ? hljs.highlight(l.value, { language, ignoreIllegals: true }).value
-            : null,
-      }));
-  }, [text, language, query]);
+      .filter((line) => line.toLowerCase().includes(query.toLowerCase()))
+      .join("\n");
+  }, [text, query]);
+
+  const extensions = useMemo(() => {
+    const ext = [];
+    if (f === "json" || f === "bson") ext.push(cmJson());
+    else if (f === "html" || f === "xml") ext.push(cmHtml());
+    else if (f === "javascript" || f === "js" || f === "ts" || f === "jsx" || f === "mjs") ext.push(cmJs({ jsx: true }));
+    else if (f === "markdown" || f === "md") ext.push(cmMd());
+    else if (f === "css") ext.push(cmCss());
+    else if (f === "python" || f === "py") ext.push(cmPy());
+    return ext;
+  }, [f]);
+
+  if (!displayText && query) {
+    return (
+      <div className="labEmptyState">
+        <strong>No matching lines</strong>
+        <p>No lines matched “{query}”.</p>
+      </div>
+    );
+  }
+
+  // Use CodeMirror for colorful, searchable, line-numbered code display when <= 250 KiB
+  if (displayText.length <= 256000) {
+    return (
+      <div className={"labCodeMirrorWrap " + (wrap ? "is-wrapped" : "")}>
+        <CodeMirror
+          value={displayText}
+          editable={false}
+          readOnly
+          theme="dark"
+          extensions={extensions}
+          basicSetup={{
+            lineNumbers: true,
+            foldGutter: true,
+            highlightActiveLine: false,
+            searchKeymap: true,
+          }}
+        />
+      </div>
+    );
+  }
+
+  const language = { HTML: "xml", BSON: "json" }[format] || f;
+  const lines = text
+    .split("\n")
+    .slice(0, 2000)
+    .map((value, i) => ({ value, i }));
   return (
     <div className={"labCode" + (wrap ? " wrapped" : "")}>
-      {!lines.length && <p>No matching lines</p>}
       {lines.map((l) => (
         <div key={l.i}>
           <span>{l.i + 1}</span>
-          {l.html === null ? <code>{l.value}</code> : <code dangerouslySetInnerHTML={{ __html: l.html }} />}
+          <code>{l.value}</code>
         </div>
       ))}
-      {lines.length === 2000 && <small>First 2,000 matching lines. Use Copy for the full preview.</small>}
+      <small>Large response truncated to 2,000 lines for display ({language}). Use Copy or Download.</small>
     </div>
   );
 }
@@ -464,7 +514,7 @@ export default function Response({ reply, results, history, notify }) {
   const initial = reply.encoding === "base64" && !reply.raw ? "Hex" : detectFormat(reply.contentType, reply.body);
   const [format, setFormat] = useState(initial);
   const [view, setView] = useState("Body");
-  const [wrap, setWrap] = useState(false);
+  const [wrap, setWrap] = useState(true);
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState(false);
   const [showRedirect, setShowRedirect] = useState(Boolean(reply.redirect));

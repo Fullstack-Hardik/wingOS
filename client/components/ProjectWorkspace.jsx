@@ -628,7 +628,26 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
           <span className={"envBadge " + (project.envType || "local")}>{project.envType || "local"}</span>
           {/^https?:\/\//i.test(project.url||"") && <a className="icon" href={project.url} title="Open website in browser" aria-label="Open website in browser" target="_blank" rel="noopener noreferrer"><Globe size={15}/></a>}
           <button className="icon" title="Project information" aria-expanded={showInfo} onClick={()=>setShowInfo(!showInfo)}><Info size={15}/></button>
-          {showInfo && <div className="auditPanel projectPopup"><strong>{project.name}</strong><small>{project.repo||"No repository"} · {explorerFiles.length} files</small><button className="btn small secondary" onClick={()=>setShowInfo(false)}>Close</button></div>}
+          {showInfo && (
+            <div className="auditPanel projectPopup" role="dialog" aria-label="Project details">
+              <div className="row spread gap">
+                <strong>{project.name}</strong>
+                <span className={"envBadge " + (project.envType || "local")}>{project.envType || "local"}</span>
+              </div>
+              <div className="projectPopupGrid">
+                <div><span>URL</span><small>{project.url || "None attached"}</small></div>
+                <div><span>Repository</span><small>{project.repo || "None linked"}</small></div>
+                <div><span>Files</span><small>{explorerFiles.length}</small></div>
+                <div><span>Routes</span><small>{(code.routes || []).length}</small></div>
+                <div><span>Packages</span><small>{(code.packages || []).length}</small></div>
+                <div><span>Reports</span><small>{savedReports.length}</small></div>
+              </div>
+              <div className="row gap wrap">
+                <button type="button" className="btn small secondary" onClick={() => { setShowInfo(false); setSection("source-mindmap"); }}>Open Source</button>
+                <button type="button" className="btn small secondary" onClick={() => setShowInfo(false)}>Close</button>
+              </div>
+            </div>
+          )}
         </div>
         {section==="api-testing"&&<div id="labHeader"/>}
         <div className="row gap push">

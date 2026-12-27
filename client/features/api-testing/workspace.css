@@ -1301,14 +1301,126 @@
   content: attr(data-placeholder);
   color: rgba(244, 244, 245, 0.45);
 }
+.wingAiPromptRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.wingAiPromptRow .wingAiInlinePrompt {
+  flex: 1;
+  min-width: 0;
+}
+.wingAiEditBtn {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(244, 244, 245, 0.72);
+  cursor: pointer;
+  transition: color 150ms ease, border-color 150ms ease, background 150ms ease;
+}
+.wingAiEditBtn:hover:not(:disabled) {
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.12);
+}
 .wingAiCardActions {
   display: flex;
-  justify-content: flex-end;
+  justify-content: center;
+  margin-top: 2px;
 }
 .wingAiAskBtn {
-  min-height: 38px !important;
-  padding: 0 20px !important;
-  font-size: 13px !important;
+  min-height: 40px !important;
+  padding: 0 28px !important;
+  font-size: 13.5px !important;
+  border-radius: 999px !important;
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), filter 180ms ease, box-shadow 220ms ease !important;
+}
+.wingAiAskBtn:hover:not(:disabled) {
+  filter: brightness(1.26) !important;
+  transform: translateY(-1.5px) !important;
+  background:
+    radial-gradient(circle at 22% 85%, rgba(249, 115, 22, 0.78), transparent 60%),
+    radial-gradient(rgba(255, 190, 140, 0.38) 1px, transparent 1.1px),
+    #24130a !important;
+  box-shadow:
+    inset 1.5px -2px 0 -0.5px rgba(255, 240, 224, 0.95),
+    0 12px 34px -6px rgba(249, 115, 22, 0.72) !important;
+}
+
+/* CodeMirror inside Response & File viewer */
+.labCodeMirrorWrap {
+  height: 100%;
+  min-height: 220px;
+  font-size: 12.5px;
+}
+.labCodeMirrorWrap .cm-editor {
+  height: 100%;
+  background: transparent;
+}
+.labCodeMirrorWrap .cm-scroller {
+  font-family: var(--mono);
+  line-height: 1.65;
+}
+.labCodeMirrorWrap.is-wrapped .cm-content {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* Thin silver shimmer focus border (replaces harsh orange outline on API inputs) */
+.labDesk :is(input, select, textarea):focus,
+.labDesk :is(input, select, textarea):focus-visible {
+  outline: none !important;
+  border-color: rgba(244, 244, 245, 0.55) !important;
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.2),
+    0 0 12px -4px rgba(255, 255, 255, 0.35);
+}
+.labFilter:focus-within {
+  border-color: rgba(244, 244, 245, 0.55);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.16);
+}
+.labFilter input:focus,
+.labFilter input:focus-visible {
+  box-shadow: none !important;
+  border-color: transparent !important;
+}
+
+/* Project Info Popup Details Grid */
+.projectPopup {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  min-width: 280px;
+}
+.projectPopupGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 14px;
+}
+.projectPopupGrid div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.projectPopupGrid span {
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.projectPopupGrid small {
+  font-size: 12px;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .wingAiCardAnswer {
   padding: 12px 13px;

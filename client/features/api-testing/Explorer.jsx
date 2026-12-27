@@ -10,6 +10,9 @@ import {
   Search,
   ChevronRight,
   ChevronDown,
+  Waypoints,
+  Bookmark,
+  Clock,
 } from "lucide-react";
 import { treeFor } from "./model.mjs";
 
@@ -92,7 +95,12 @@ export default function Explorer({ files, apis, openFile, load, busy, children, 
   return (
     <aside className="labSide">
       <div className="labTabs">
-        {["APIs", "Files", "Saved", "History"].map((label) => (
+        {[
+          ["APIs", Waypoints],
+          ["Files", FolderOpen],
+          ["Saved", Bookmark],
+          ["History", Clock],
+        ].map(([label, Icon]) => (
           <button
             key={label}
             disabled={running}
@@ -102,7 +110,8 @@ export default function Explorer({ files, apis, openFile, load, busy, children, 
               setQuery("");
             }}
           >
-            {label}
+            <Icon size={13} />
+            <span>{label}</span>
           </button>
         ))}
       </div>
