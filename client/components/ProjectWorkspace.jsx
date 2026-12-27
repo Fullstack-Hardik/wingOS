@@ -39,6 +39,7 @@ import {
   Globe,
   Activity,
   FileSearch,
+  MonitorSmartphone,
 } from "lucide-react";
 
 import { useTheme } from "./ThemeProvider";
@@ -67,8 +68,7 @@ import { buildCategorizedRecommendations, RECOMMENDATION_CATEGORIES } from "../l
 import { downloadProjectPdf } from "../lib/project-pdf.mjs";
 import { fromFolder } from "../lib/source.mjs";
 import { AuditMetrics, TechnologyInventory } from "./AuditDashboard";
-import MediaGallery from "./MediaGallery";
-import SeoContentPage from "./SeoContentPage";
+import WebPreviewPage from "./WebPreviewPage";
 import { toNetworkRows } from "../lib/network-evidence.mjs";
 
 const CodeViewer = dynamic(() => import("./CodeViewer"), {
@@ -92,7 +92,7 @@ export const PROJECT_SECTIONS = [
   { id: "devtools", label: "Website DevTools", icon: TerminalSquare, group: "Inspect" },
   { id: "api-testing", label: "API Testing", icon: Send, group: "Inspect" },
   { id: "performance", label: "Metrics & SEO", icon: Gauge, group: "Inspect" },
-  { id: "seo-content", label: "SEO & Content", icon: FileSearch, group: "Inspect" },
+  { id: "web-preview", label: "WebPreview", icon: MonitorSmartphone, group: "Inspect" },
   { id: "security", label: "Security", icon: ShieldCheck, group: "Analyze" },
   { id: "traffic-testing", label: "Traffic Testing", icon: Users, group: "Analyze" },
   { id: "monitoring-sdk", label: "Monitoring SDK", icon: PlugZap, group: "Analyze" },
@@ -966,23 +966,52 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
             />
           )}
 
-          {section === "performance" && (
-            <div className="flow">
-              <MetricsLab audit={lhAudit} device={device} setDevice={setDevice}
-                disabled={!!busy || !project.url} busy={!!busy} runAnalysis={runMetrics}
-                page={page} seo={seo} security={audits.security} ssl={sslInfo} />
-              <MediaGallery
-                network={devNetwork}
-                repoFiles={explorerFiles}
-                deepImages={deep?.images || null}
-                onOpenRepoFile={(p) => openFileInEditor(p)}
-              />
-            </div>
-          )}
+          {section === "performance" && (() => {
+            const imgRows = devNetwork.filter((r) => /^image\//i.test(r.mimeType || "") || /\.(png|jpe?g|webp|gif|svg|avif|ico|bmp)(\?.*)?$/i.test(r.url || ""));
+            const repoImgCount = explorerFiles.filter((f) => /\.(png|jpe?g|webp|gif|svg|avif|ico|bmp)$/i.test(f.path || "")).length;
+            const repoPdfCount = explorerFiles.filter((f) => /\.pdf$/i.test(f.path || "")).length;
+            const imgBytes = imgRows.reduce((n, r) => n + (Number(r.transferSize ?? r.bytes) || 0), 0);
+            return (
+              <div className="flow">
+                <MetricsLab audit={lhAudit} device={device} setDevice={setDevice}
+                  disabled={!!busy || !project.url} busy={!!busy} runAnalysis={runMetrics}
+                  page={page} seo={seo} security={audits.security} ssl={sslInfo} />
+                <section className="auditPanel flow">
+                  <div className="auditPanelHead wrap gap">
+                    <div>
+                      <h3>Image &amp; Media Asset Summary</h3>
+                      <p>Counts and transfer details only. Open <strong>WebPreview</strong> to browse thumbnails, routes, and download assets.</p>
+                    </div>
+                    <button type="button" className="btn small secondary" onClick={() => setSection("web-preview")}>
+                      <MonitorSmartphone size={14} /> Open WebPreview
+                    </button>
+                  </div>
+                  <div className="seoContentKpis">
+                    <div className="tbCard tint-blue labOvCard">
+                      <div className="tbLabel">Live image requests</div>
+                      <div className="tbMetric">{imgRows.length}</div>
+                    </div>
+                    <div className="tbCard tint-copper labOvCard">
+                      <div className="tbLabel">Measured image bytes</div>
+                      <div className="tbMetric">{imgBytes ? `${(imgBytes / 1024).toFixed(1)} KB` : "—"}</div>
+                    </div>
+                    <div className="tbCard tint-violet labOvCard">
+                      <div className="tbLabel">Repo image files</div>
+                      <div className="tbMetric">{repoImgCount}</div>
+                    </div>
+                    <div className="tbCard tint-amber labOvCard">
+                      <div className="tbLabel">Repo PDF files</div>
+                      <div className="tbMetric">{repoPdfCount}</div>
+                    </div>
+                  </div>
+                </section>
+              </div>
+            );
+          })()}
 
           {/* 5. SECURITY */}
-          {section === "seo-content" && (
-            <SeoContentPage project={project} />
+          {section === "web-preview" && (
+            <WebPreviewPage project={project} page={page} code={code} />
           )}
 
           {section === "security" && (() => {
