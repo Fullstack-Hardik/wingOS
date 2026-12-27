@@ -1,8 +1,10 @@
+import { executeServerApiRequest, withSlot } from "./api-runner.mjs";
 import { readReport } from "./lighthouse-reports.mjs";
 import { createServer } from "node:http";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
+  local,
   database,
   origin,
   ready,
@@ -15,7 +17,6 @@ import {
 } from "./db.mjs";
 import {
   analyzeUrlServer,
-  executeServerApiRequest,
   fetchRealtimeNews,
   callRapidApiPostman,
   repoSlug,
@@ -225,8 +226,13 @@ function getRequestOrigin(req) {
   return origin;
 }
 
+const sdkSource = buildMonitoringSdkSource();
+const sdkTag = '"' + createHash("sha256").update(sdkSource).digest("hex") + '"';
 const server = createServer(async (req, res) => {
   const reqStart = performance.now();
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Referrer-Policy", "no-referrer");
+  res.setHeader("X-Permitted-Cross-Domain-Policies", "none");
   applyCors(req, res);
 
   if (req.method === "OPTIONS") {
@@ -290,13 +296,14 @@ const server = createServer(async (req, res) => {
 
   // Lightweight Authorized Monitoring SDK
   if (path === "sdk/wingos-sdk.js" && method === "GET") {
-    res.writeHead(200, {
-      "Content-Type": "application/javascript; charset=utf-8",
+    const fresh = req.headers["if-none-match"] === sdkTag;
+    res.writeHead(fresh ? 304 : 200, {
+      "ETag": sdkTag,
       "Cache-Control": "public, max-age=300",
-      "X-Content-Type-Options": "nosniff",
+      "Content-Type": "application/javascript; charset=utf-8",
       "Access-Control-Allow-Origin": "*",
     });
-    res.end(buildMonitoringSdkSource());
+    res.end(fresh ? undefined : sdkSource);
     return;
   }
 
@@ -784,19 +791,22 @@ const server = createServer(async (req, res) => {
         headers:z.record(z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/),z.string().max(4096).regex(/^[^\r\n]*$/)).optional(),
         body:z.string().max(60000).optional()}).strict().safeParse(body);
       if (!valid.success) return fail("Check method, URL, headers and body.");
+      const controller = new AbortController();
+      const cancel = () => controller.abort();
+      res.once("close", cancel);
       try {
-        return sendJson(
-          res,
-          await executeServerApiRequest({
-            url: apiTarget(body?.url),
-            method: body?.method,
-            headers: body?.headers,
-            body: body?.body,
-          }),
-        );
+        const result = await withSlot(owner, () => executeServerApiRequest(
+          { ...valid.data, url: apiTarget(valid.data.url) },
+          { local, signal: controller.signal },
+        ));
+        if (!res.destroyed) return sendJson(res, result);
       } catch (e) {
-        return fail(e.message || "Proxy request failed.", 400);
+        if (e.status === 429) res.setHeader("Retry-After", "2");
+        if (!res.destroyed) return fail(e.message || "Proxy request failed.", e.status || 400);
+      } finally {
+        res.off("close", cancel);
       }
+      return;
     }
 
     // Built-in HTML SEO & Security Headers Audit
