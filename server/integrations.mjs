@@ -92,60 +92,6 @@ export async function analyzeUrlServer(rawUrl) {
 }
 
 /**
- * Server-side API request runner (bypasses browser CORS limits, SSRF-guarded).
- */
-export async function executeServerApiRequest({ url, method = "GET", headers = {}, body }) {
-  const safe = await validateOutboundUrl(url, { allowLoopback: local });
-  const allowedMethod = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"].includes(
-    String(method).toUpperCase(),
-  )
-    ? String(method).toUpperCase()
-    : "GET";
-  const safeHeaders = {};
-  for (const [k, v] of Object.entries(headers || {})) {
-    const key = String(k).trim().toLowerCase();
-    if (!key || ["host", "connection", "content-length", "cookie"].includes(key)) continue;
-    safeHeaders[k.trim()] = String(v).slice(0, 1000);
-  }
-  const init = {
-    method: allowedMethod,
-    headers: safeHeaders,
-    redirect: "manual",
-    signal: AbortSignal.timeout(15000),
-  };
-  if (body !== undefined && body !== "" && !["GET", "HEAD"].includes(allowedMethod)) {
-    init.body = typeof body === "string" ? body : JSON.stringify(body);
-    if (!Object.keys(safeHeaders).some((k) => k.toLowerCase() === "content-type")) {
-      init.headers["Content-Type"] = "application/json";
-    }
-  }
-  const start = performance.now();
-  const res = await fetch(safe.href, init);
-  const ms = Math.round(performance.now() - start);
-  const contentType = res.headers.get("content-type") || "";
-  const respHeaders = {};
-  for (const [k, v] of res.headers.entries()) {
-    if (k.toLowerCase() === "set-cookie") continue;
-    respHeaders[k] = v.slice(0, 400);
-  }
-  const isText = /text\/|json|xml|javascript|svg/i.test(contentType);
-  const preview = isText
-    ? await readLimitedText(res, 65536)
-    : { text: "Binary or non-text body omitted (" + (contentType || "unknown") + ").", limited: false };
-  if (!isText && res.body) await res.body.cancel().catch(() => {});
-  return {
-    url: safe.href,
-    method: allowedMethod,
-    status: res.status,
-    ms,
-    contentType,
-    headers: respHeaders,
-    body: preview.text,
-    limited: preview.limited,
-  };
-}
-
-/**
  * RapidAPI Real-Time News Data API — fetches daily/random World & Tech news for AI context.
  */
 const DEFAULT_TOPICS = ["technology", "software engineering", "world tech news", "cybersecurity", "AI"];
