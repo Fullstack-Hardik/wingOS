@@ -1,5 +1,5 @@
 "use client";
-import { createElement, useMemo, useState } from "react";
+import { createElement, useEffect, useMemo, useState } from "react";
 import {
   useReactTable,
   getCoreRowModel,
@@ -467,11 +467,27 @@ export default function Response({ reply, results, history, notify }) {
   const [wrap, setWrap] = useState(false);
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState(false);
+  const [showRedirect, setShowRedirect] = useState(Boolean(reply.redirect));
   const { text, data, error } = useMemo(() => present(reply, format), [reply, format]);
   const visual = ["Table", "Line chart", "Bar graph", "Latency"].includes(view);
   const header = view === "Headers";
+  const isPreview = view === "Preview";
   const displayed = header ? JSON.stringify(reply.headers, null, 2) : text;
   const passedCount = results.filter((a) => a.pass).length;
+  const headerCount = Object.keys(reply.headers || {}).length;
+  const serverName = reply.headers?.server || reply.headers?.["x-powered-by"] || "";
+  const formattedSize = reply.omitted
+    ? "Omitted"
+    : reply.bytes >= 1024
+      ? `${(reply.bytes / 1024).toFixed(1)} KB`
+      : `${reply.bytes} B`;
+
+  useEffect(() => {
+    setShowRedirect(Boolean(reply.redirect));
+    if (!reply.redirect?.followed) return;
+    const t = setTimeout(() => setShowRedirect(false), 4200);
+    return () => clearTimeout(t);
+  }, [reply.url, reply.status, reply.redirect]);
 
   function download() {
     const link = document.createElement("a");
@@ -482,8 +498,8 @@ export default function Response({ reply, results, history, notify }) {
   }
 
   return (
-    <section className="labResult">
-      {reply.redirect && (
+    <section className={"labResult " + (isPreview ? "is-preview" : "")}>
+      {reply.redirect && showRedirect && (
         <div
           className={"labRedirectBanner " + (reply.redirect.followed ? "is-followed" : "")}
           role="status"
@@ -503,17 +519,26 @@ export default function Response({ reply, results, history, notify }) {
                 : " · Enable Follow Redirects in Settings to follow automatically."}
             </span>
           </div>
+          <button
+            type="button"
+            className="labBannerClose"
+            aria-label="Dismiss redirect notice"
+            onClick={() => setShowRedirect(false)}
+          >
+            ×
+          </button>
         </div>
       )}
 
-      <div className="labTabs">
+      <div className="labTabs labResultTabs">
         {["Body", "Headers", "Tests"].map((t) => (
           <button
             key={t}
-            aria-pressed={t === view || (t === "Body" && (visual || view === "Preview"))}
+            aria-pressed={t === view || (t === "Body" && (visual || isPreview))}
             onClick={() => setView(t)}
           >
             {t}
+            {t === "Headers" && headerCount > 0 && <small>{headerCount}</small>}
             {t === "Tests" && results.length > 0 && (
               <small className={passedCount === results.length ? "labGood" : "labBad"}>
                 {passedCount}/{results.length}
@@ -526,7 +551,12 @@ export default function Response({ reply, results, history, notify }) {
             HTTP {reply.status}
           </b>
           <span>{reply.ms} ms</span>
-          <span>{reply.omitted ? "Omitted" : reply.bytes + " B"}</span>
+          <span>{formattedSize}</span>
+          {!isPreview && reply.contentType && (
+            <span className="labStatMime">{reply.contentType.split(";")[0]}</span>
+          )}
+          {!isPreview && serverName && <span className="labStatMeta">{serverName}</span>}
+          {!isPreview && /^https:/i.test(reply.url || "") && <span className="labStatMeta">TLS</span>}
         </div>
       </div>
 

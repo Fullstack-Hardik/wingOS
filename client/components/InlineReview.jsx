@@ -107,20 +107,22 @@ export default function InlineReview({
 
           <div className="wingAiCardActions">
             <button
-              className="btn small wingAiAskBtn"
+              className="dpGlowBtn wingAiAskBtn"
               type="button"
               disabled={pending || !question.trim()}
               onClick={review}
             >
-              {pending ? (
-                <>
-                  <Loader2 size={13} className="spin" /> Reviewing…
-                </>
-              ) : (
-                <>
-                  Ask Wing AI <ArrowUpRight size={13} />
-                </>
-              )}
+              <span className="dpGlowBtnText">
+                {pending ? (
+                  <>
+                    <Loader2 size={14} className="spin" /> Reviewing…
+                  </>
+                ) : (
+                  <>
+                    Ask AI <ArrowUpRight size={14} />
+                  </>
+                )}
+              </span>
             </button>
           </div>
 
