@@ -610,6 +610,41 @@ export default function Response({ reply, results, history, notify }) {
         </div>
       </div>
 
+      {!isPreview && (
+        <div
+          className={
+            "labOutcomeBar " +
+            (reply.status >= 400 ? "is-err" : reply.status >= 300 ? "is-warn" : "is-ok")
+          }
+          role="status"
+        >
+          {reply.status >= 400 ? (
+            <XCircle size={14} />
+          ) : reply.status >= 300 ? (
+            <AlertCircle size={14} />
+          ) : (
+            <CheckCircle2 size={14} />
+          )}
+          <span>
+            <strong>
+              {reply.status >= 500
+                ? "Server error"
+                : reply.status >= 400
+                  ? "Client error"
+                  : reply.status >= 300
+                    ? "Redirect response"
+                    : "Success"}
+            </strong>{" "}
+            — HTTP {reply.status} {format} ({formattedSize}) in {reply.ms} ms
+            {results.length > 0
+              ? ` · ${passedCount}/${results.length} checks passed`
+              : ""}
+            {reply.redirect?.followed ? " · Redirect followed automatically" : ""}
+            {" · Synced to Overview."}
+          </span>
+        </div>
+      )}
+
       {view !== "Tests" && (
         <div className="labTools">
           {!header && (

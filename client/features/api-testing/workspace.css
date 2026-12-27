@@ -1422,6 +1422,28 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* Human-readable Response Outcome / Conclusion Bar */
+.labOutcomeBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  font-size: 12px;
+  line-height: 1.4;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--tile) 80%, transparent);
+  color: var(--ink);
+}
+.labOutcomeBar svg {
+  flex: none;
+}
+.labOutcomeBar.is-ok svg { color: #34d399; }
+.labOutcomeBar.is-warn svg { color: #fbbf24; }
+.labOutcomeBar.is-err svg { color: #f87171; }
+.labOutcomeBar.is-ok { background: rgba(16, 185, 129, 0.08); }
+.labOutcomeBar.is-warn { background: rgba(245, 158, 11, 0.09); }
+.labOutcomeBar.is-err { background: rgba(239, 68, 68, 0.1); }
 .wingAiCardAnswer {
   padding: 12px 13px;
   border-radius: 11px;

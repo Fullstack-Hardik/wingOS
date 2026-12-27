@@ -209,7 +209,7 @@ function RequestWorkspace({
   const STORE_HIST = "wingos_api_history_v2:" + projectId;
   const [method, setMethod] = useState("GET");
   const [url, setUrl] = useState(projectUrl || "");
-  const isLocalUrl = (val) => /^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(String(val || "").trim());
+  const isLocalUrl = (val) => /^(https?:\/\/)?(localhost|127\.0\.0\.1)(:|\/|$)/i.test(String(val || "").trim());
   const mode = isLocalUrl(url) ? "browser" : "server";
   const [reqTab, setReqTab] = useState("params"); // params | headers | auth | body | assert | env
   useEffect(() => {
@@ -484,16 +484,24 @@ function RequestWorkspace({
           });
         } catch {}
       }
+      const attemptedLocal = isLocalUrl(resolvedUrl);
+      const isHttpsApp = typeof location !== "undefined" && location.protocol === "https:";
       setError(
         controller.signal.aborted
           ? "Request cancelled."
           : err.name === "TimeoutError"
-            ? "Request timed out. Check the server or increase the timeout."
-            : mode === "browser" && err instanceof TypeError
-              ? "Browser could not complete the request. Check the address, TLS, redirects and CORS for " +
+            ? "Request timed out. Check that the server is running or increase Timeout in Settings."
+            : err instanceof TypeError && attemptedLocal && isHttpsApp
+              ? "Cannot reach localhost from an HTTPS site (" +
                 location.origin +
-                ". For hosted APIs try WingOS. Verify the previous result before resending."
-              : err.message || "Request failed.",
+                "). Check: (1) local server is running, (2) CORS allows " +
+                location.origin +
+                " and Private Network Access is enabled — or open WingOS locally (http://localhost:3000) / use an HTTPS tunnel."
+              : mode === "browser" && err instanceof TypeError
+                ? "Browser could not complete the request. Verify the local server is running and allows CORS for " +
+                  location.origin +
+                  "."
+                : err.message || "Request failed.",
       );
     } finally {
       current.current = null;
