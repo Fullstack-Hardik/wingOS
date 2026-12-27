@@ -90,3 +90,43 @@ test("path parameters are encoded and response scripts are limited to known inst
   assert.equal(parseChecks("status 200\nms_below 1500\nexists items.0.id").length, 3);
   assert.throws(() => parseChecks("unknown()"));
 });
+
+test("route index resolves nested ES and CommonJS mounts, multiline paths and chained handlers", async () => {
+  const { fromFolder } = await import("../../client/lib/source.mjs");
+  const files = {
+    "app.js": "import v1 from " + JSON.stringify("./api") + "; app.use('/v1', v1);",
+    "api/index.js": "const users = require('./users'); router.use('/users', users);",
+    "api/users.ts":
+      "const users = Router(); users.route('/:id').get(find).delete(remove); users.post(\n'/new',add);",
+    "app/api/status/route.ts": "export async function GET(){}",
+  };
+  const scan = await fromFolder(
+    Object.entries(files).map(([file, text]) => ({
+      webkitRelativePath: "project/" + file,
+      size: text.length,
+      text: async () => text,
+    })),
+  );
+  assert.deepEqual(scan.routes.map((r) => r.method + " " + r.path).sort(), [
+    "DELETE /v1/users/:id",
+    "GET /api/status",
+    "GET /v1/users/:id",
+    "POST /v1/users/new",
+  ]);
+});
+
+test("snapshot reports observed page data and excludes active content and arbitrary external assets", async () => {
+  const { inspectHtml, nextCheck } = await import("../../client/features/api-testing/diagnostics.mjs");
+  const page = inspectHtml(
+    '<title>Shop</title><meta http-equiv="refresh" content="1"><h1>Store</h1><script>bad()</script><img src="/product.png" onload="bad()"><img alt="" src="https://other.test/x"><iframe src="/track"></iframe>',
+    "https://shop.test/catalog",
+  );
+  assert.equal(page.title, "Shop");
+  assert.equal(page.heading, "Store");
+  assert.equal(page.missingAlt, 1);
+  assert.equal(page.scripts, 1);
+  assert.match(page.html, /https:\/\/shop.test\/product.png/);
+  assert.doesNotMatch(page.html, /other.test|onload|iframe|refresh|bad\(/i);
+  assert.match(nextCheck(401), /token/);
+  assert.match(nextCheck(429), /Retry-After/);
+});

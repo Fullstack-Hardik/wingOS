@@ -1,4 +1,5 @@
 "use client";
+import ProjectActivity,{scopeFor} from "./ProjectActivity";
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import dynamic from "next/dynamic";
 import {
@@ -133,10 +134,11 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
   const harRef = useRef(null);
   const folderRef = useRef(null);
 
+  const scope=scopeFor(user,project);
   const initial = useMemo(() => {
-    const saved = project.localOnly ? null : loadState(project.id);
+    const saved = project.localOnly ? null : loadState(scope);
     return saved?.target === project.url ? saved : null;
-  }, [project.id, project.localOnly, project.url]);
+  }, [scope, project.localOnly, project.url]);
   const defaultTab =
     project.tab === "Source Code" ? "source-mindmap" : project.url ? "overview" : project.repo || project.initialCode ? "source-mindmap" : "overview";
 
@@ -184,7 +186,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
   // Source & Mindmap state
   const [sourceSubTab, setSourceSubTab] = useState("mindmap");
   const [branches, setBranches] = useState([]);
-  const [activeBranch, setActiveBranch] = useState("HEAD");
+  const [activeBranch, setActiveBranch] = useState(initial?.branch||"HEAD");
   const [treeFiles, setTreeFiles] = useState(()=>localTree(project.localFiles||[]));
   const [localFileObjs, setLocalFileObjs] = useState(project.localFiles||[]);
   const [localContents, setLocalContents] = useState({});
@@ -208,7 +210,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
     if (project.localOnly) return;
     try {
       sessionStorage.setItem(
-        `wingos_v4_${project.id}`,
+        `wingos_v4_${scope}`,
         JSON.stringify({
           target: project.url, page, activity, checkStates,
           deep: deep && { ...deep, network: deep.network?.slice(-500), console: deep.console?.slice(-80) },
@@ -217,11 +219,11 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
           lhAudit: lhAudit ? { ...lhAudit, categories: lhAudit.categories } : null,
           network: network.slice(-500), networkScan, hiddenHttpEvidence,
           events: events.slice(-80),
-          code,
+          branch:activeBranch, code:localFileObjs.length||repoInput!==project.repo&&repoInput?undefined:code,
         }),
       );
     } catch {}
-  }, [project.id, project.localOnly, activity, page, deep, seo, sslInfo, lhAudit, network, events, code, checkStates, networkScan, hiddenHttpEvidence]);
+  }, [project.id, project.localOnly, scope, activeBranch, repoInput, localFileObjs, activity, page, deep, seo, sslInfo, lhAudit, network, events, code, checkStates, networkScan, hiddenHttpEvidence]);
 
   const loadReports = useCallback(async () => {
     if (project.localOnly) return;
@@ -255,10 +257,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
     loadReports();
     loadMonitors();
     if (!project.localOnly && project.repo) {
-      loadGitHubMetadata(project.repo, activeBranch);
-      if (!project.initialCode && !code.files) {
-        api("github/repo", { repo: project.repo }).then(setCode).catch(() => {});
-      }
+      api("github/branches?repo="+encodeURIComponent(project.repo)).then(r=>setBranches(r.branches||[])).catch(()=>setBranches([]));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project.id]);
@@ -269,32 +268,50 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
     setActivity(prev => [{at: Date.now(), text: busy || lifecycle.stage}, ...prev].slice(0, 20));
   }, [lifecycle.stage, lifecycle.status]);
 
-  useEffect(() => {
-    if (!project.repo || project.localOnly || repoInput !== project.repo) return;
-    let stopped = false;
-    let previous;
-    async function sync() {
-      if (document.hidden) return;
-      try {
-        const tree = await api("github/tree", {repo: project.repo, ref: activeBranch});
-        if (stopped || !tree.commit) return;
-        if (previous && previous !== tree.commit) {
-          setTreeFiles(tree.files);
-          setActiveFile(null);
-          setOpenTabs([]);
-          setActivity(prev => [{at: Date.now(), text: "Repository files changed · " + tree.commit.slice(0,7)}, ...prev].slice(0,20));
-          if (activeBranch === "HEAD") {
-            const scan = await api("github/repo", {repo: project.repo,ref:activeBranch});
-            if (!stopped) setCode(scan);
-          }
+  const linked=Boolean(project.repo&&!project.localOnly&&repoInput===project.repo&&!localFileObjs.length);
+  const syncKey="wingos_sync:"+scope+":"+activeBranch;
+  const [autoSync,setAutoSync]=useState(()=>{try{return localStorage.getItem("auto:"+scope)!=="off"}catch{return true}});
+  const [syncing,setSyncing]=useState(false);
+  const [syncTime,setSyncTime]=useState(0);
+  const [syncError,setSyncError]=useState("");
+  const syncNow=useRef(null);
+  const scanned=useRef(code);
+  useEffect(()=>{scanned.current=code},[code]);
+  useEffect(()=>{
+    setSyncing(false);setSyncError("");setSyncTime(0);
+    if(!linked)return;
+    let running=false;
+    const controller=new AbortController();
+    const {signal}=controller;
+    try{setSyncTime(Number(localStorage.getItem(syncKey))||0)}catch{}
+    async function sync(force=false){
+      if(running||signal.aborted||(!force&&document.hidden))return;
+      running=true;setSyncing(true);
+      try{
+        const tree=await api("github/tree",{repo:project.repo,ref:activeBranch},"POST",signal);
+        if(signal.aborted)return;
+        if(!tree.commit)throw Error("GitHub did not return a revision.");
+        const changed=tree.commit!==scanned.current?.commit || scanned.current?.repo!==tree.repo;
+        if(force||changed){
+          const scan=await api("github/repo",{repo:project.repo,ref:tree.commit},"POST",signal);
+          if(signal.aborted)return;
+          if(scan.commit!==tree.commit)throw Error("Revision changed. Sync again.");
+          setCode(scan);scanned.current=scan;
+          setActiveFile(null);setOpenTabs([]);
+          setActivity(prev=>[{at:Date.now(),text:"Repository synced · "+activeBranch+" · "+scan.routes.length+" routes"},...prev].slice(0,20));
         }
-        previous = tree.commit;
-      } catch { if (!stopped) setNotice("Repository refresh unavailable. Check GitHub connection."); }
+        setTreeFiles(tree.files);setSyncError("");
+        const now=Date.now();setSyncTime(now);
+        try{localStorage.setItem(syncKey,String(now))}catch{}
+      }catch(e){if(!signal.aborted)setSyncError(e.message||"GitHub unavailable")}
+      finally{running=false;if(!signal.aborted)setSyncing(false)}
     }
-    sync();
-    const timer = setInterval(sync, 120000);
-    return () => { stopped = true; clearInterval(timer); };
-  }, [project.repo, project.localOnly, activeBranch, repoInput]);
+    syncNow.current=()=>sync(true);
+    const visible=()=>{if(!document.hidden)sync()};
+    if(autoSync){sync();document.addEventListener("visibilitychange",visible)}
+    const timer=autoSync?setInterval(()=>sync(),120000):null;
+    return ()=>{controller.abort();syncNow.current=null;clearInterval(timer);document.removeEventListener("visibilitychange",visible)};
+  },[linked,project.repo,activeBranch,autoSync,syncKey]);
 
   // Optional live availability poll while tab stays open
   useEffect(() => {
@@ -628,6 +645,11 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
           <span className={"envBadge " + (project.envType || "local")}>{project.envType || "local"}</span>
           {/^https?:\/\//i.test(project.url||"") && <a className="icon" href={project.url} title="Open website in browser" aria-label="Open website in browser" target="_blank" rel="noopener noreferrer"><Globe size={15}/></a>}
           <button className="icon" title="Project information" aria-expanded={showInfo} onClick={()=>setShowInfo(!showInfo)}><Info size={15}/></button>
+          {linked&&<div className="projectSync">
+            <button className="icon" disabled={syncing} onClick={()=>syncNow.current?.()} aria-label="Sync repository" title={syncError||"Refresh files and routes now"}><RefreshCw size={14} className={syncing?"spin":""}/></button>
+            <small title={syncError|| (syncTime?new Date(syncTime).toLocaleString():"")}>{syncing?"Syncing…":syncError?"Sync failed":syncTime?"Synced "+new Date(syncTime).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}):"Not synced"}</small>
+            <button className="syncAuto" aria-pressed={autoSync} title="Check GitHub every two minutes while visible" onClick={()=>{try{localStorage.setItem("auto:"+scope,autoSync?"off":"on")}catch{}setAutoSync(v=>!v)}}>Auto {autoSync?"on":"off"}</button>
+          </div>}
           {showInfo && (
             <div className="auditPanel projectPopup" role="dialog" aria-label="Project details">
               <div className="row spread gap">
@@ -703,6 +725,10 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
 
               </div>
 
+              <button type="button" className="auditPanel activityLink" onClick={()=>setSection("api-testing")}>
+                <strong>API Testing · {code.routes?.length||0} routes in source ↗</strong>
+                <ProjectActivity project={project} user={user}/>
+              </button>
               <AuditMetrics page={page} seo={seo} ssl={sslInfo} deep={deep} lhAudit={lhAudit} monitors={monitors} checkStates={checkStates} stats={overviewStats} onSelect={setSection} onAudit={runFullAudit} busy={Boolean(busy)} hasUrl={Boolean(project.url)}/>
               {devNetwork.length > 0 && <div className="twoColCharts">
                 <ChartCard title="HTTP Status Distribution" unit="requests" source="Observed HTTP / API / HAR / browser" period="Current evidence">
@@ -880,7 +906,8 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
           {section === "api-testing" && (
             <ApiTestingWorkspace
               projectUrl={project.url}
-              projectId={project.id}
+              projectId={scope} legacyId={!project.localOnly&&user?.id?project.id:undefined}
+              coverage={code.available ? (code.files+" of "+code.available+" files scanned"+(code.truncated?" · partial":"")) : ""}
               files={explorerFiles} routes={code.routes||[]} traffic={devNetwork}
               readFile={async ({path,size,sensitive})=>{
                 if(sensitive||size>150000)throw Error("Sensitive or oversized file. Preview unavailable.");
@@ -1150,11 +1177,11 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
               </div>
 
               <div className="flatBar">
-                <form className="row gap wrap" style={{ flex: 1 }} onSubmit={(e) => { e.preventDefault(); runTask("Loading repository", "Fetching GitHub tree", async () => { await loadGitHubMetadata(repoInput, activeBranch); setCode(await api("github/repo", { repo: repoInput, ref:activeBranch })); setLocalFileObjs([]); setLocalContents({}); }); }}>
+                <form className="row gap wrap" style={{ flex: 1 }} onSubmit={(e) => { e.preventDefault(); if(linked){syncNow.current?.();return} runTask("Loading repository", "Fetching GitHub tree", async () => { await loadGitHubMetadata(repoInput, activeBranch); setCode(await api("github/repo", { repo: repoInput, ref:activeBranch })); setLocalFileObjs([]); setLocalContents({}); }); }}>
                   <input value={repoInput} onChange={(e) => setRepoInput(e.target.value)} placeholder="owner/repository" style={{ maxWidth: 260 }} />
                   {branches.length > 0 && (
-                    <select value={activeBranch} onChange={(e) => { setActiveBranch(e.target.value); loadGitHubMetadata(repoInput, e.target.value); }} style={{ maxWidth: 150 }}>
-                      {branches.map((b) => <option key={b.name} value={b.name}>{b.name}</option>)}
+                    <select value={activeBranch} onChange={(e) => { setActiveBranch(e.target.value); if(!linked)loadGitHubMetadata(repoInput, e.target.value);else{setCode(emptyCode);setTreeFiles([]);setActiveFile(null);setOpenTabs([]);} }} style={{ maxWidth: 150 }}>
+                      <option value="HEAD">Default branch</option>{branches.map((b) => <option key={b.name} value={b.name}>{b.name}</option>)}
                     </select>
                   )}
                   <button type="submit" className="btn small" disabled={!repoInput.trim() || Boolean(busy)}>Load Repo</button>

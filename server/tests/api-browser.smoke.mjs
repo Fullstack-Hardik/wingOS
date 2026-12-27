@@ -1,0 +1,130 @@
+// Run against a local production build with API_URL=http://127.0.0.1:4000.
+// The test service only listens on loopback and uses synthetic session and GitHub data.
+import { createServer } from "node:http";
+import { chromium } from "playwright";
+import assert from "node:assert/strict";
+let revision = "a";
+let base = "http://127.0.0.1:4000";
+let service = createServer((req, res) => {
+  const path = req.url.split("?")[0];
+  if (path != "/blocked") res.setHeader("Access-Control-Allow-Origin", "http://127.0.0.1:3000");
+  if (path === "/" || path === "/blocked") {
+    res.setHeader("content-type", "text/html");
+    res.end(
+      '<title>Fixture</title><h1>Real page</h1><script>document.querySelector("h1").textContent="Rendered site"</script>',
+    );
+    return;
+  }
+  if (path === "/ai/repair") posts++;
+  res.setHeader("content-type", "application/json");
+  res.end(
+    JSON.stringify(
+      {
+        "/api/session": { active: true, user: { id: "test" } },
+        "/api/projects": {
+          user: { id: "test", name: "Demo" },
+          projects: [
+            { id: "demo", name: "Shop", url: base + "/", repo: "user/sample" },
+            { id: "other", name: "Other", url: base + "/" },
+          ],
+        },
+        "/api/github/tree": { repo: "user/sample", commit: revision, files: [{ path: "server.js", size: 10 }] },
+        "/api/github/repo": {
+          repo: "user/sample",
+          commit: revision,
+          files: 1,
+          available: 1,
+          routes: [{ path: "/items" + revision, method: "GET", file: "server.js" }],
+          notes: [],
+          packages: [],
+          imports: [],
+        },
+        "/api/ai/repair": { output: "## Analysis\n\n|Test|Count|\n|---|---|\n|Rows|2|" },
+        "/data": [
+          { name: "one", score: 8 },
+          { name: "two", score: 4 },
+        ],
+      }[path] || { monitors: [], reports: [], agents: [], history: [], items: [] },
+    ),
+  );
+}).listen(4000, "127.0.0.1");
+const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined }).catch((error) => {
+  service.close();
+  throw error;
+});
+const ctx = await browser.newContext({ viewport: { width: 1400, height: 840 } });
+await ctx.addCookies([{ name: "session", value: "fixture", url: "http://127.0.0.1:3000" }]);
+const p = await ctx.newPage();
+p.setDefaultTimeout(5500);
+let errors = [];
+p.on("pageerror", (e) => {
+  errors.push(e.message);
+  console.log(e.message);
+});
+const open = async (id) => {
+  await p.goto("http://127.0.0.1:3000/workspace?project=" + id);
+  await p.locator(".activityLink").click();
+};
+const click = (t) => p.getByText(t, { exact: true }).first().click();
+const send = async (path) => {
+  await p.getByLabel("Request URL").fill(base + path);
+  await p.locator("form button[type=submit]").first().click();
+};
+try {
+  await open("demo");
+  await p.getByText("/itemsa", { exact: false }).first().waitFor();
+  revision = "b";
+  await p.getByLabel("Sync repository").click();
+  await p.getByText("/itemsb", { exact: false }).first().waitFor();
+  console.log("sync ok");
+  await send("/");
+  await click("Fixture");
+  await p.locator(".labSummary button").first().click();
+  const h = () => p.frameLocator(".labPreviewFrame").locator("h1");
+  await h().getByText("Real page").waitFor();
+  await click("Load website");
+  await h().getByText("Rendered site").waitFor();
+  console.log("preview ok", await p.locator(".labPreviewFrame").boundingBox());
+  await send("/data");
+  await click("Table");
+  await p.locator(".labViewport td").first().waitFor();
+  await p.getByLabel("Visualize").selectOption("Line chart");
+  await p.locator(".recharts-line").waitFor();
+  console.log("graph ok");
+  await p.locator(".labDesk .wingNextToggle").click();
+  await p.getByLabel("Editable review prompt").fill("Explain result");
+  await click("Ask Wing AI");
+  await p.locator(".labReview td").first().waitFor();
+  await p.keyboard.press("Escape");
+  console.log("AI UI ok");
+  await send("/blocked");
+  await click("Browser could not read the local response");
+  await click("Preview local page");
+  await p.frameLocator("iframe").getByText("Rendered site").waitFor();
+  await click("History");
+  await p.locator(".histItem").first().waitFor();
+  assert.equal(await p.locator(".histItem").count(), 3);
+  console.log("CORS branch ok");
+  await p.reload();
+  await p
+    .locator(".activityLink")
+    .getByText(/3 recent requests/)
+    .waitFor();
+  await open("other");
+  await click("History");
+  assert.equal(await p.locator(".histItem").count(), 0);
+  console.log("isolation ok");
+  await p.setViewportSize({ width: 390, height: 844 });
+  await send("/");
+  await click("Fixture");
+  assert.equal(await p.evaluate(() => document.body.scrollWidth), 390);
+  assert.ok((await p.locator(".apiRightRail > aside").boundingBox()).x > 290);
+  assert.deepEqual(errors, []);
+} catch (e) {
+  console.log(e.message, (await p.locator("body").innerText()).slice(-1300));
+  process.exitCode = 1;
+} finally {
+  await browser.close();
+  service.closeAllConnections();
+  service.close();
+}

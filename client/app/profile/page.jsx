@@ -1,4 +1,5 @@
 "use client";
+import ProjectActivity from "../../components/ProjectActivity";
 import { useEffect, useState } from "react";
 import {
   ArrowLeft,
@@ -195,6 +196,9 @@ export default function ProfilePage() {
             </section>
 
             {/* Quick alert banner if GitHub is not connected */}
+            {profile.projects?.length>0&&<section className="flow"><h2>Recent projects</h2><div className="libraryGrid">
+              {profile.projects.map(p=><article key={p.id}><a className="openProject" href={"/workspace?project="+encodeURIComponent(p.id)}><strong>{p.name} ↗</strong><ProjectActivity user={profile.user} project={p}/></a></article>)}
+            </div></section>}
             {!connectedIds.has("github") && profile.providers?.github && (
               <TintedAlertBanner
                 tone="info"

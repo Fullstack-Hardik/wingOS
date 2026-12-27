@@ -7360,3 +7360,16 @@ summary {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.projectSync,.projectTiming {display:flex;align-items:center;gap:5px}
+.projectSync {white-space:nowrap;color:var(--dim);font-size:12px}
+.syncAuto {font:inherit;background:transparent;border:0;padding:4px;color:inherit;cursor:pointer}
+.syncAuto[aria-pressed=true]{color:var(--orange)}
+.projectActivity {display:grid;gap:5px;font:inherit;text-align:left;overflow-wrap:anywhere}
+.projectActivity small {font:inherit;font-size:12px;color:var(--dim)}
+.projectTiming {align-items:end;gap:3px;height:32px;margin:5px 0}
+.projectTiming i {flex:1;max-width:28px;border-radius:3px 3px 0 0}
+.activityLink {display:grid;gap:10px;cursor:pointer;text-align:left;color:inherit;font:inherit}
+.libraryGrid .openProject {display:grid;align-content:start;gap:9px;min-width:0;text-decoration:none;color:inherit}
+.libraryGrid .openProject h3 {font-size:16px;letter-spacing:-.02em;overflow-wrap:anywhere}
+@media(max-width:1000px){.projectSync small{display:none}}

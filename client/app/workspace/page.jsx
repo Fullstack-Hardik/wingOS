@@ -1,4 +1,5 @@
 "use client";
+import ProjectActivity from "../../components/ProjectActivity";
 import { useState, useEffect, useRef } from "react";
 import {
   LayoutDashboard,
@@ -592,7 +593,7 @@ export default function WorkspaceHubPage() {
                     <strong>{p.name}</strong>
                     <span className={"envBadge " + (p.envType || "local")}>{p.envType || "local"}</span>
                   </div>
-                  <small>{p.url || p.repo || "No URL attached"}</small>
+                  <ProjectActivity project={p} user={data.user} compact/>
                 </div>
                 <div className="dwgListMeta">
                   <span className="wingActivity" style={{ margin: 0 }}>
@@ -936,7 +937,7 @@ export default function WorkspaceHubPage() {
                             <span className={"envBadge " + (p.envType || "local")}>{p.envType || "local"}</span>
                           </div>
                           <h3>{p.name}</h3>
-                          {p.updated && <small>Updated {new Date(p.updated).toLocaleString()}</small>}
+                          <ProjectActivity project={p} user={data.user}/>
                           <span className="wingActivity">{days.map(d => {
                             const count = reports.filter(r => r.projectId === p.id && dayKey(r.created) === d.detail).length;
                             return <i key={d.detail} data-active={count > 0} title={d.detail + " · " + count + " saved reports"} />;

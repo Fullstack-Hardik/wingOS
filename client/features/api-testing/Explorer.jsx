@@ -84,7 +84,7 @@ function Branch({ tree, depth = 0, openFile, expand }) {
   );
 }
 
-export default function Explorer({ files, apis, openFile, load, busy, children, pane, setPane, running }) {
+export default function Explorer({ coverage, files, apis, openFile, load, busy, children, pane, setPane, running }) {
   const [query, setQuery] = useState("");
   const [method, setMethod] = useState("");
   const q = query.toLowerCase().trim();
@@ -147,7 +147,7 @@ export default function Explorer({ files, apis, openFile, load, busy, children, 
         )}
         {pane === "APIs" && (
           <>
-            <div className="labMeta">Endpoints · {matches.length}</div>
+            <div className="labMeta">Endpoints · {matches.length}</div>{coverage&&<small className="dim">{coverage}</small>}
             {!matches.length && (
               <p>
                 {apis.length

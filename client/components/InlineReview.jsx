@@ -1,6 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { Loader2, ArrowUpRight, Pencil } from "lucide-react";
+import SafeMarkdown from "../features/api-testing/SafeMarkdown";
 import { api } from "../lib/api.mjs";
 
 export default function InlineReview({
@@ -59,13 +60,12 @@ export default function InlineReview({
       const result = await api("ai/repair", {
         category,
         title: category + " review",
-        prompt: trimmed,
+        prompt: category==="API"?trimmed.slice(0,900):trimmed,
         evidence: JSON.stringify(evidence),
       });
       setAnswer(result.output || "No review returned.");
     } catch (e) {
-      if (onError) onError(e.message);
-      else setAnswer(e.message);
+      onError?.(e.message);setAnswer(e.message);
     } finally {
       setPending(false);
       onPending?.(false);
@@ -131,11 +131,11 @@ export default function InlineReview({
             </button>
           </div>
 
-          <div className="wingAiCardActions">
+          {category==="API" && <small className="dim">{question.length}/900 · Ctrl + Enter</small>}<div className="wingAiCardActions">
             <button
               className="dpGlowBtn wingAiAskBtn"
               type="button"
-              disabled={pending || !question.trim()}
+              disabled={pending || !question.trim() || (category==="API" && question.length>900)}
               onClick={review}
             >
               <span className="dpGlowBtnText">
@@ -145,7 +145,7 @@ export default function InlineReview({
                   </>
                 ) : (
                   <>
-                    Ask AI <ArrowUpRight size={14} />
+                    Ask Wing AI <ArrowUpRight size={14} />
                   </>
                 )}
               </span>
@@ -154,7 +154,7 @@ export default function InlineReview({
 
           {answer && (
             <div role="status" className="wingAiCardAnswer">
-              {answer}
+              {category==="API"?<SafeMarkdown text={answer}/>:answer}
             </div>
           )}
         </div>

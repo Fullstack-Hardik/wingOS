@@ -1,5 +1,5 @@
 "use client";
-import { createElement, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import dynamic from "next/dynamic";
 import {
   useReactTable,
@@ -9,8 +9,8 @@ import {
   getPaginationRowModel,
   flexRender,
 } from "@tanstack/react-table";
-import { parseFragment } from "parse5";
-import { marked } from "marked";
+import SafeMarkdown from "./SafeMarkdown";
+import { inspectHtml, nextCheck } from "./diagnostics.mjs";
 import { parse as yaml } from "yaml";
 import hljs from "highlight.js/lib/core";
 import json from "highlight.js/lib/languages/json";
@@ -51,36 +51,6 @@ import { detectFormat, rowsFor, arraySources, bytesText } from "./model.mjs";
 for (const [name, lang] of Object.entries({ json, xml, javascript, markdown, yaml: yamlLang }))
   hljs.registerLanguage(name, lang);
 const formats = ["JSON", "BSON", "XML", "HTML", "YAML", "JavaScript", "Markdown", "Raw", "Hex", "Base64"];
-const allowed = new Set(
-  "p h1 h2 h3 h4 h5 h6 ul ol li table tr tbody thead th td blockquote pre code strong em del b i u br hr div span sub sup".split(
-    " ",
-  ),
-);
-
-function documentPreview(html) {
-  let remaining = 3500;
-  function render(nodes, depth) {
-    if (depth > 30 || remaining <= 0) return null;
-    return nodes.map((node, i) => {
-      if (--remaining < 0) return null;
-      if (node.nodeName === "#text") return node.value;
-      if (["script", "style", "iframe", "object", "svg", "template", "noscript"].includes(node.tagName))
-        return null;
-      if (!node.childNodes) return null;
-      if (["br", "hr"].includes(node.tagName)) return createElement(node.tagName, { key: i });
-      const children = render(node.childNodes, depth + 1);
-      return allowed.has(node.tagName) ? createElement(node.tagName, { key: i }, children) : children;
-    });
-  }
-  const content = render(parseFragment(html).childNodes, 0);
-  return (
-    <article className="labDocument">
-      {content}
-      {remaining <= 0 && <p>Preview shortened</p>}
-    </article>
-  );
-}
-
 function xmlRecords(text) {
   if (/<!DOCTYPE|<!ENTITY/i.test(text)) throw Error("XML preview excludes document type and entity declarations.");
   const doc = new DOMParser().parseFromString(text, "application/xml");
@@ -106,6 +76,13 @@ function present(reply, format) {
     if (format === "Raw") return { text: reply.raw ?? body };
     if (!body) return { text: "" };
     if (format === "JSON" || format === "BSON") {
+      if (/^\s*redirecting\b/i.test(body))
+        return {
+          text: body,
+          error: "Redirect message received. Check the destination and response Content-Type.",
+        };
+      if (reply.limited)
+        return { text: body, error: "Incomplete response. A complete document is needed for parsing." };
       const data = JSON.parse(body);
       return { text: JSON.stringify(data, null, 2), data };
     }
@@ -113,6 +90,11 @@ function present(reply, format) {
     if (format === "XML") return { text: body, data: xmlRecords(body) };
     return { text: body };
   } catch (e) {
+    if (format === "JSON")
+      return {
+        text: body,
+        error: "This body is not valid JSON. Inspect Raw and check the response Content-Type.",
+      };
     return { text: body, error: format + " · " + e.message.slice(0, 145) };
   }
 }
@@ -142,7 +124,8 @@ export function Code({ text, format, wrap = true, query = "" }) {
     const ext = [];
     if (f === "json" || f === "bson") ext.push(cmJson());
     else if (f === "html" || f === "xml") ext.push(cmHtml());
-    else if (f === "javascript" || f === "js" || f === "ts" || f === "jsx" || f === "mjs") ext.push(cmJs({ jsx: true }));
+    else if (f === "javascript" || f === "js" || f === "ts" || f === "jsx" || f === "mjs")
+      ext.push(cmJs({ jsx: true }));
     else if (f === "markdown" || f === "md") ext.push(cmMd());
     else if (f === "css") ext.push(cmCss());
     else if (f === "python" || f === "py") ext.push(cmPy());
@@ -212,7 +195,8 @@ function DataTableView({ rows, keys, query }) {
           if (val === undefined) return <span className="dim">—</span>;
           if (val === null) return <span className="dim">null</span>;
           if (typeof val === "boolean") return <span className={val ? "labGood" : "labBad"}>{String(val)}</span>;
-          if (typeof val === "object") return <code className="labCellCode">{JSON.stringify(val).slice(0, 120)}</code>;
+          if (typeof val === "object")
+            return <code className="labCellCode">{JSON.stringify(val).slice(0, 120)}</code>;
           return String(val);
         },
       })),
@@ -268,11 +252,7 @@ function DataTableView({ rows, keys, query }) {
             <tr key={hg.id}>
               {hg.headers.map((header) => (
                 <th key={header.id}>
-                  <button
-                    type="button"
-                    onClick={header.column.getToggleSortingHandler()}
-                    title="Sort column"
-                  >
+                  <button type="button" onClick={header.column.getToggleSortingHandler()} title="Sort column">
                     {flexRender(header.column.columnDef.header, header.getContext())}{" "}
                     {header.column.getIsSorted() === "asc"
                       ? "↑"
@@ -333,7 +313,12 @@ function Visual({ data, history, view, query }) {
   if (view === "Table") {
     return (
       <>
-        {sourceSelector && <div className="labTools">{sourceSelector}<small>{total} total records</small></div>}
+        {sourceSelector && (
+          <div className="labTools">
+            {sourceSelector}
+            <small>{total} total records</small>
+          </div>
+        )}
         <DataTableView rows={rows} keys={keys} query={query} />
       </>
     );
@@ -343,15 +328,13 @@ function Visual({ data, history, view, query }) {
   const filtered = rows.filter((row) => !query || JSON.stringify(row).toLowerCase().includes(query.toLowerCase()));
   const points = timing
     ? history
-        .slice()
+        .filter((h) => Number.isFinite(h.ms))
         .reverse()
         .map((h, i) => ({ x: String(i + 1), y: h.ms }))
-    : filtered
-        .slice(0, 150)
-        .map((r, i) => ({
-          x: label ? String(r[label] ?? "").slice(0, 36) : String(i + 1),
-          y: Number.isFinite(r[field]) ? r[field] : null,
-        }));
+    : filtered.slice(0, 150).map((r, i) => ({
+        x: label ? String(r[label] ?? "").slice(0, 36) : String(i + 1),
+        y: Number.isFinite(r[field]) ? r[field] : null,
+      }));
   const bar = view === "Bar graph",
     Chart = bar ? BarChart : LineChart;
 
@@ -373,7 +356,7 @@ function Visual({ data, history, view, query }) {
     <>
       <div className="labTools">
         {timing ? (
-          <small>Response time in ms · project history (oldest first)</small>
+          <small>Response time in ms · {points.length} project responses · oldest first</small>
         ) : (
           <>
             {sourceSelector}
@@ -425,28 +408,85 @@ function Visual({ data, history, view, query }) {
   );
 }
 
-function withBaseHref(html, targetUrl) {
-  if (!targetUrl || !/^https?:\/\//i.test(targetUrl)) return html;
-  const safeBase = targetUrl.replace(/"/g, "&quot;");
-  const baseTag = `<base href="${safeBase}" target="_blank" />`;
-  if (/<head\b[^>]*>/i.test(html)) {
-    return html.replace(/<head\b[^>]*>/i, (m) => `${m}\n${baseTag}`);
-  }
-  return `${baseTag}\n${html}`;
+function Overview({ reply, format, results, data, error, history, open }) {
+  const html = useMemo(() => (format === "HTML" ? inspectHtml(reply.body, reply.url) : null), [format, reply]);
+  const measured = history.filter((h) => Number.isFinite(h.ms));
+  return (
+    <div className="labSummary">
+      <h3>{html?.title || format + " response"}</h3>
+      <p>
+        {/^\s*redirecting\b/i.test(reply.body || "")
+          ? "The body contains a redirect message. Check Location or enter the final URL."
+          : nextCheck(reply.status)}
+      </p>
+
+      {html && (
+        <>
+          <p>
+            {html.heading ? "Page heading · " + html.heading : "No top-level heading found in the captured HTML."}
+          </p>
+          <p>
+            {html.images} images · {html.missingAlt} missing alt attributes · {html.scripts} scripts
+          </p>
+          <p>
+            Expected JSON? Check the API path and any login redirect. A page can return HTTP 200 even when the API
+            path is wrong.
+          </p>
+        </>
+      )}
+      {format === "JSON" && !error && data != null && (
+        <p>
+          {Array.isArray(data)
+            ? data.length + " records"
+            : typeof data === "object"
+              ? Object.keys(data).length + " top-level fields"
+              : typeof data}
+        </p>
+      )}
+      <div className="row gap wrap">
+        <button className="btn small secondary" onClick={() => open("Preview")}>
+          <Eye size={14} /> Preview
+        </button>
+        {data != null && (
+          <button className="btn small secondary" onClick={() => open("Table")}>
+            <Table2 size={14} /> Table
+          </button>
+        )}
+        <button className="btn small secondary" onClick={() => open("Tests")}>
+          {results.length ? results.filter((r) => !r.pass).length + " failed checks" : "No tests configured"}
+        </button>
+      </div>
+      {measured.length > 1 && <Visual history={measured} view="Latency" query="" />}
+    </div>
+  );
 }
 
-function Preview({ format, text, data, url = "" }) {
+function Preview({ format, text, data, method, url = "" }) {
+  const [live, setLive] = useState(false);
   const [viewport, setViewport] = useState("desktop");
   try {
-    if (format === "Markdown") return documentPreview(marked.parse(text, { async: false }));
+    if (format === "Markdown") return <SafeMarkdown text={text} />;
     if (format === "HTML") {
       const widthMap = { desktop: "100%", tablet: "768px", mobile: "390px" };
-      const htmlDoc = withBaseHref(text, url);
+      const htmlDoc = inspectHtml(text, url).html;
       return (
         <div className="labPreviewShell">
           <div className="labPreviewBar">
-            <span className="dim">Live HTML preview · relative assets resolved (scripts sandboxed)</span>
+            <span className="dim">
+              {live
+                ? "Separate page load · if blocked, use Open live"
+                : "Response snapshot · scripts and external styles off"}
+            </span>
             <div className="labPreviewSizes">
+              {method === "GET" && /^https?:/.test(url) && (
+                <button
+                  type="button"
+                  title="Loads a separate GET without custom request headers"
+                  onClick={() => setLive(!live)}
+                >
+                  {live ? "Snapshot" : "Load website"}
+                </button>
+              )}
               <button
                 type="button"
                 aria-pressed={viewport === "desktop"}
@@ -487,9 +527,11 @@ function Preview({ format, text, data, url = "" }) {
           <div className="labPreviewStage">
             <iframe
               title="Sandboxed HTML preview"
-              sandbox=""
+              key={String(live)}
+              sandbox={live ? "allow-scripts" : ""}
               referrerPolicy="no-referrer"
-              srcDoc={htmlDoc}
+              srcDoc={live ? undefined : htmlDoc}
+              src={live ? url : undefined}
               className="labPreviewFrame"
               style={{ width: widthMap[viewport] }}
             />
@@ -511,9 +553,13 @@ function Preview({ format, text, data, url = "" }) {
 }
 
 export default function Response({ reply, results, history, notify }) {
-  const initial = reply.encoding === "base64" && !reply.raw ? "Hex" : detectFormat(reply.contentType, reply.body);
+  const initial = /^\s*redirecting\b/i.test(reply.body || "")
+    ? "Raw"
+    : reply.encoding === "base64" && !reply.raw
+      ? "Hex"
+      : detectFormat(reply.contentType, reply.body);
   const [format, setFormat] = useState(initial);
-  const [view, setView] = useState("Body");
+  const [view, setView] = useState("Overview");
   const [wrap, setWrap] = useState(true);
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState(false);
@@ -548,12 +594,9 @@ export default function Response({ reply, results, history, notify }) {
   }
 
   return (
-    <section className={"labResult " + (isPreview ? "is-preview" : "")}>
+    <section className={"labResult " + (isPreview && format === "HTML" ? "is-preview" : "")}>
       {reply.redirect && showRedirect && (
-        <div
-          className={"labRedirectBanner " + (reply.redirect.followed ? "is-followed" : "")}
-          role="status"
-        >
+        <div className={"labRedirectBanner " + (reply.redirect.followed ? "is-followed" : "")} role="status">
           <ArrowRightLeft size={14} />
           <div>
             <strong>
@@ -564,9 +607,7 @@ export default function Response({ reply, results, history, notify }) {
             <span>
               {reply.redirect.followed ? "Final URL: " : "Destination: "}
               <code>{reply.redirect.resolvedLocation || reply.redirect.location || "unknown"}</code>
-              {reply.redirect.followed
-                ? ""
-                : " · Enable Follow Redirects in Settings to follow automatically."}
+              {reply.redirect.followed ? "" : " · Enable Follow Redirects in Settings to follow automatically."}
             </span>
           </div>
           <button
@@ -581,11 +622,16 @@ export default function Response({ reply, results, history, notify }) {
       )}
 
       <div className="labTabs labResultTabs">
-        {["Body", "Headers", "Tests"].map((t) => (
+        {["Overview", "Body", "Headers", "Tests"].map((t) => (
           <button
             key={t}
             aria-pressed={t === view || (t === "Body" && (visual || isPreview))}
-            onClick={() => setView(t)}
+            onClick={() => {
+              setView(t);
+              setSearch(false);
+              setQuery("");
+              if (t === "Overview") setFormat(initial);
+            }}
           >
             {t}
             {t === "Headers" && headerCount > 0 && <small>{headerCount}</small>}
@@ -610,11 +656,10 @@ export default function Response({ reply, results, history, notify }) {
         </div>
       </div>
 
-      {!isPreview && (
+      {!isPreview && (reply.status>=300||results.length>0||reply.redirect?.followed) && (
         <div
           className={
-            "labOutcomeBar " +
-            (reply.status >= 400 ? "is-err" : reply.status >= 300 ? "is-warn" : "is-ok")
+            "labOutcomeBar " + (reply.status >= 400 ? "is-err" : reply.status >= 300 ? "is-warn" : "is-ok")
           }
           role="status"
         >
@@ -632,20 +677,17 @@ export default function Response({ reply, results, history, notify }) {
                 : reply.status >= 400
                   ? "Client error"
                   : reply.status >= 300
-                    ? "Redirect response"
+                    ? reply.status===304?"Not modified":"Redirect response"
                     : "Success"}
             </strong>{" "}
-            — HTTP {reply.status} {format} ({formattedSize}) in {reply.ms} ms
-            {results.length > 0
-              ? ` · ${passedCount}/${results.length} checks passed`
-              : ""}
+
+            {results.length > 0 ? ` · ${passedCount}/${results.length} checks passed` : ""}
             {reply.redirect?.followed ? " · Redirect followed automatically" : ""}
-            {" · Synced to Overview."}
           </span>
         </div>
       )}
 
-      {view !== "Tests" && (
+      {view !== "Overview" && view !== "Tests" && (
         <div className="labTools">
           {!header && (
             <>
@@ -734,7 +776,17 @@ export default function Response({ reply, results, history, notify }) {
       {error && !header && view !== "Tests" && <small className="labBad">{error}</small>}
 
       <div className="labViewport">
-        {view === "Tests" ? (
+        {view === "Overview" ? (
+          <Overview
+            reply={reply}
+            format={initial}
+            results={results}
+            data={data}
+            error={error}
+            history={history}
+            open={setView}
+          />
+        ) : view === "Tests" ? (
           results.length ? (
             <div className="labTestList">
               {results.map((r, i) => (
@@ -748,8 +800,14 @@ export default function Response({ reply, results, history, notify }) {
                     {r.category && <span className="labTestCat">{r.category}</span>}
                   </div>
                   <div className="labTestMeta">
-                    {r.expected && <span><small>Expected:</small> {r.expected}</span>}
-                    <span><small>Actual:</small> {String(r.actual)}</span>
+                    {r.expected && (
+                      <span>
+                        <small>Expected:</small> {r.expected}
+                      </span>
+                    )}
+                    <span>
+                      <small>Actual:</small> {String(r.actual)}
+                    </span>
                   </div>
                   {!r.pass && r.reason && <p className="labTestReason">{r.reason}</p>}
                 </article>
@@ -771,7 +829,7 @@ export default function Response({ reply, results, history, notify }) {
             <p>The server returned HTTP {reply.status} with no previewable body content.</p>
           </div>
         ) : view === "Preview" ? (
-          <Preview format={format} text={text} data={data} url={reply.url} />
+          <Preview format={format} text={text} data={data} url={reply.url} method={reply.method} />
         ) : (
           <Code text={displayed} format={header ? "JSON" : format} wrap={wrap} query={query} />
         )}

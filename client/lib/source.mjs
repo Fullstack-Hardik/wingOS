@@ -1,3 +1,4 @@
+import {routeIndex,routePriority} from "./route-index.mjs";
 import { analyzeCode, eligible, scrub } from "./inspect.mjs";
 
 async function summarize(list, load, total = list.length) {
@@ -11,6 +12,7 @@ async function summarize(list, load, total = list.length) {
     skipped: 0,
     available: total,
   };
+  const index=routeIndex();
   let bytes = 0;
   for (const item of list) {
     if (bytes + item.size > 6000000) break;
@@ -46,6 +48,7 @@ async function summarize(list, load, total = list.length) {
         continue;
       }
       const part = analyzeCode(item.path, text);
+      index.read(scrub(item.path),text);
       result.middleware.push(...part.middleware.slice(0,150-result.middleware.length));
       result.routes.push(...part.routes.slice(0, 300 - result.routes.length));
       result.notes.push(...part.notes.slice(0, 80 - result.notes.length));
@@ -63,6 +66,8 @@ async function summarize(list, load, total = list.length) {
     throw Error(
       "No readable JS or TS files. Check the selection or GitHub rate limit.",
     );
+  result.routes=index.resolve(result.routes);
+  result.truncated=result.available>result.files||result.routes.length>=1200;
   return result;
 }
 
@@ -77,5 +82,6 @@ export function fromFolder(files) {
       (/(?:^|\/)package\.json$/i.test(x.path) &&
         !/node_modules|\.next|dist|build/i.test(x.path)),
   );
+  list.sort((a,b)=>routePriority(b)-routePriority(a));
   return summarize(list.slice(0, 300), (item) => item.file.text(), list.length);
 }

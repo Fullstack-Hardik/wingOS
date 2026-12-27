@@ -5,6 +5,13 @@ import { sendOnce } from "./transport.mjs";
 import { useEffect, useRef, useMemo, useState } from "react";
 import {
   Play,
+  ArrowDown,
+  ArrowUp,
+  Pencil,
+  Replace,
+  Info,
+  Settings2,
+  ChevronDown,
   X,
   PanelLeft,
   Loader2,
@@ -31,6 +38,15 @@ import Response, { Code } from "./Response";
 import Explorer from "./Explorer";
 import "./workspace.css";
 
+const methodIcons = {
+  GET: ArrowDown,
+  POST: ArrowUp,
+  PUT: Replace,
+  PATCH: Pencil,
+  DELETE: Trash2,
+  HEAD: Info,
+  OPTIONS: Settings2,
+};
 const descriptions = {
   GET: "Retrieve data",
   POST: "Submit data or create a record.",
@@ -41,10 +57,33 @@ const descriptions = {
   OPTIONS: "Ask which operations the server supports.",
 };
 
-function loadJson(key, fallback) {
+const help = {
+  params:
+    "Add filters to the URL. For example, page = 2 requests the second page. Fill any route parameters here.",
+  auth: "Identify yourself to an API. Choose Bearer for an access token, Basic for username:password, or API key for a named header. Leave public requests on None.",
+  headers: "Send request metadata. Accept tells the server which format you want, for example application/json.",
+  body: "Enter the data to submit. POST can create a record and PATCH can update fields. GET and HEAD send no body.",
+  assert:
+    "Choose what must be true after Send. For example, a successful create might return 201. No checks run by default.",
+  scripts:
+    "Reuse checks as text. Only the listed instructions run, so a collection cannot execute arbitrary code.",
+  env: "Use BASE_URL to switch servers without rewriting saved requests.",
+  settings: "Timeout limits how long to wait. Redirects point a request at a different address.",
+};
+function loadJson(key, fallback, legacyId) {
   try {
-    const raw = localStorage.getItem(key);
-    return raw ? JSON.parse(raw) : fallback;
+    let raw = localStorage.getItem(key);
+    // Only migrate stored requests for a server-issued project owned by this session.
+    if (raw === null && /^[a-f0-9-]{36}$/i.test(legacyId || "")) {
+      const old = key.split(":")[0] + ":" + legacyId;
+      raw = localStorage.getItem(old);
+      if (raw && Array.isArray(JSON.parse(raw))) {
+        localStorage.setItem(key, raw);
+        localStorage.removeItem(old);
+      }
+    }
+    const parsed = raw && JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : fallback;
   } catch {
     return fallback;
   }
@@ -69,10 +108,10 @@ export default function ApiTestingWorkspace(props) {
   const [active, setActive] = useState(1);
   const [labels, setLabels] = useState({});
   const [collections, setCollections] = useState(() =>
-    loadJson("wingos_api_collections_v2:" + props.projectId, []),
+    loadJson("wingos_api_collections_v2:" + props.projectId, [], props.legacyId),
   );
   const historyKey = "wingos_api_history_v2:" + props.projectId;
-  const [history, setHistory] = useState(() => loadJson(historyKey, []));
+  const [history, setHistory] = useState(() => loadJson(historyKey, [], props.legacyId));
   useEffect(() => {
     try {
       localStorage.setItem(historyKey, JSON.stringify(history));
@@ -137,6 +176,7 @@ export default function ApiTestingWorkspace(props) {
 function RequestWorkspace({
   projectUrl = "",
   projectId,
+  coverage,
   onRecordNetwork,
   files = [],
   routes = [],
@@ -201,6 +241,7 @@ function RequestWorkspace({
   }
   const [methodOpen, setMethodOpen] = useState(false);
   const current = useRef(null);
+
   useEffect(() => () => current.current?.abort(), []);
   const [timeoutSeconds, setTimeoutSeconds] = useState(15);
   const [followRedirects, setFollowRedirects] = useState(true);
@@ -208,16 +249,19 @@ function RequestWorkspace({
   const STORE_COL = "wingos_api_collections_v2:" + projectId;
   const STORE_HIST = "wingos_api_history_v2:" + projectId;
   const [method, setMethod] = useState("GET");
+  const MethodIcon = methodIcons[method] || Send;
   const [url, setUrl] = useState(projectUrl || "");
-  const isLocalUrl = (val) => /^(https?:\/\/)?(localhost|127\.0\.0\.1)(:|\/|$)/i.test(String(val || "").trim());
-  const mode = isLocalUrl(url) ? "browser" : "server";
+  const isLocalUrl = (val) => /^(https?:\/\/)?(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(String(val || "").trim());
+  const [localPage, setLocalPage] = useState(false);
+  const [localFailure, setLocalFailure] = useState(null);
+  const [historyQuery, setHistoryQuery] = useState("");
   const [reqTab, setReqTab] = useState("params"); // params | headers | auth | body | assert | env
   useEffect(() => {
     onLabel(method + " " + (url.split(/[?#]/)[0].split("/").filter(Boolean).at(-1) || "Request").slice(0, 26));
   }, [method, url]);
 
   const [params, setParams] = useState([{ key: "", value: "", enabled: true }]);
-  const [headers, setHeaders] = useState([{ key: "Accept", value: "application/json", enabled: true }]);
+  const [headers, setHeaders] = useState([{ key: "Accept", value: "*/*", enabled: true }]);
   const [authType, setAuthType] = useState("none"); // none | bearer | basic | apikey
   const [authToken, setAuthToken] = useState("");
   const [authVisible, setAuthVisible] = useState(false);
@@ -226,10 +270,7 @@ function RequestWorkspace({
   const [histMethodFilter, setHistMethodFilter] = useState("");
   const [bodyType, setBodyType] = useState("json"); // json | form | raw
   const [bodyText, setBodyText] = useState("");
-  const [assertions, setAssertions] = useState([
-    { id: "a1", type: "status_equals", target: "200" },
-    { id: "a2", type: "time_lt", target: "2000" },
-  ]);
+  const [assertions, setAssertions] = useState([]);
 
   const [envVars, setEnvVars] = useState([]);
 
@@ -262,6 +303,8 @@ function RequestWorkspace({
     setBodyText("");
     setBodyType("json");
     setReply(null);
+    setLocalFailure(null);
+    setLocalPage(false);
     setError("");
     setAssertResults([]);
   }
@@ -288,6 +331,7 @@ function RequestWorkspace({
     }
   }, [url, params, envVars, projectUrl, pathValues]);
 
+  const mode = isLocalUrl(resolvedUrl) ? "browser" : "server";
   function buildHeaders() {
     const h = {};
     for (const row of headers) {
@@ -392,7 +436,13 @@ function RequestWorkspace({
           category: "Schema",
           label: `JSON path "${a.target}" exists`,
           expected: `Valid JSON containing "${a.target}"`,
-          actual: !parsedJson ? (isHtml ? "HTML response" : "Non-JSON response") : pass ? String(v).slice(0, 60) : "Path missing",
+          actual: !parsedJson
+            ? isHtml
+              ? "HTML response"
+              : "Non-JSON response"
+            : pass
+              ? String(v).slice(0, 60)
+              : "Path missing",
           pass,
           reason: pass
             ? ""
@@ -401,13 +451,21 @@ function RequestWorkspace({
               : `Path "${a.target}" was not found in the JSON response.`,
         };
       }
-      return { name: a.type, category: "Check", label: a.type, expected: a.target, actual: "n/a", pass: false, reason: "Unsupported check type." };
+      return {
+        name: a.type,
+        category: "Check",
+        label: a.type,
+        expected: a.target,
+        actual: "n/a",
+        pass: false,
+        reason: "Unsupported check type.",
+      };
     });
   }
 
   async function sendRequest(e) {
     e.preventDefault();
-    if (busy || current.current) return;
+    if (busy || current.current || reviewBusy) return;
     const controller = new AbortController();
     current.current = controller;
     setFile(null);
@@ -415,7 +473,10 @@ function RequestWorkspace({
     setNotice("");
     setBusy(true);
     setReply(null);
+    setLocalFailure(null);
+    setLocalPage(false);
     setAssertResults([]);
+    let attempted;
     try {
       const checks = [...assertions, ...parseChecks(script)];
       if (pathKeys(fillPath(url, pathValues)).length) {
@@ -442,6 +503,7 @@ function RequestWorkspace({
         }
       }
       const sendMode = isLocalUrl(cleanUrl) ? "browser" : "server";
+      attempted = cleanUrl.split(/[?#]/)[0];
       const resData = await sendOnce(
         { url: cleanUrl, method, headers: reqHeaders, body: sendBody, followRedirects },
         sendMode,
@@ -449,7 +511,7 @@ function RequestWorkspace({
         timeoutSeconds,
       );
       const bytes = resData.bytes ?? new Blob([resData.body || ""]).size;
-      const enriched = { ...resData, bytes };
+      const enriched = { ...resData, bytes, requestId: crypto.randomUUID() };
       setReply(enriched);
       setExpanded(false);
       notify(method + " · HTTP " + enriched.status + " · " + enriched.ms + " ms", enriched.status >= 400);
@@ -470,38 +532,41 @@ function RequestWorkspace({
         url: cleanUrl.split(/[?#]/)[0],
         status: enriched.status,
         ms: enriched.ms,
+        transport: sendMode,
+        bytes: enriched.limited || enriched.omitted ? null : bytes,
         at: Date.now(),
       };
       setHistory((prev) => [histItem, ...prev].slice(0, 25));
     } catch (err) {
-      if (mode === "browser" && err instanceof TypeError && !controller.signal.aborted) {
-        try {
-          onRecordNetwork?.({
-            method,
-            url: apiTarget(resolvedUrl, projectUrl).split(/[?#]/)[0],
-            status: 0,
-            ms: null,
-          });
-        } catch {}
+      const blocked = attempted && mode === "browser" && err instanceof TypeError && !controller.signal.aborted;
+      const reason = controller.signal.aborted
+        ? "Cancelled"
+        : err.name === "TimeoutError"
+          ? "Timed out"
+          : blocked
+            ? "Browser blocked or unreachable"
+            : "Request failed";
+      if (attempted) {
+        const row = {
+          id: crypto.randomUUID(),
+          url: attempted,
+          method,
+          transport: mode,
+          ms: null,
+          status: 0,
+          reason,
+          at: Date.now(),
+        };
+        setHistory((prev) => [row, ...prev].slice(0, 25));
+        if (!controller.signal.aborted) onRecordNetwork?.(row);
       }
-      const attemptedLocal = isLocalUrl(resolvedUrl);
-      const isHttpsApp = typeof location !== "undefined" && location.protocol === "https:";
+      if (blocked) setLocalFailure({ method, url: attempted });
       setError(
-        controller.signal.aborted
-          ? "Request cancelled."
-          : err.name === "TimeoutError"
-            ? "Request timed out. Check that the server is running or increase Timeout in Settings."
-            : err instanceof TypeError && attemptedLocal && isHttpsApp
-              ? "Cannot reach localhost from an HTTPS site (" +
-                location.origin +
-                "). Check: (1) local server is running, (2) CORS allows " +
-                location.origin +
-                " and Private Network Access is enabled — or open WingOS locally (http://localhost:3000) / use an HTTPS tunnel."
-              : mode === "browser" && err instanceof TypeError
-                ? "Browser could not complete the request. Verify the local server is running and allows CORS for " +
-                  location.origin +
-                  "."
-                : err.message || "Request failed.",
+        blocked
+          ? "No readable response. Check the local server, browser permissions, redirects and CORS."
+          : controller.signal.aborted || err.name === "TimeoutError"
+            ? reason
+            : err.message || reason,
       );
     } finally {
       current.current = null;
@@ -543,7 +608,30 @@ function RequestWorkspace({
             .map((h) => [h.key, interpolate(h.value, envVars)]),
         );
         const runMode = isLocalUrl(url) ? "browser" : "server";
-        const result = await sendOnce({ url, method, headers, followRedirects }, runMode, controller.signal, timeoutSeconds);
+        let result;
+        try {
+          result = await sendOnce(
+            { url, method, headers, followRedirects },
+            runMode,
+            controller.signal,
+            timeoutSeconds,
+          );
+        } catch (error) {
+          const failure = {
+            id: crypto.randomUUID(),
+            url: url.split(/[?#]/)[0],
+            method,
+            transport: runMode,
+            ms: null,
+            status: 0,
+            reason: controller.signal.aborted ? "Cancelled" : "Collection request failed",
+            at: Date.now(),
+          };
+          setHistory((prev) => [failure, ...prev].slice(0, 25));
+          setBatch((prev) => [...prev, { ...failure, pass: false, name: task.name }]);
+          if (!controller.signal.aborted) onRecordNetwork?.(failure);
+          throw error;
+        }
         const pass = result.status < 400 && runAssertions(result, task.checks).every((r) => r.pass);
         if (!pass) failed++;
         const row = {
@@ -552,6 +640,8 @@ function RequestWorkspace({
           method,
           status: result.status,
           ms: result.ms,
+          transport: runMode,
+          bytes: result.limited || result.omitted ? null : result.bytes,
           at: Date.now(),
         };
         setHistory((prev) => [row, ...prev].slice(0, 25));
@@ -632,7 +722,7 @@ function RequestWorkspace({
   }
 
   function loadItem(item) {
-    if (busy || running) return;
+    if (busy || running || reviewBusy) return;
     resetRequest();
     setFile(null);
     setNotice("");
@@ -653,12 +743,7 @@ function RequestWorkspace({
     if (item.headers) setHeaders(item.headers);
     if (item.bodyType) setBodyType(item.bodyType);
     if (item.bodyText != null) setBodyText(item.bodyText);
-    setAssertions(
-      item.assertions || [
-        { id: "a1", type: "status_equals", target: "200" },
-        { id: "a2", type: "time_lt", target: "2000" },
-      ],
-    );
+    setAssertions(item.assertions || []);
   }
 
   const kvEditor = (rows, setRows, keyPlaceholder, valPlaceholder) => (
@@ -711,7 +796,7 @@ function RequestWorkspace({
   return (
     <div className={"labDesk" + (filesOpen ? " withFiles" : "")}>
       {filesOpen && (
-        <Explorer {...{ files, apis, openFile, busy, pane, setPane, running }} load={loadItem}>
+        <Explorer coverage={coverage} {...{ files, apis, openFile, busy, pane, setPane, running }} load={loadItem}>
           {pane === "Saved" && (
             <>
               <div className="row spread gap">
@@ -722,16 +807,18 @@ function RequestWorkspace({
               </div>
               <div className="labCollectionBtns">
                 <label className="btn small secondary labColBtn">
-                  <Upload size={12} /> Import Collection
+                  <Upload size={12} /> Import
                   <input type="file" accept=".json" hidden onChange={importFile} />
                 </label>
-                <button className="btn small secondary labColBtn" disabled={!collections.length} onClick={exportFile}>
-                  <Download size={12} /> Export Collection
+                <button
+                  className="btn small secondary labColBtn"
+                  disabled={!collections.length}
+                  onClick={exportFile}
+                >
+                  <Download size={12} /> Export
                 </button>
               </div>
-              <small>
-                Postman v2.1 compatible · secrets &amp; auth tokens are never exported. Saved locally in this browser.
-              </small>
+              <small>Saved in this browser. Review exported JSON before sharing.</small>
               {!!collections.length && (
                 <>
                   <small>
@@ -801,86 +888,116 @@ function RequestWorkspace({
               )}
             </>
           )}
-          {pane === "History" && (() => {
-            const todayStr = new Date().toDateString();
-            const yest = new Date();
-            yest.setDate(yest.getDate() - 1);
-            const yestStr = yest.toDateString();
-            const filteredHist = history.filter((h) => !histMethodFilter || h.method === histMethodFilter);
-            const groups = [
-              ["Today", filteredHist.filter((h) => new Date(h.at).toDateString() === todayStr)],
-              ["Yesterday", filteredHist.filter((h) => new Date(h.at).toDateString() === yestStr)],
-              ["Earlier", filteredHist.filter((h) => {
-                const d = new Date(h.at).toDateString();
-                return d !== todayStr && d !== yestStr;
-              })],
-            ].filter(([, list]) => list.length > 0);
-            return (
-              <>
-                <div className="row spread gap" style={{ paddingTop: 6 }}>
-                  <span className="row gap">
-                    <Clock size={14} className="orange" />
-                    <strong>History ({history.length})</strong>
-                  </span>
-                  {history.length > 0 && (
-                    <button
-                      type="button"
-                      className="textLink"
-                      style={{ fontSize: 11 }}
-                      onClick={() => setClearConfirmOpen(true)}
-                    >
-                      Clear
-                    </button>
-                  )}
-                </div>
-                {history.length > 0 && (
-                  <div className="labHistFilters">
-                    {["", "GET", "POST", "PUT", "PATCH", "DELETE"].map((m) => (
+          {pane === "History" &&
+            (() => {
+              const todayStr = new Date().toDateString();
+              const yest = new Date();
+              yest.setDate(yest.getDate() - 1);
+              const yestStr = yest.toDateString();
+              const filteredHist = history.filter(
+                (h) =>
+                  (!histMethodFilter || h.method === histMethodFilter) &&
+                  [h.url, h.status, h.reason, h.transport, h.method]
+                    .join(" ")
+                    .toLowerCase()
+                    .includes(historyQuery.toLowerCase()),
+              );
+              const groups = [
+                ["Today", filteredHist.filter((h) => new Date(h.at).toDateString() === todayStr)],
+                ["Yesterday", filteredHist.filter((h) => new Date(h.at).toDateString() === yestStr)],
+                [
+                  "Earlier",
+                  filteredHist.filter((h) => {
+                    const d = new Date(h.at).toDateString();
+                    return d !== todayStr && d !== yestStr;
+                  }),
+                ],
+              ].filter(([, list]) => list.length > 0);
+              return (
+                <>
+                  <div className="row spread gap" style={{ paddingTop: 6 }}>
+                    <span className="row gap">
+                      <Clock size={14} className="orange" />
+                      <strong>History ({history.length})</strong>
+                    </span>
+                    {history.length > 0 && (
                       <button
-                        key={m || "ALL"}
                         type="button"
-                        aria-pressed={histMethodFilter === m}
-                        onClick={() => setHistMethodFilter(m)}
+                        className="textLink"
+                        style={{ fontSize: 11 }}
+                        onClick={() => setClearConfirmOpen(true)}
                       >
-                        {m || "All"}
+                        Clear
                       </button>
-                    ))}
+                    )}
                   </div>
-                )}
-                {filteredHist.length === 0 ? (
-                  <p className="hint" style={{ fontSize: 11, margin: 0 }}>
-                    {history.length ? "No matching history entries." : "Recent HTTP calls appear here."}
-                  </p>
-                ) : (
-                  groups.map(([label, items]) => (
-                    <div key={label} className="labHistGroup">
-                      <div className="labHistGroupLabel">{label}</div>
-                      {items.map((h) => (
+                  {history.length > 0 && (
+                    <div className="labHistFilters">
+                      {["", ...METHODS].map((m) => (
                         <button
-                          key={h.id}
+                          key={m || "ALL"}
                           type="button"
-                          className="histItem mono"
-                          title={h.url}
-                          disabled={busy}
-                          onClick={() => loadItem(h)}
+                          aria-pressed={histMethodFilter === m}
+                          onClick={() => setHistMethodFilter(m)}
                         >
-                          <span className="labHistRow">
-                            <b data-method={h.method}>{h.method}</b>
-                            <span className={h.status >= 400 || !h.status ? "labBad" : h.status >= 300 ? "labWarn" : "labGood"}>
-                              {h.status || "ERR"}
-                            </span>
-                            <small>{h.ms != null ? `${h.ms} ms` : "—"}</small>
-                          </span>
-                          <span className="labHistUrl">{h.url.replace(/^https?:\/\//, "")}</span>
-                          <small className="dim">{new Date(h.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</small>
+                          {m || "All"}
                         </button>
                       ))}
                     </div>
-                  ))
-                )}
-              </>
-            );
-          })()}
+                  )}
+                  {!!history.length && (
+                    <input
+                      aria-label="Filter history"
+                      placeholder="Search path, status or transport"
+                      value={historyQuery}
+                      onChange={(e) => setHistoryQuery(e.target.value)}
+                    />
+                  )}
+                  {filteredHist.length === 0 ? (
+                    <p className="hint" style={{ fontSize: 11, margin: 0 }}>
+                      {history.length ? "No matching history entries." : "Recent HTTP calls appear here."}
+                    </p>
+                  ) : (
+                    groups.map(([label, items]) => (
+                      <div key={label} className="labHistGroup">
+                        <div className="labHistGroupLabel">{label}</div>
+                        {items.map((h) => (
+                          <button
+                            key={h.id}
+                            type="button"
+                            className="histItem mono"
+                            title={h.url}
+                            disabled={busy}
+                            onClick={() => loadItem(h)}
+                          >
+                            <span className="labHistRow">
+                              <b data-method={h.method}>{h.method}</b>
+                              <span
+                                className={
+                                  h.status >= 400 || !h.status ? "labBad" : h.status >= 300 ? "labWarn" : "labGood"
+                                }
+                              >
+                                {h.status || "ERR"}
+                              </span>
+                              <small>{h.ms != null ? `${h.ms} ms` : "—"}</small>
+                            </span>
+                            <small>
+                              {[h.transport, h.reason, h.bytes != null ? h.bytes + " B" : ""]
+                                .filter(Boolean)
+                                .join(" · ")}
+                            </small>
+                            <span className="labHistUrl">{h.url.replace(/^https?:\/\//, "")}</span>
+                            <small className="dim">
+                              {new Date(h.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                            </small>
+                          </button>
+                        ))}
+                      </div>
+                    ))
+                  )}
+                </>
+              );
+            })()}
         </Explorer>
       )}
       <div className="labMain">
@@ -902,7 +1019,14 @@ function RequestWorkspace({
             </button>
           ) : (
             <>
-              <span className="labAutoChip" title={mode === "browser" ? "Localhost URLs are sent directly from your browser." : "Public URLs are routed automatically through the WingOS server proxy."}>
+              <span
+                className="labAutoChip"
+                title={
+                  mode === "browser"
+                    ? "Localhost URLs are sent directly from your browser."
+                    : "Public URLs are routed automatically through the WingOS server proxy."
+                }
+              >
                 {mode === "browser" ? "Auto · Local" : "Auto · Cloud"}
               </span>
               <button onClick={() => setShowSave(!showSave)} aria-pressed={showSave}>
@@ -945,7 +1069,8 @@ function RequestWorkspace({
                     className="btn secondary"
                     onClick={() => setMethodOpen(!methodOpen)}
                   >
-                    <b data-method={method}>{method}</b> ▾
+                    <MethodIcon size={13} />
+                    <b data-method={method}>{method}</b> <ChevronDown size={12} />
                   </button>
                   {methodOpen && (
                     <div>
@@ -971,10 +1096,12 @@ function RequestWorkspace({
                   onChange={(e) => {
                     setPathValues({});
                     setUrl(e.target.value);
+                    setLocalFailure(null);
+                    setLocalPage(false);
                   }}
-                  placeholder="{{BASE_URL}}/api/health or https://..."
+                  placeholder="Enter a URL or project path, e.g. /api/users"
                   required
-                  style={{ flex: 1, minWidth: 0, fontFamily: "monospace", padding: 12, borderRadius: 9 }}
+                  style={{ flex: 1, minWidth: 0, fontFamily: "inherit", padding: "6px 10px", borderRadius: 5 }}
                   aria-label="Request URL"
                 />
                 {busy ? (
@@ -990,7 +1117,7 @@ function RequestWorkspace({
                     Cancel
                   </button>
                 ) : (
-                  <button key="submit" disabled={running} type="submit" className="btn small">
+                  <button key="submit" disabled={running || reviewBusy} type="submit" className="btn small">
                     <Play size={13} /> Send
                   </button>
                 )}
@@ -1022,6 +1149,7 @@ function RequestWorkspace({
               </div>
               {expanded && (
                 <div className="labEditor">
+                  <p className="labHelp">{help[reqTab]}</p>
                   {reqTab === "settings" && (
                     <div className="labSettingsGrid">
                       <div className="labSettingRow">
@@ -1045,23 +1173,31 @@ function RequestWorkspace({
                         <div>
                           <strong>Automatic Routing</strong>
                           <small>
-                            Localhost requests run directly from your browser; hosted HTTPS requests route via WingOS automatically.
+                            Localhost requests run directly from your browser; hosted HTTPS requests route via
+                            WingOS automatically.
                           </small>
                         </div>
-                        <span className="labSettingPill">{mode === "server" ? "Auto · Cloud" : "Auto · Local"}</span>
+                        <span className="labSettingPill">
+                          {mode === "server" ? "Auto · Cloud" : "Auto · Local"}
+                        </span>
                       </div>
                       <div className="labSettingRow">
                         <div>
                           <strong>Follow Redirects</strong>
-                          <small>Automatically follow HTTP 301/302/303/307/308 redirects (up to 5 hops). Auth headers are stripped across origins.</small>
+                          <small>
+                            {mode === "browser"
+                              ? "Local requests stop at redirects. Enter the final URL directly."
+                              : "Follow up to five redirects for supported requests."}
+                          </small>
                         </div>
                         <label className="labToggleCheck">
                           <input
                             type="checkbox"
-                            checked={followRedirects}
+                            disabled={mode === "browser"}
+                            checked={mode === "server" && followRedirects}
                             onChange={(e) => setFollowRedirects(e.target.checked)}
                           />
-                          <span>{followRedirects ? "On" : "Off"}</span>
+                          <span>{mode === "server" && followRedirects ? "On" : "Off"}</span>
                         </label>
                       </div>
                       <div className="labSettingRow">
@@ -1235,6 +1371,49 @@ function RequestWorkspace({
             </form>
             {reply ? (
               <Response reply={reply} history={history} results={assertResults} notify={notify} />
+            ) : localFailure ? (
+              <div className="labSummary" role="status">
+                <h3>Browser could not read the local response</h3>
+                <p>
+                  Even HTTP 200 can be hidden by CORS. Check that the local server is running, use the final URL
+                  and allow local network access if your browser asks.
+                </p>
+                <p>
+                  If DevTools reports a missing CORS header, allow <strong>{location.origin}</strong> on the local
+                  test route. For Express with the cors package, before your routes:
+                </p>
+                <pre>{'const allowWing = cors({ origin: "'+location.origin+'" })\napp.options("/", allowWing)\napp.get("/", allowWing, homeHandler)'}</pre>
+                <p>
+                  Replace / and homeHandler with your own route and handler. Allow OPTIONS, the method and requested
+                  headers for preflight. Keep authentication enabled.
+                </p>
+                {localFailure.method === "GET" && (
+                  <>
+                    <button className="btn small secondary" onClick={() => setLocalPage(!localPage)}>
+                      {localPage ? "Hide page" : "Preview local page"}
+                    </button>
+                    {" · "}
+                    <a href={localFailure.url} target="_blank" rel="noreferrer">
+                      Open page without query parameters ↗
+                    </a>
+                    {localPage && (
+                      <>
+                        <p>
+                          Separate GET without custom headers or query. The browser may prevent embedding. This
+                          view cannot read response data.
+                        </p>
+                        <iframe
+                          sandbox="allow-scripts"
+                          title="Local page"
+                          referrerPolicy="no-referrer"
+                          style={{ width: "100%", height: "42vh", background: "white", border: 0 }}
+                          src={localFailure.url}
+                        />
+                      </>
+                    )}
+                  </>
+                )}
+              </div>
             ) : (
               <div className="labBlank">
                 {busy ? (
@@ -1250,7 +1429,8 @@ function RequestWorkspace({
                     </span>
                     <strong>Ready to inspect your API</strong>
                     <span>
-                      Select an endpoint or enter a request URL, then send a request to view its response, headers, test results, and visualizations.
+                      Select an endpoint or enter a request URL, then send a request to view its response, headers,
+                      test results, and visualizations.
                     </span>
                   </>
                 )}
@@ -1277,7 +1457,8 @@ function RequestWorkspace({
           <div className="labConfirmCard">
             <h3>Clear request history?</h3>
             <p>
-              This will remove the saved request history for the current project. Saved collections will not be affected.
+              This will remove the saved request history for the current project. Saved collections will not be
+              affected.
             </p>
             <div className="labConfirmActions">
               <button type="button" className="btn small secondary" onClick={() => setClearConfirmOpen(false)}>
@@ -1303,6 +1484,7 @@ function RequestWorkspace({
       {review && (
         <div className="labReview">
           <InlineReview
+            key={reply?.requestId || method}
             category="API"
             initiallyOpen
             onClose={() => setReview(false)}
@@ -1311,13 +1493,23 @@ function RequestWorkspace({
             suggestion={
               reply
                 ? "Explain HTTP " + reply.status + " and my test results. What should I check next?"
-                : "How should I test this " + method + " request?"
+                : localFailure
+                  ? "How can I diagnose a browser fetch failure on localhost, including CORS?"
+                  : "How should I test this " + method + " request?"
             }
             evidence={{
               method: reply?.method || method,
               status: reply?.status,
               ms: reply?.ms,
               bytes: reply?.bytes,
+              type: reply?.contentType?.split(";")[0]?.slice(0, 60),
+              redirected: !!reply?.redirect,
+              limited: !!reply?.limited,
+              localReadFailed: !!localFailure,
+              failed: assertResults
+                .filter((a) => !a.pass)
+                .slice(0, 4)
+                .map((a) => a.name),
               passed: assertResults.filter((a) => a.pass).length,
               checks: assertResults.length,
             }}

@@ -1459,3 +1459,55 @@
   background: rgba(24, 24, 27, 0.04);
   border-color: rgba(24, 24, 27, 0.1);
 }
+
+.labDesk .labReview{top:56px;bottom:72px;max-height:none;width:min(520px,95vw)}
+.labReview .wingAiCard{min-height:100%;box-sizing:border-box}
+.labReview .wingAiCardAnswer {white-space:normal;overflow:auto;background:transparent;border:0;padding:0}
+.labReview .labDocument {padding:0;font:inherit;color:inherit}
+.labReview :is(h1,h2,h3,strong){color:#fbad70;font-size:15px}
+.labReview table{border-collapse:collapse;width:100%}
+.labReview :is(th,td){padding:6px;border-bottom:1px solid var(--line);text-align:left}
+.labReview .wingAiAskBtn,.labReview .wingAiEditBtn{border-radius:8px;box-shadow:none;background:color-mix(in srgb,var(--orange) 16%,transparent)}
+.labDesk .labHelp{margin:0 0 9px;color:var(--dim);line-height:1.5;font-size:12px}
+.labDesk .labSummary{padding:16px 20px;overflow:auto;font-size:13px;line-height:1.55;overflow-wrap:anywhere}
+.labSummary h3{font-size:17px;margin:0 0 8px}
+.labSummary p{margin:5px 0 10px}
+.labSummary pre{white-space:pre-wrap}
+.labDesk .labColBtn{display:inline-flex!important;align-items:center;gap:6px;height:32px;margin:0;box-sizing:border-box}
+.labDesk .labColBtn input[hidden]{display:none}
+.labDesk .labPreviewShell,.labDesk .labPreviewStage,.labDesk .labPreviewFrame{min-height:0}
+.labDesk .labPreviewSizes{flex-wrap:wrap}
+.labDesk .labPreviewSizes button{width:auto;min-width:28px;padding:4px 7px}
+.labPreviewStage .labPreviewFrame{max-width:100%}
+.labDesk .labPreviewBar {height:auto;flex-shrink:0}
+.labDesk :is(.labHistUrl,.histItem,.labEndpoint,.labTabs button,.labEditor input){font-family:inherit}
+.labDesk .labEditor .row {align-items:center}
+.labDesk .labResultTabs{flex-wrap:wrap;height:auto}
+.labDesk .labResultTabs .labStats{flex-wrap:wrap}
+.labDesk .labSummary p{padding:0;line-height:1.6}
+.labDesk .methodPicker>.btn{display:flex;align-items:center;gap:6px;justify-content:center}
+.labDesk .labSummary .labTools{margin-top:18px}
+.labDesk .labSummary .labChart{height:clamp(140px,26dvh,280px)}
+@media(max-width:640px){
+  .labDesk .methodPicker>.btn svg{display:none}
+  .labDesk .labResultTabs .labStats{margin:0}
+  .labDesk .labPreviewBar>.dim{display:none}
+}
+
+@media(max-width:960px){
+  .flatWorkspace.labShell .wsBody.apiRightRail {
+    display:grid;
+    grid-template-columns:minmax(0,1fr) 38px!important;
+    grid-template-rows:minmax(0,1fr);
+  }
+  .flatWorkspace.labShell .apiRightRail>.wsContent{grid-area:1/1}
+  .flatWorkspace.labShell .apiRightRail>.wsSidebar.sxpRail{
+    grid-area:1/2;position:static;display:block;padding:6px 1px;overflow:auto;border-left:1px solid var(--line)
+  }
+  .apiRightRail .sxpRailNav{flex-direction:column;width:100%}
+  .flatWorkspace.labShell .apiRightRail .sxpRailNav .wsNavItem.sxpRailItem{justify-content:center;width:100%;padding:0}
+  .apiRightRail .wsNavLabel,.apiRightRail .badgeCount{display:none!important}
+  .labShell .labDesk .wingNextToggle{right:46px}
+  .labDesk .labSummary{padding:12px 14px 60px}
+  .labDesk .labOutcomeBar{padding:4px 7px}
+}
