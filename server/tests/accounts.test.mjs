@@ -269,13 +269,20 @@ test(
 
     const url = "http://127.0.0.1:" + fixture.address().port;
     const verify = data => request("traffic/verify-target", { url, projectId: created.id, method: "http", ...data }, first);
-    const issued = await (await verify({ action: "generate" })).json();
-    const token = issued.target.token;
-    assert.equal((await verify({ token: "wingos-verify=stale" })).status, 409);
-    proof = token + "-suffix";
-    assert.equal((await verify({ token })).status, 403);
-    proof = token + "\n";
-    assert.equal((await (await verify({ token })).json()).target.verified, true);
+    const challenge = await verify({ action: "generate" });
+    if (challenge.status === 404) {
+      // The public server explicitly disables traffic testing in this release.
+      assert.deepEqual(await challenge.json(), { error: "Coming soon" });
+    } else {
+      assert.ok(challenge.ok);
+      const issued = await challenge.json();
+      const token = issued.target.token;
+      assert.equal((await verify({ token: "wingos-verify=stale" })).status, 409);
+      proof = token + "-suffix";
+      assert.equal((await verify({ token })).status, 403);
+      proof = token + "\n";
+      assert.equal((await (await verify({ token })).json()).target.verified, true);
+    }
 
     for (const kind of ["performance", "full"]) {
       const queued = await request("audit/" + kind, { url: "file:///invalid", background: true }, first);
