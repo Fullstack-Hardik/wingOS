@@ -109,6 +109,7 @@ const CodeMirror = dynamic(() => import("@uiw/react-codemirror"), {
   ssr: false,
   loading: () => <div className="labEmptyState">Loading editor…</div>,
 });
+import { EditorView } from "@uiw/react-codemirror";
 import { json as cmJson } from "@codemirror/lang-json";
 import { html as cmHtml } from "@codemirror/lang-html";
 import { javascript as cmJs } from "@codemirror/lang-javascript";
@@ -128,6 +129,7 @@ export function Code({ text, format, wrap = true, query = "" }) {
 
   const extensions = useMemo(() => {
     const ext = [];
+    if (wrap) ext.push(EditorView.lineWrapping);
     if (f === "json" || f === "bson") ext.push(cmJson());
     else if (f === "html" || f === "xml") ext.push(cmHtml());
     else if (f === "javascript" || f === "js" || f === "ts" || f === "jsx" || f === "mjs")
@@ -136,7 +138,7 @@ export function Code({ text, format, wrap = true, query = "" }) {
     else if (f === "css") ext.push(cmCss());
     else if (f === "python" || f === "py") ext.push(cmPy());
     return ext;
-  }, [f]);
+  }, [f, wrap]);
 
   if (!displayText && query) {
     return (
