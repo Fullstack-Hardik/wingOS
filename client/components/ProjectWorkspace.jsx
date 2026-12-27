@@ -1,5 +1,5 @@
 "use client";
-import ProjectActivity,{scopeFor} from "./ProjectActivity";
+import {scopeFor} from "./ProjectActivity";
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import dynamic from "next/dynamic";
 import {
@@ -692,7 +692,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
         </div>
       </header>
 
-      <div className={section === "api-testing" ? "wsBody apiRightRail" : "wsBody"}>
+      <div className={section === "api-testing" ? "wsBody apiLeftRail" : "wsBody"}>
         <SlidingNavRail
           items={PROJECT_SECTIONS.map((item) => ({
             ...item,
@@ -725,10 +725,6 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
 
               </div>
 
-              <button type="button" className="auditPanel activityLink" onClick={()=>setSection("api-testing")}>
-                <strong>API Testing · {code.routes?.length||0} routes in source ↗</strong>
-                <ProjectActivity project={project} user={user}/>
-              </button>
               <AuditMetrics page={page} seo={seo} ssl={sslInfo} deep={deep} lhAudit={lhAudit} monitors={monitors} checkStates={checkStates} stats={overviewStats} onSelect={setSection} onAudit={runFullAudit} busy={Boolean(busy)} hasUrl={Boolean(project.url)}/>
               {devNetwork.length > 0 && <div className="twoColCharts">
                 <ChartCard title="HTTP Status Distribution" unit="requests" source="Observed HTTP / API / HAR / browser" period="Current evidence">

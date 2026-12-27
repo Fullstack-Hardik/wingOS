@@ -1,4 +1,5 @@
 "use client";
+import { Globe, GitBranch, Clock } from "lucide-react";
 import { useEffect, useState } from "react";
 
 export function scopeFor(user, project) {
@@ -26,11 +27,33 @@ export default function ProjectActivity({ user, project, compact = false }) {
   const last = Math.max(Number(project.updated) || 0, latest?.at || 0);
   const times = rows.filter((row) => Number.isFinite(row.ms)).reverse();
   const peak = Math.max(1, ...times.map((row) => row.ms));
+  const completed = rows.filter((r) => r.status >= 200 && r.status < 300).length;
   return (
     <span className="projectActivity">
-      <small>
-        {project.localOnly ? "Local folder" : "Saved project"}
-        {last ? " · Last activity " + new Date(last).toLocaleString() : ""}
+      {!compact && project.url && (
+        <small className="projectDetail">
+          <Globe size={13} />
+          {project.url.replace(/^https?:\/\//, "")}
+        </small>
+      )}
+      {!compact && project.repo && (
+        <small className="projectDetail">
+          <GitBranch size={13} />
+          {project.repo}
+        </small>
+      )}
+      <small className="projectDetail">
+        <Clock size={13} />
+        {project.localOnly ? "Local folder" : "Saved"}
+        {last
+          ? " · Last activity " +
+            new Date(last).toLocaleString([], {
+              day: "numeric",
+              month: "short",
+              hour: "2-digit",
+              minute: "2-digit",
+            })
+          : ""}
       </small>
       {latest && (
         <small>
@@ -40,10 +63,19 @@ export default function ProjectActivity({ user, project, compact = false }) {
       )}
       {!compact && latest && (
         <>
-          <small>
-            {rows.length} recent requests on this device ·{" "}
-            {rows.filter((r) => !r.status || r.status >= 400).length} errors or incomplete
-          </small>
+          <span className="projectTotals">
+            {[
+              ["Runs", rows.length],
+              ["HTTP 2xx", completed],
+              ["Other", rows.length - completed],
+            ].map(([name, n]) => (
+              <span key={name}>
+                <small>{name}</small>
+                <strong>{n}</strong>
+              </span>
+            ))}
+          </span>
+          <small>Recent activity on this device · response time in ms</small>
           {times.length > 0 && (
             <span
               className="projectTiming"

@@ -601,19 +601,19 @@
 }
 
 /* =====================================================================
- * Right-Side Compact Icon Rail for API Testing (keeps top header clean)
+ * Left-Side Compact Icon Rail for API Testing (keeps top header clean)
  * ===================================================================== */
 @media (min-width: 761px) {
-  .flatWorkspace .wsBody.apiRightRail {
+  .flatWorkspace .wsBody.apiLeftRail {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 54px;
+    grid-template-columns: 54px minmax(0, 1fr);
   }
-  .flatWorkspace .wsBody.apiRightRail > .wsContent {
-    grid-column: 1;
+  .flatWorkspace .wsBody.apiLeftRail > .wsContent {
+    grid-column: 2;
     grid-row: 1;
   }
-  .flatWorkspace .wsBody.apiRightRail > .wsSidebar.sxpRail {
-    grid-column: 2;
+  .flatWorkspace .wsBody.apiLeftRail > .wsSidebar.sxpRail {
+    grid-column: 1;
     grid-row: 1;
     padding: 10px 6px;
     border-right: 0;
@@ -621,16 +621,16 @@
     box-shadow: none;
     overflow-x: hidden;
   }
-  .flatWorkspace .wsBody.apiRightRail .wsNavLabel,
-  .flatWorkspace .wsBody.apiRightRail .badgeCount {
+  .flatWorkspace .wsBody.apiLeftRail .wsNavLabel,
+  .flatWorkspace .wsBody.apiLeftRail .badgeCount {
     display: none !important;
   }
-  .flatWorkspace .wsBody.apiRightRail .wsNavItem.sxpRailItem {
+  .flatWorkspace .wsBody.apiLeftRail .wsNavItem.sxpRailItem {
     justify-content: center;
     padding: 0;
     min-height: 40px;
   }
-  .flatWorkspace .wsBody.apiRightRail .sxpNavPill::before {
+  .flatWorkspace .wsBody.apiLeftRail .sxpNavPill::before {
     left: auto;
     right: 0;
     border-radius: 3px 0 0 3px;
@@ -1495,19 +1495,35 @@
 }
 
 @media(max-width:960px){
-  .flatWorkspace.labShell .wsBody.apiRightRail {
+  .flatWorkspace.labShell .wsBody.apiLeftRail {
     display:grid;
-    grid-template-columns:minmax(0,1fr) 38px!important;
+    grid-template-columns:38px minmax(0,1fr)!important;
     grid-template-rows:minmax(0,1fr);
   }
-  .flatWorkspace.labShell .apiRightRail>.wsContent{grid-area:1/1}
-  .flatWorkspace.labShell .apiRightRail>.wsSidebar.sxpRail{
-    grid-area:1/2;position:static;display:block;padding:6px 1px;overflow:auto;border-left:1px solid var(--line)
+  .flatWorkspace.labShell .apiLeftRail>.wsContent{grid-area:1/2}
+  .flatWorkspace.labShell .apiLeftRail>.wsSidebar.sxpRail{
+    grid-area:1/1;position:static;display:block;padding:6px 1px;overflow:auto;border-left:1px solid var(--line)
   }
-  .apiRightRail .sxpRailNav{flex-direction:column;width:100%}
-  .flatWorkspace.labShell .apiRightRail .sxpRailNav .wsNavItem.sxpRailItem{justify-content:center;width:100%;padding:0}
-  .apiRightRail .wsNavLabel,.apiRightRail .badgeCount{display:none!important}
-  .labShell .labDesk .wingNextToggle{right:46px}
+  .apiLeftRail .sxpRailNav{flex-direction:column;width:100%}
+  .flatWorkspace.labShell .apiLeftRail .sxpRailNav .wsNavItem.sxpRailItem{justify-content:center;width:100%;padding:0}
+  .apiLeftRail .wsNavLabel,.apiLeftRail .badgeCount{display:none!important}
+  .labShell .labDesk .wingNextToggle{right:12px}
   .labDesk .labSummary{padding:12px 14px 60px}
   .labDesk .labOutcomeBar{padding:4px 7px}
 }
+.labDesk .routePanel{padding:12px;display:grid;gap:8px;border-bottom:1px solid var(--line)}
+.labDesk .routeCounts{display:flex;gap:4px;flex-wrap:wrap}
+.labDesk .routePanel button{font-size:11px;padding:3px 6px}
+.labDesk .routeCounts button[aria-pressed=true]{background:var(--elevated);box-shadow:inset 0 0 0 1px var(--line)}
+.inspectGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:9px;margin:14px 0}
+.inspectGrid .auditPanel,.resourceBars,.captureHelp{padding:13px;display:grid;gap:7px;min-width:0}
+.inspectGrid strong{font-size:18px;letter-spacing:-.03em}
+.labSummary small,.labSummary .inspectGrid small{color:var(--dim)}
+.resourceBars{margin:12px 0}
+.resourceBars>div{display:grid;align-items:center;grid-template-columns:72px 1fr 44px;gap:10px}
+.resourceBars>div span+span{background:var(--line);height:7px;border-radius:8px;overflow:hidden}
+.resourceBars i{display:block;height:100%;background:linear-gradient(90deg,#eb824e,#ffc38c)}
+.reviewShade{position:fixed;inset:0;background:#09090b38;z-index:160}
+.labDesk .reviewShade .labReview{top:auto;bottom:86px;max-height:80dvh;min-height:0}
+.labDesk .reviewShade .labReview:has(.wingAiCardAnswer){top:0;bottom:0;right:0;max-height:100dvh;width:min(570px,96vw);border-radius:0}
+.labReview:has(.wingAiCardAnswer) .wingAiCard{border-radius:0}

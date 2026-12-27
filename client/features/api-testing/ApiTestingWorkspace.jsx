@@ -1,5 +1,7 @@
 "use client";
 import { importTemplates, exportTemplates } from "./collections.mjs";
+import { responseFacts } from "./diagnostics.mjs";
+import LocalCapture from "./LocalCapture";
 import InlineReview from "../../components/InlineReview";
 import { sendOnce } from "./transport.mjs";
 import { useEffect, useRef, useMemo, useState } from "react";
@@ -205,6 +207,7 @@ function RequestWorkspace({
   const [expanded, setExpanded] = useState(false);
   const [review, setReview] = useState(false);
   const [reviewBusy, setReviewBusy] = useState(false);
+  const sourceApis = useMemo(() => endpoints(routes, [], [], [], projectUrl, true), [routes, projectUrl]);
   const apis = useMemo(
     () => endpoints(routes, traffic, history, collections, projectUrl),
     [routes, traffic, history, collections, projectUrl],
@@ -251,7 +254,8 @@ function RequestWorkspace({
   const [method, setMethod] = useState("GET");
   const MethodIcon = methodIcons[method] || Send;
   const [url, setUrl] = useState(projectUrl || "");
-  const isLocalUrl = (val) => /^(https?:\/\/)?(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(String(val || "").trim());
+  const isLocalUrl = (val) =>
+    /^(https?:\/\/)?(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(String(val || "").trim());
   const [localPage, setLocalPage] = useState(false);
   const [localFailure, setLocalFailure] = useState(null);
   const [historyQuery, setHistoryQuery] = useState("");
@@ -283,6 +287,7 @@ function RequestWorkspace({
   const [saveName, setSaveName] = useState("");
 
   const [reply, setReply] = useState(null);
+  const facts = useMemo(() => responseFacts(reply), [reply]);
   const [assertResults, setAssertResults] = useState([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -796,7 +801,12 @@ function RequestWorkspace({
   return (
     <div className={"labDesk" + (filesOpen ? " withFiles" : "")}>
       {filesOpen && (
-        <Explorer coverage={coverage} {...{ files, apis, openFile, busy, pane, setPane, running }} load={loadItem}>
+        <Explorer
+          sourceApis={sourceApis}
+          coverage={coverage}
+          {...{ files, apis, openFile, busy, pane, setPane, running }}
+          load={loadItem}
+        >
           {pane === "Saved" && (
             <>
               <div className="row spread gap">
@@ -1374,6 +1384,17 @@ function RequestWorkspace({
             ) : localFailure ? (
               <div className="labSummary" role="status">
                 <h3>Browser could not read the local response</h3>
+                {localFailure.method === "GET" && (
+                  <LocalCapture
+                    url={localFailure.url}
+                    onResult={(r) => {
+                      setReply(r);
+                      setError("");
+                      setLocalFailure(null);
+                      setExpanded(false);
+                    }}
+                  />
+                )}
                 <p>
                   Even HTTP 200 can be hidden by CORS. Check that the local server is running, use the final URL
                   and allow local network access if your browser asks.
@@ -1382,10 +1403,14 @@ function RequestWorkspace({
                   If DevTools reports a missing CORS header, allow <strong>{location.origin}</strong> on the local
                   test route. For Express with the cors package, before your routes:
                 </p>
-                <pre>{'const allowWing = cors({ origin: "'+location.origin+'" })\napp.options("/", allowWing)\napp.get("/", allowWing, homeHandler)'}</pre>
+                <pre>
+                  {'const allowWing = cors({ origin: "' +
+                    location.origin +
+                    '" })\napp.options("/", allowWing)\napp.get("/", allowWing, homeHandler)'}
+                </pre>
                 <p>
-                  Replace / and homeHandler with your own route and handler. Allow OPTIONS, the method and requested
-                  headers for preflight. Keep authentication enabled.
+                  Replace / and homeHandler with your own route and handler. Allow OPTIONS, the method and
+                  requested headers for preflight. Keep authentication enabled.
                 </p>
                 {localFailure.method === "GET" && (
                   <>
@@ -1482,38 +1507,49 @@ function RequestWorkspace({
       )}
 
       {review && (
-        <div className="labReview">
-          <InlineReview
-            key={reply?.requestId || method}
-            category="API"
-            initiallyOpen
-            onClose={() => setReview(false)}
-            onPending={setReviewBusy}
-            onError={setError}
-            suggestion={
-              reply
-                ? "Explain HTTP " + reply.status + " and my test results. What should I check next?"
-                : localFailure
-                  ? "How can I diagnose a browser fetch failure on localhost, including CORS?"
-                  : "How should I test this " + method + " request?"
+        <div
+          className="reviewShade"
+          onPointerDown={(e) => {
+            if (e.target === e.currentTarget) {
+              setReview(false);
+              setReviewBusy(false);
             }
-            evidence={{
-              method: reply?.method || method,
-              status: reply?.status,
-              ms: reply?.ms,
-              bytes: reply?.bytes,
-              type: reply?.contentType?.split(";")[0]?.slice(0, 60),
-              redirected: !!reply?.redirect,
-              limited: !!reply?.limited,
-              localReadFailed: !!localFailure,
-              failed: assertResults
-                .filter((a) => !a.pass)
-                .slice(0, 4)
-                .map((a) => a.name),
-              passed: assertResults.filter((a) => a.pass).length,
-              checks: assertResults.length,
-            }}
-          />
+          }}
+        >
+          <div className="labReview">
+            <InlineReview
+              key={reply?.requestId || method}
+              category="API"
+              initiallyOpen
+              onClose={() => setReview(false)}
+              onPending={setReviewBusy}
+              onError={setError}
+              suggestion={
+                reply
+                  ? "Explain HTTP " + reply.status + " and my test results. What should I check next?"
+                  : localFailure
+                    ? "How can I diagnose a browser fetch failure on localhost, including CORS?"
+                    : "How should I test this " + method + " request?"
+              }
+              evidence={{
+                method: reply?.method || method,
+                status: reply?.status,
+                ms: reply?.ms,
+                bytes: reply?.bytes,
+                type: reply?.contentType?.split(";")[0]?.slice(0, 60),
+                redirected: !!reply?.redirect,
+                limited: !!reply?.limited,
+                ...facts,
+                localReadFailed: !!localFailure,
+                failed: assertResults
+                  .filter((a) => !a.pass)
+                  .slice(0, 4)
+                  .map((a) => a.name),
+                passed: assertResults.filter((a) => a.pass).length,
+                checks: assertResults.length,
+              }}
+            />
+          </div>
         </div>
       )}
       <button

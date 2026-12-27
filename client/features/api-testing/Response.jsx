@@ -411,27 +411,98 @@ function Visual({ data, history, view, query }) {
 function Overview({ reply, format, results, data, error, history, open }) {
   const html = useMemo(() => (format === "HTML" ? inspectHtml(reply.body, reply.url) : null), [format, reply]);
   const measured = history.filter((h) => Number.isFinite(h.ms));
+  const same = reply.capture
+    ? []
+    : history.filter(
+        (h) => h.method === reply.method && h.url === (reply.redirect?.originalUrl||reply.url).split(/[?#]/)[0] && h.reason !== "Cancelled",
+      );
+  const ok = same.filter((h) => h.status >= 200 && h.status < 300).length;
+  const counts = { ...html, ...reply.capture?.dom };
+  const bars = html
+    ? [
+        ["Images", counts.images],
+        ["Scripts", counts.scripts],
+        ["Styles", counts.styles],
+        ["Links", counts.links],
+        ["Forms", counts.forms],
+      ]
+    : [];
+  const max = Math.max(1, ...bars.map((b) => b[1]));
   return (
     <div className="labSummary">
+      <small>
+        {reply.capture
+          ? "Imported Chromium capture · load time"
+          : reply.redirect?.followed
+            ? "Final response after redirect"
+            : "Response inspection"}
+      </small>
       <h3>{html?.title || format + " response"}</h3>
       <p>
         {/^\s*redirecting\b/i.test(reply.body || "")
-          ? "The body contains a redirect message. Check Location or enter the final URL."
+          ? "Redirect message received. Check Location and use the final URL."
           : nextCheck(reply.status)}
       </p>
-
+      <div className="inspectGrid">
+        {[
+          [reply.capture ? "Load time" : "Response time", reply.ms + " ms"],
+          [
+            reply.limited && !reply.capture ? "Captured bytes" : "Bytes",
+            reply.omitted ? "Unavailable" : reply.bytes,
+          ],
+          ...(reply.capture
+            ? [
+                ["Requests", reply.capture.requests],
+                ["Page errors", reply.capture.errors],
+              ]
+            : [
+                ["Recent 2xx rate", same.length >= 2 ? Math.round((ok * 100) / same.length) + "%" : "Need 2 runs"],
+                ["Matching runs", same.length],
+              ]),
+          ...(html
+            ? [
+                ["Images", counts.images],
+                ["Scripts", counts.scripts],
+                ["Missing alt", counts.missingAlt],
+              ]
+            : []),
+        ].map(([label, value]) => (
+          <div className="auditPanel" key={label}>
+            <small>{label}</small>
+            <strong>{value}</strong>
+          </div>
+        ))}
+      </div>
+      {!reply.capture && (
+        <small>
+          Success rate uses recent attempts for this method and path, excluding cancellations. Query values are
+          ignored.
+        </small>
+      )}
       {html && (
         <>
           <p>
-            {html.heading ? "Page heading · " + html.heading : "No top-level heading found in the captured HTML."}
+            <b>Page heading</b> · {html.heading || "None found in the captured markup"}
           </p>
-          <p>
-            {html.images} images · {html.missingAlt} missing alt attributes · {html.scripts} scripts
-          </p>
-          <p>
-            Expected JSON? Check the API path and any login redirect. A page can return HTTP 200 even when the API
-            path is wrong.
-          </p>
+          <div className="auditPanel resourceBars">
+            <strong>{reply.capture ? "Rendered document" : "Captured HTML"} · element counts</strong>
+            {bars.map(([name, n]) => (
+              <div key={name}>
+                <span>{name}</span>
+                <span>
+                  <i style={{ width: (n / max) * 100 + "%" }} />
+                </span>
+                <b>{n}</b>
+              </div>
+            ))}
+          </div>
+          {reply.capture?.screenshot && (
+            <img
+              style={{ width: "100%" }}
+              alt="Local Chromium screenshot"
+              src={"data:image/jpeg;base64," + reply.capture.screenshot}
+            />
+          )}
         </>
       )}
       {format === "JSON" && !error && data != null && (
@@ -656,7 +727,7 @@ export default function Response({ reply, results, history, notify }) {
         </div>
       </div>
 
-      {!isPreview && (reply.status>=300||results.length>0||reply.redirect?.followed) && (
+      {!isPreview && (reply.status >= 300 || results.length > 0 || reply.redirect?.followed) && (
         <div
           className={
             "labOutcomeBar " + (reply.status >= 400 ? "is-err" : reply.status >= 300 ? "is-warn" : "is-ok")
@@ -677,10 +748,11 @@ export default function Response({ reply, results, history, notify }) {
                 : reply.status >= 400
                   ? "Client error"
                   : reply.status >= 300
-                    ? reply.status===304?"Not modified":"Redirect response"
+                    ? reply.status === 304
+                      ? "Not modified"
+                      : "Redirect response"
                     : "Success"}
             </strong>{" "}
-
             {results.length > 0 ? ` · ${passedCount}/${results.length} checks passed` : ""}
             {reply.redirect?.followed ? " · Redirect followed automatically" : ""}
           </span>

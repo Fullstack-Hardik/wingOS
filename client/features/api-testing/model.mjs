@@ -41,7 +41,7 @@ export function treeFor(files) {
 }
 
 // Only project evidence and URLs the user has already supplied. No background requests.
-export function endpoints(routes, traffic, history, collections, base) {
+export function endpoints(routes, traffic, history, collections, base, sourceOnly=false) {
   const unique = new Map();
   function add(method, address, source) {
     method = String(method || "GET").toUpperCase();
@@ -70,7 +70,7 @@ export function endpoints(routes, traffic, history, collections, base) {
     .forEach((r) => add(r.method, r.url, "Network"));
   collections.forEach((r) => add(r.method, r.url, "Saved"));
   history.forEach((r) => add(r.method, r.url, "History"));
-  if (base) add("GET", base, "Project");
+  if (base&&!sourceOnly) add("GET", base, "Project");
   return [...unique.values()];
 }
 

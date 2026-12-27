@@ -32,6 +32,31 @@ export function routeIndex() {
     const lines = [0];
     for (let i = 0; i < text.length; i++) if (text[i] === "\n") lines.push(i + 1);
     let line = 0;
+    const prefix = text.match(/\bconst\s+path\s*=\s*\w+\.pathname\.slice\(["'](\/[\w/-]*\/)["']\.length\)/)?.[1];
+    // Translate simple anchored Node router patterns to editable path parameters.
+    const matchPaths = new Map();
+    if (prefix)
+      for (const [i, row] of text.split("\n").entries()) {
+        const match = row.match(/\bconst\s+(\w+)\s*=\s*path\.match\(\/\^(.+?)\$\/[i]?\)/);
+        if (match) {
+          let param = 0;
+          const template = match[2]
+            .replaceAll("\\/", "/")
+            .replace(/\(\[[^\]]+\](?:\+|\{\d+\})\)/g, () => (++param === 1 ? ":id" : ":id" + param));
+          if (/^[\w/:.-]+$/.test(template)) matchPaths.set(match[1], template);
+        }
+        if (!/^\s*(?:else\s+)?if\s*\(/.test(row) || !row.includes("&&")) continue;
+        const paths = [...row.matchAll(/\bpath\s*===\s*["']([\w/-]+)["']/g)];
+        const methods = [...row.matchAll(/\bmethod\s*===\s*["'](GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)["']/g)];
+        const guard = row.match(/if\s*\(\s*(\w+)\s*&&/);
+        if (guard && matchPaths.has(guard[1]) && !paths.length) paths.push([null, matchPaths.get(guard[1])]);
+        if (paths.length === 1 || methods.length === 1)
+          for (const m of methods)
+            for (const p of paths) {
+              if (candidates.length < 1200)
+                candidates.push({ file, line: i + 1, path: prefix + p[1], method: m[1] });
+            }
+      }
     js.parse(text).iterate({
       enter(ref) {
         if (candidates.length >= 1200) return false;

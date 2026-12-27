@@ -502,7 +502,7 @@ export async function askAiExecutor({ apiReview=false, project, plan, findings =
     findings: findings.slice(0, 12).map((f) => ({
       title: f.title,
       severity: f.severity,
-      evidence: String(f.evidence || "").slice(0, 260),
+      evidence: String(f.evidence || "").slice(0, apiReview?750:260),
       sourceRef: f.sourceRef || null,
       suggestedFix: f.suggestedFix,
     })),

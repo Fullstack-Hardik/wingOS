@@ -7373,3 +7373,10 @@ summary {
 .libraryGrid .openProject {display:grid;align-content:start;gap:9px;min-width:0;text-decoration:none;color:inherit}
 .libraryGrid .openProject h3 {font-size:16px;letter-spacing:-.02em;overflow-wrap:anywhere}
 @media(max-width:1000px){.projectSync small{display:none}}
+.libraryGrid article:has(.projectActivity){border-radius:15px;overflow:hidden;background:linear-gradient(135deg,color-mix(in srgb,var(--orange) 5%,var(--sidebar)),var(--bg));transition:border-color .2s}
+.libraryGrid article:has(.projectActivity):hover{border-color:var(--orange)}
+.projectTotals{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:9px 0}
+.projectTotals>span{display:grid;gap:4px;padding:9px;background:var(--bg);border-radius:9px}
+.projectTotals strong{font-size:18px;font-variant-numeric:tabular-nums}
+.projectDetail{display:flex;align-items:center;gap:7px;min-width:0}
+.projectDetail svg{flex:none;color:var(--orange)}

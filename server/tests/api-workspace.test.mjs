@@ -130,3 +130,16 @@ test("snapshot reports observed page data and excludes active content and arbitr
   assert.match(nextCheck(401), /token/);
   assert.match(nextCheck(429), /Retry-After/);
 });
+
+test("source method totals exclude the base URL and resolve simple Node match guards", async()=>{
+ const {routeIndex}=await import("../../client/lib/route-index.mjs");
+ const index=routeIndex();
+ index.read("main.js",String.raw`
+ const path = reqUrl.pathname.slice("/api/".length);
+ if(method === "GET" && path === "users") {}
+ const userMatch = path.match(/^users\/([a-f0-9-]{36})$/);
+ if(userMatch && method === "POST") {}
+ `);
+ const rows=endpoints(index.resolve([]),[],[],[],"https://demo.test",true);
+ assert.deepEqual(rows.map(r=>r.method+" "+r.url),["GET https://demo.test/api/users","POST https://demo.test/api/users/:id"]);
+});

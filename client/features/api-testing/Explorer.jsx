@@ -84,12 +84,27 @@ function Branch({ tree, depth = 0, openFile, expand }) {
   );
 }
 
-export default function Explorer({ coverage, files, apis, openFile, load, busy, children, pane, setPane, running }) {
+export default function Explorer({
+  sourceApis,
+  coverage,
+  files,
+  apis,
+  openFile,
+  load,
+  busy,
+  children,
+  pane,
+  setPane,
+  running,
+}) {
   const [query, setQuery] = useState("");
   const [method, setMethod] = useState("");
   const q = query.toLowerCase().trim();
   const tree = useMemo(() => treeFor(files.filter((f) => f.path?.toLowerCase().includes(q))), [files, q]);
-  const matches = apis.filter(
+  const [showOther, setShowOther] = useState(false);
+  const sourceOnly = sourceApis.length > 0 && !showOther;
+  const list = sourceOnly ? sourceApis : apis;
+  const matches = list.filter(
     (a) => (!method || method === a.method) && (a.method + " " + a.url + " " + a.source).toLowerCase().includes(q),
   );
   return (
@@ -121,17 +136,37 @@ export default function Explorer({ coverage, files, apis, openFile, load, busy, 
           <input
             value={query}
             type="search"
-            placeholder={"Find " + pane.toLowerCase()}
+            placeholder={pane === "APIs" ? "Filter by path or file" : "Filter files"}
             onChange={(e) => setQuery(e.target.value)}
           />
-          {pane === "APIs" && (
-            <select aria-label="Filter method" value={method} onChange={(e) => setMethod(e.target.value)}>
-              <option value="">All</option>
-              {[...new Set(apis.map((a) => a.method))].map((m) => (
-                <option key={m}>{m}</option>
-              ))}
-            </select>
-          )}
+        </div>
+      )}
+      {pane === "APIs" && (
+        <div className="routePanel">
+          <div className="row spread">
+            <strong>
+              {sourceOnly ? "Source routes" : "Project requests"} · {list.length}
+            </strong>
+            {!!sourceApis.length && (
+              <button
+                onClick={() => {
+                  setShowOther(!showOther);
+                  setMethod("");
+                }}
+              >
+                {sourceOnly ? "Include history" : "Source only"}
+              </button>
+            )}
+          </div>
+          {coverage && <small className="dim">{coverage}</small>}
+          <div className="routeCounts">
+            {["", ...new Set(list.map((r) => r.method))].map((m) => (
+              <button key={m} aria-pressed={method === m} onClick={() => setMethod(m === method ? "" : m)}>
+                <b data-method={m}>{m || "All"}</b> {m ? list.filter((r) => r.method === m).length : list.length}
+              </button>
+            ))}
+          </div>
+          {!sourceApis.length && <small>Connect source or sync the repository to discover routes.</small>}
         </div>
       )}
       <div className="labList">
@@ -147,7 +182,7 @@ export default function Explorer({ coverage, files, apis, openFile, load, busy, 
         )}
         {pane === "APIs" && (
           <>
-            <div className="labMeta">Endpoints · {matches.length}</div>{coverage&&<small className="dim">{coverage}</small>}
+            {q && <div className="labMeta">{matches.length} matches</div>}
             {!matches.length && (
               <p>
                 {apis.length

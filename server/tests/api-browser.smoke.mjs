@@ -1,5 +1,11 @@
 // Run against a local production build with API_URL=http://127.0.0.1:4000.
 // The test service only listens on loopback and uses synthetic session and GitHub data.
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { mkdtemp, rm, readdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createServer } from "node:http";
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
@@ -15,7 +21,7 @@ let service = createServer((req, res) => {
     );
     return;
   }
-  if (path === "/ai/repair") posts++;
+
   res.setHeader("content-type", "application/json");
   res.end(
     JSON.stringify(
@@ -63,7 +69,7 @@ p.on("pageerror", (e) => {
 });
 const open = async (id) => {
   await p.goto("http://127.0.0.1:3000/workspace?project=" + id);
-  await p.locator(".activityLink").click();
+  await p.getByLabel("API Testing", { exact: true }).first().click();
 };
 const click = (t) => p.getByText(t, { exact: true }).first().click();
 const send = async (path) => {
@@ -95,21 +101,32 @@ try {
   await p.getByLabel("Editable review prompt").fill("Explain result");
   await click("Ask Wing AI");
   await p.locator(".labReview td").first().waitFor();
-  await p.keyboard.press("Escape");
+  assert.ok((await p.locator(".labReview").boundingBox()).height >= 830);
+  await p.mouse.click(50, 70);
+  await p.locator(".labReview").waitFor({ state: "hidden" });
   console.log("AI UI ok");
   await send("/blocked");
   await click("Browser could not read the local response");
   await click("Preview local page");
   await p.frameLocator("iframe").getByText("Rendered site").waitFor();
+  const dir = await mkdtemp(join(tmpdir(), "wing-test-"));
+  try {
+    const script = fileURLToPath(new URL("../../client/public/wing-local.mjs", import.meta.url));
+    await promisify(execFile)(process.execPath, [script, base + "/blocked"], { cwd: dir });
+    await p.getByLabel("Open local capture").setInputFiles(join(dir, (await readdir(dir))[0]));
+    await p.getByAltText("Local Chromium screenshot").waitFor();
+    console.log("Playwright import ok");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
   await click("History");
   await p.locator(".histItem").first().waitFor();
   assert.equal(await p.locator(".histItem").count(), 3);
   console.log("CORS branch ok");
   await p.reload();
-  await p
-    .locator(".activityLink")
-    .getByText(/3 recent requests/)
-    .waitFor();
+  await p.locator('button[aria-label="API Testing"]').click();
+  await click("History");
+  assert.equal(await p.locator(".histItem").count(), 3);
   await open("other");
   await click("History");
   assert.equal(await p.locator(".histItem").count(), 0);
@@ -118,7 +135,7 @@ try {
   await send("/");
   await click("Fixture");
   assert.equal(await p.evaluate(() => document.body.scrollWidth), 390);
-  assert.ok((await p.locator(".apiRightRail > aside").boundingBox()).x > 290);
+  assert.ok((await p.locator(".apiLeftRail > aside").boundingBox()).x < 10);
   assert.deepEqual(errors, []);
 } catch (e) {
   console.log(e.message, (await p.locator("body").innerText()).slice(-1300));

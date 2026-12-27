@@ -17,6 +17,8 @@ export default function InlineReview({
   const [open, setOpen] = useState(initiallyOpen);
   const [answer, setAnswer] = useState("");
   const [pending, setPending] = useState(false);
+  const request = useRef(null);
+  useEffect(() => () => request.current?.abort(), []);
   const promptRef = useRef(null);
 
   useEffect(() => {
@@ -57,26 +59,31 @@ export default function InlineReview({
     onError?.("");
     setAnswer("");
     try {
-      const result = await api("ai/repair", {
-        category,
-        title: category + " review",
-        prompt: category==="API"?trimmed.slice(0,900):trimmed,
-        evidence: JSON.stringify(evidence),
-      });
+      request.current = new AbortController();
+      const result = await api(
+        "ai/repair",
+        {
+          category,
+          title: category + " review",
+          prompt: category === "API" ? trimmed.slice(0, 900) : trimmed,
+          evidence: JSON.stringify(evidence),
+        },
+        "POST",
+        request.current.signal,
+      );
       setAnswer(result.output || "No review returned.");
     } catch (e) {
-      onError?.(e.message);setAnswer(e.message);
+      if (request.current?.signal.aborted) return;
+      onError?.(e.message);
+      setAnswer(e.message);
     } finally {
       setPending(false);
-      onPending?.(false);
+      if (!request.current?.signal.aborted) onPending?.(false);
     }
   }
 
   return (
-    <section
-      className="wingAiCard inlineReview"
-      aria-label={`${category} AI review`}
-    >
+    <section className="wingAiCard inlineReview" aria-label={`${category} AI review`}>
       <div className="wingAiCardHead">
         <span className="wingAiCardEyebrow">Wing AI · {category}</span>
         {!initiallyOpen && (
@@ -131,11 +138,12 @@ export default function InlineReview({
             </button>
           </div>
 
-          {category==="API" && <small className="dim">{question.length}/900 · Ctrl + Enter</small>}<div className="wingAiCardActions">
+          {category === "API" && <small className="dim">{question.length}/900 · Ctrl + Enter</small>}
+          <div className="wingAiCardActions">
             <button
               className="dpGlowBtn wingAiAskBtn"
               type="button"
-              disabled={pending || !question.trim() || (category==="API" && question.length>900)}
+              disabled={pending || !question.trim() || (category === "API" && question.length > 900)}
               onClick={review}
             >
               <span className="dpGlowBtnText">
@@ -154,7 +162,7 @@ export default function InlineReview({
 
           {answer && (
             <div role="status" className="wingAiCardAnswer">
-              {category==="API"?<SafeMarkdown text={answer}/>:answer}
+              {category === "API" ? <SafeMarkdown text={answer} /> : answer}
             </div>
           )}
         </div>
