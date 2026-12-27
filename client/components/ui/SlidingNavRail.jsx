@@ -1,15 +1,13 @@
 "use client";
 
 /**
- * Sixpence-inspired Sliding Navigation Rail (JS/JSX adaptation for WingOS)
- * Adapted from @renderloop's 21st.dev Sixpence Dashboard rail & sliding pill.
- *
- * Uses one persistent pill indicator that smoothly glides between active items
- * vertically on desktop (expanded or collapsed icon rail) and horizontally
- * on mobile viewports, using WingOS CSS variables and reduced-motion support.
+ * WingOS Collapsible Grouped App Sidebar (adapted to WingOS design tokens).
+ * Keeps the smooth sliding active pill indicator, grouped section headers
+ * (hidden neatly in collapsed icon-rail mode), badges, hover tooltips,
+ * and an optional pinned footer slot.
  */
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 const useIsoLayoutEffect =
   typeof window === "undefined" ? useEffect : useLayoutEffect;
@@ -26,6 +24,21 @@ export function SlidingNavRail({
   const btnRefs = useRef(new Map());
   const [pill, setPill] = useState(null);
   const [ready, setReady] = useState(false);
+
+  // Group contiguous items by `group` while preserving original order
+  const groups = useMemo(() => {
+    const out = [];
+    for (const item of items) {
+      const gName = item.group || "";
+      const last = out[out.length - 1];
+      if (!last || last.label !== gName) {
+        out.push({ label: gName, items: [item] });
+      } else {
+        last.items.push(item);
+      }
+    }
+    return out;
+  }, [items]);
 
   useIsoLayoutEffect(() => {
     const nav = navRef.current;
@@ -62,7 +75,7 @@ export function SlidingNavRail({
 
   return (
     <aside
-      className={"wsSidebar sxpRail " + className}
+      className={"wsSidebar sxpRail sxpGrouped " + className}
       aria-label={ariaLabel}
     >
       <nav ref={navRef} className="sxpRailNav">
@@ -77,28 +90,37 @@ export function SlidingNavRail({
             }}
           />
         )}
-        {items.map(({ id, label, icon: Icon, badge = 0 }) => {
-          const active = id === activeId;
-          return (
-            <button
-              key={id}
-              ref={(el) => {
-                if (el) btnRefs.current.set(id, el);
-                else btnRefs.current.delete(id);
-              }}
-              type="button"
-              aria-current={active ? "page" : undefined}
-              aria-label={label}
-              title={label}
-              className={"wsNavItem sxpRailItem " + (active ? "active" : "")}
-              onClick={() => onSelect(id)}
-            >
-              <Icon size={17} strokeWidth={active ? 2.25 : 1.75} />
-              <span className="wsNavLabel">{label}</span>
-              {badge > 0 && <em className="badgeCount">{badge}</em>}
-            </button>
-          );
-        })}
+        {groups.map((grp, gi) => (
+          <div key={(grp.label || "default") + "-" + gi} className="sxpGroup">
+            {grp.label && (
+              <div className="sxpGroupLabel" aria-hidden="true">
+                {grp.label}
+              </div>
+            )}
+            {grp.items.map(({ id, label, icon: Icon, badge = 0 }) => {
+              const active = id === activeId;
+              return (
+                <button
+                  key={id}
+                  ref={(el) => {
+                    if (el) btnRefs.current.set(id, el);
+                    else btnRefs.current.delete(id);
+                  }}
+                  type="button"
+                  aria-current={active ? "page" : undefined}
+                  aria-label={label}
+                  title={label}
+                  className={"wsNavItem sxpRailItem " + (active ? "active" : "")}
+                  onClick={() => onSelect(id)}
+                >
+                  <Icon size={17} strokeWidth={active ? 2.2 : 1.75} />
+                  <span className="wsNavLabel">{label}</span>
+                  {badge > 0 && <em className="badgeCount">{badge}</em>}
+                </button>
+              );
+            })}
+          </div>
+        ))}
       </nav>
       {footer && <div className="sxpRailFooter">{footer}</div>}
     </aside>

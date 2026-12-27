@@ -82,17 +82,17 @@ const MonitorHistoryCharts = dynamic(() => import("./charts/ChartsSuite").then((
 const StatusDistributionChart = dynamic(() => import("./charts/AnalyticsCharts").then((m) => m.StatusDistributionChart), { ssr: false });
 const SeverityChart = dynamic(() => import("./charts/AnalyticsCharts").then((m) => m.SeverityChart), { ssr: false });
 
-// Exact 9 primary workspace sections
+// Exact 9 primary workspace sections organized into collapsible sidebar groups
 export const PROJECT_SECTIONS = [
-  { id: "overview", label: "Overview", icon: LayoutGrid },
-  { id: "devtools", label: "Website DevTools", icon: TerminalSquare },
-  { id: "api-testing", label: "API Testing", icon: Send },
-  { id: "performance", label: "Metrics & SEO", icon: Gauge },
-  { id: "security", label: "Security", icon: ShieldCheck },
-  { id: "traffic-testing", label: "Traffic Testing", icon: Users },
-  { id: "monitoring-sdk", label: "Monitoring SDK", icon: PlugZap },
-  { id: "source-mindmap", label: "Source & Mindmap", icon: FolderGit2 },
-  { id: "reports", label: "Reports", icon: FileJson },
+  { id: "overview", label: "Overview", icon: LayoutGrid, group: "Inspect" },
+  { id: "devtools", label: "Website DevTools", icon: TerminalSquare, group: "Inspect" },
+  { id: "api-testing", label: "API Testing", icon: Send, group: "Inspect" },
+  { id: "performance", label: "Metrics & SEO", icon: Gauge, group: "Inspect" },
+  { id: "security", label: "Security", icon: ShieldCheck, group: "Analyze" },
+  { id: "traffic-testing", label: "Traffic Testing", icon: Users, group: "Analyze" },
+  { id: "monitoring-sdk", label: "Monitoring SDK", icon: PlugZap, group: "Analyze" },
+  { id: "source-mindmap", label: "Source & Mindmap", icon: FolderGit2, group: "Source" },
+  { id: "reports", label: "Reports", icon: FileJson, group: "Source" },
 ];
 
 const REPORT_CATEGORIES = [

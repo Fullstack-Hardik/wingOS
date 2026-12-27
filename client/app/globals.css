@@ -5487,6 +5487,53 @@ summary {
 .sxpRailFooter {
   margin-top: auto;
   padding-top: 12px;
+  border-top: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+}
+.sxpGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.sxpGroup + .sxpGroup {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+}
+.sxpGroupLabel {
+  padding: 0 12px 4px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  user-select: none;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.wsShell.is-collapsed .sxpGroupLabel {
+  display: none;
+}
+.wsShell.is-collapsed .sxpGroup + .sxpGroup {
+  margin-top: 6px;
+  padding-top: 6px;
+}
+@media (max-width: 960px) {
+  .sxpGroup {
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+  }
+  .sxpGroup + .sxpGroup {
+    margin-top: 0;
+    padding-top: 0;
+    border-top: 0;
+    margin-left: 6px;
+    padding-left: 6px;
+    border-left: 1px solid var(--line);
+  }
+  .sxpGroupLabel {
+    display: none;
+  }
 }
 @media (min-width: 701px) {
   .flatWorkspace .wsBody {

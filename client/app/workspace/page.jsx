@@ -73,10 +73,10 @@ import Workspace from "../../components/Workspace";
 const dayKey = (d) => new Date(d).toDateString();
 
 const MAIN_NAV = [
-  { id: "overview", label: "Overview", icon: LayoutDashboard },
-  { id: "projects", label: "Projects", icon: Layers },
-  { id: "tools", label: "Other Tools", icon: Compass },
-  { id: "settings", label: "Settings", icon: Settings },
+  { id: "overview", label: "Overview", icon: LayoutDashboard, group: "Workspace" },
+  { id: "projects", label: "Projects", icon: Layers, group: "Workspace" },
+  { id: "tools", label: "Other Tools", icon: Compass, group: "System" },
+  { id: "settings", label: "Settings", icon: Settings, group: "System" },
 ];
 
 export default function WorkspaceHubPage() {
