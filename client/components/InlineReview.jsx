@@ -1,6 +1,6 @@
 "use client";
-import { useState } from "react";
-import { Sparkles } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Loader2, ArrowUpRight } from "lucide-react";
 import { api } from "../lib/api.mjs";
 
 export default function InlineReview({
@@ -12,10 +12,31 @@ export default function InlineReview({
   onPending,
   onError,
 }) {
-  const [question, setQuestion] = useState(initiallyOpen ? suggestion : null);
+  const [question, setQuestion] = useState(suggestion || "");
+  const [open, setOpen] = useState(initiallyOpen);
   const [answer, setAnswer] = useState("");
   const [pending, setPending] = useState(false);
+  const promptRef = useRef(null);
+
+  useEffect(() => {
+    setQuestion(suggestion || "");
+    if (promptRef.current && promptRef.current.textContent !== (suggestion || "")) {
+      promptRef.current.textContent = suggestion || "";
+    }
+  }, [suggestion]);
+
+  useEffect(() => {
+    if (!open || !onClose) return;
+    const onKey = (e) => {
+      if (e.key === "Escape" && !pending) onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose, pending]);
+
   async function review() {
+    const trimmed = question.trim();
+    if (!trimmed || pending) return;
     setPending(true);
     onPending?.(true);
     onError?.("");
@@ -24,7 +45,7 @@ export default function InlineReview({
       const result = await api("ai/repair", {
         category,
         title: category + " review",
-        prompt: question.trim(),
+        prompt: trimmed,
         evidence: JSON.stringify(evidence),
       });
       setAnswer(result.output || "No review returned.");
@@ -36,44 +57,79 @@ export default function InlineReview({
       onPending?.(false);
     }
   }
+
   return (
-    <section className="auditPanel flow inlineReview">
-      <div className="row spread gap wrap">
-        <strong className="row gap">
-          <Sparkles size={16} className="orange" /> Wing AI · {category}
-        </strong>
-        <button
-          type="button"
-          className="btn small secondary"
-          disabled={pending}
-          aria-expanded={question !== null}
-          onClick={onClose || (() => setQuestion(question === null ? suggestion : null))}
-        >
-          {question === null ? "AI review" : "Close"}
-        </button>
-      </div>
-      {question !== null && (
-        <>
-          <textarea
-            aria-label="Review question"
-            rows={3}
-            maxLength={3000}
-            value={question}
+    <section
+      className="wingAiCard inlineReview"
+      aria-label={`${category} AI review`}
+    >
+      <div className="wingAiCardHead">
+        <span className="wingAiCardEyebrow">Wing AI · {category} Review</span>
+        {!initiallyOpen && (
+          <button
+            type="button"
+            className="wingAiCardToggle"
             disabled={pending}
-            onChange={(e) => setQuestion(e.target.value)}
-          />
-          <div className="row spread wrap gap">
-            <small>Only the question and measurement summary are sent. Keep secrets out.</small>
-            <button className="btn small" type="button" disabled={pending || !question.trim()} onClick={review}>
-              {pending ? "Reviewing…" : "Ask Wing AI"}
+            aria-expanded={open}
+            onClick={() => setOpen((v) => !v)}
+          >
+            {open ? "Hide" : "Review"}
+          </button>
+        )}
+      </div>
+
+      {open && (
+        <div className="wingAiCardBody">
+          <div
+            ref={promptRef}
+            className="wingAiInlinePrompt"
+            role="textbox"
+            aria-multiline="true"
+            aria-label="Editable review prompt"
+            contentEditable={!pending}
+            suppressContentEditableWarning
+            data-placeholder="Write or refine what you want Wing AI to review…"
+            onInput={(e) => setQuestion(e.currentTarget.textContent || "")}
+            onPaste={(e) => {
+              e.preventDefault();
+              const text = e.clipboardData.getData("text/plain");
+              document.execCommand("insertText", false, text);
+            }}
+            onKeyDown={(e) => {
+              if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                e.preventDefault();
+                review();
+              }
+            }}
+          >
+            {suggestion || ""}
+          </div>
+
+          <div className="wingAiCardActions">
+            <button
+              className="btn small wingAiAskBtn"
+              type="button"
+              disabled={pending || !question.trim()}
+              onClick={review}
+            >
+              {pending ? (
+                <>
+                  <Loader2 size={13} className="spin" /> Reviewing…
+                </>
+              ) : (
+                <>
+                  Ask Wing AI <ArrowUpRight size={13} />
+                </>
+              )}
             </button>
           </div>
+
           {answer && (
-            <p role="status" className="auditEmpty" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+            <div role="status" className="wingAiCardAnswer">
               {answer}
-            </p>
+            </div>
           )}
-        </>
+        </div>
       )}
     </section>
   );

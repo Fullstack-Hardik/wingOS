@@ -74,6 +74,16 @@ export function endpoints(routes, traffic, history, collections, base) {
   return [...unique.values()];
 }
 
+export function arraySources(value) {
+  if (Array.isArray(value)) return [{ key: "root", label: `Root array (${value.length})`, list: value }];
+  if (!value || typeof value !== "object") return [];
+  const found = [];
+  for (const [k, v] of Object.entries(value)) {
+    if (Array.isArray(v)) found.push({ key: k, label: `${k} (${v.length})`, list: v });
+  }
+  return found;
+}
+
 export function rowsFor(value) {
   if (!Array.isArray(value) && value && typeof value === "object") {
     const nested = Object.values(value).find((v) => Array.isArray(v) && v.length);

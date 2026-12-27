@@ -651,7 +651,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
         </div>
       </header>
 
-      <div className={section==="api-testing"&&!sidebarOpen?"wsBody apiTopNav":"wsBody"}>
+      <div className={section === "api-testing" ? "wsBody apiRightRail" : "wsBody"}>
         <SlidingNavRail
           items={PROJECT_SECTIONS.map((item) => ({
             ...item,

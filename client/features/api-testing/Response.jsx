@@ -1,5 +1,13 @@
 "use client";
 import { createElement, useMemo, useState } from "react";
+import {
+  useReactTable,
+  getCoreRowModel,
+  getSortedRowModel,
+  getFilteredRowModel,
+  getPaginationRowModel,
+  flexRender,
+} from "@tanstack/react-table";
 import { parseFragment } from "parse5";
 import { marked } from "marked";
 import { parse as yaml } from "yaml";
@@ -20,8 +28,23 @@ import {
   CartesianGrid,
   Tooltip,
 } from "recharts";
-import { Copy, Download, WrapText, Search, ChartNoAxesCombined, Eye } from "lucide-react";
-import { detectFormat, rowsFor, bytesText } from "./model.mjs";
+import {
+  Copy,
+  Download,
+  WrapText,
+  Search,
+  ChartNoAxesCombined,
+  Eye,
+  Monitor,
+  Tablet,
+  Smartphone,
+  ArrowRightLeft,
+  Table2,
+  CheckCircle2,
+  XCircle,
+  AlertCircle,
+} from "lucide-react";
+import { detectFormat, rowsFor, arraySources, bytesText } from "./model.mjs";
 
 for (const [name, lang] of Object.entries({ json, xml, javascript, markdown, yaml: yamlLang }))
   hljs.registerLanguage(name, lang);
@@ -31,8 +54,8 @@ const allowed = new Set(
     " ",
   ),
 );
+
 function documentPreview(html) {
-  // Parse outside the browser DOM. Only create inert React elements with no supplied attributes.
   let remaining = 3500;
   function render(nodes, depth) {
     if (depth > 30 || remaining <= 0) return null;
@@ -123,65 +146,150 @@ export function Code({ text, format, wrap = false, query = "" }) {
   );
 }
 
-function Visual({ data, history, view, query }) {
-  const { rows, keys, numeric, total } = useMemo(() => rowsFor(data ?? []), [data]);
-  const [column, setColumn] = useState("");
-  const [label, setLabel] = useState("");
-  const [sort, setSort] = useState(null);
-  const [page, setPage] = useState(0);
-  const field = numeric.includes(column) ? column : numeric[0];
-  const filtered = rows.filter((row) => !query || JSON.stringify(row).toLowerCase().includes(query.toLowerCase()));
-  if (sort)
-    filtered.sort(
-      (a, b) =>
-        sort.dir *
-        String(a[sort.key] ?? "").localeCompare(String(b[sort.key] ?? ""), undefined, { numeric: true }),
-    );
-  if (view === "Table") {
-    const index = Math.min(page, Math.max(0, Math.ceil(filtered.length / 50) - 1));
-    if (!keys.length) return <p>Use a JSON array, YAML records or XML elements to view rows.</p>;
+function DataTableView({ rows, keys, query }) {
+  const [sorting, setSorting] = useState([]);
+  const [globalFilter, setGlobalFilter] = useState(query || "");
+
+  const columns = useMemo(
+    () =>
+      keys.map((key) => ({
+        accessorFn: (row) => (Object.hasOwn(row, key) ? row[key] : undefined),
+        id: key,
+        header: key,
+        cell: (info) => {
+          const val = info.getValue();
+          if (val === undefined) return <span className="dim">—</span>;
+          if (val === null) return <span className="dim">null</span>;
+          if (typeof val === "boolean") return <span className={val ? "labGood" : "labBad"}>{String(val)}</span>;
+          if (typeof val === "object") return <code className="labCellCode">{JSON.stringify(val).slice(0, 120)}</code>;
+          return String(val);
+        },
+      })),
+    [keys],
+  );
+
+  const table = useReactTable({
+    data: rows,
+    columns,
+    state: {
+      sorting,
+      globalFilter: query || globalFilter,
+    },
+    onSortingChange: setSorting,
+    onGlobalFilterChange: setGlobalFilter,
+    getCoreRowModel: getCoreRowModel(),
+    getSortedRowModel: getSortedRowModel(),
+    getFilteredRowModel: getFilteredRowModel(),
+    getPaginationRowModel: getPaginationRowModel(),
+    initialState: { pagination: { pageSize: 25 } },
+  });
+
+  if (!keys.length) {
     return (
-      <>
-        <div className="labTools">
-          <small>
-            {filtered.length} matches · {total} records · up to 500 rows and 50 fields
-          </small>
-          <button disabled={!index} onClick={() => setPage(index - 1)}>
-            Previous
-          </button>
-          <small>{index + 1}</small>
-          <button disabled={(index + 1) * 50 >= filtered.length} onClick={() => setPage(index + 1)}>
-            Next
-          </button>
-        </div>
-        <table>
-          <thead>
-            <tr>
-              {keys.map((k) => (
-                <th key={k}>
-                  <button onClick={() => setSort({ key: k, dir: sort?.key === k ? -sort.dir : 1 })}>
-                    {k} {sort?.key === k ? (sort.dir === 1 ? "↑" : "↓") : ""}
+      <div className="labEmptyState">
+        <Table2 size={24} className="dim" />
+        <strong>No tabular data available</strong>
+        <p>Use a JSON array, YAML records, or XML elements to inspect rows in a table.</p>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      <div className="labTools">
+        <small>
+          {table.getFilteredRowModel().rows.length} rows · {keys.length} columns
+        </small>
+        <span className="labSpacer" />
+        <button disabled={!table.getCanPreviousPage()} onClick={() => table.previousPage()}>
+          Previous
+        </button>
+        <small>
+          Page {table.getState().pagination.pageIndex + 1} / {Math.max(1, table.getPageCount())}
+        </small>
+        <button disabled={!table.getCanNextPage()} onClick={() => table.nextPage()}>
+          Next
+        </button>
+      </div>
+      <table>
+        <thead>
+          {table.getHeaderGroups().map((hg) => (
+            <tr key={hg.id}>
+              {hg.headers.map((header) => (
+                <th key={header.id}>
+                  <button
+                    type="button"
+                    onClick={header.column.getToggleSortingHandler()}
+                    title="Sort column"
+                  >
+                    {flexRender(header.column.columnDef.header, header.getContext())}{" "}
+                    {header.column.getIsSorted() === "asc"
+                      ? "↑"
+                      : header.column.getIsSorted() === "desc"
+                        ? "↓"
+                        : ""}
                   </button>
                 </th>
               ))}
             </tr>
-          </thead>
-          <tbody>
-            {filtered.slice(index * 50, index * 50 + 50).map((r, i) => (
-              <tr key={i}>
-                {keys.map((k) => (
-                  <td key={k}>
-                    {Object.hasOwn(r, k) ? (typeof r[k] === "string" ? r[k] : JSON.stringify(r[k])) : "—"}
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
+          ))}
+        </thead>
+        <tbody>
+          {table.getRowModel().rows.map((row) => (
+            <tr key={row.id}>
+              {row.getVisibleCells().map((cell) => (
+                <td key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </>
+  );
+}
+
+function Visual({ data, history, view, query }) {
+  const sources = useMemo(() => arraySources(data), [data]);
+  const [sourceKey, setSourceKey] = useState("");
+  const chosenData = useMemo(() => {
+    if (!sources.length) return data ?? [];
+    const match = sources.find((s) => s.key === sourceKey) || sources[0];
+    return match.list;
+  }, [sources, sourceKey, data]);
+
+  const { rows, keys, numeric, total } = useMemo(() => rowsFor(chosenData ?? []), [chosenData]);
+  const [column, setColumn] = useState("");
+  const [label, setLabel] = useState("");
+  const field = numeric.includes(column) ? column : numeric[0];
+
+  const sourceSelector = sources.length > 1 && view !== "Latency" && (
+    <label>
+      Array{" "}
+      <select
+        aria-label="Select data array"
+        value={sourceKey || sources[0]?.key || ""}
+        onChange={(e) => setSourceKey(e.target.value)}
+      >
+        {sources.map((s) => (
+          <option key={s.key} value={s.key}>
+            {s.label}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+
+  if (view === "Table") {
+    return (
+      <>
+        {sourceSelector && <div className="labTools">{sourceSelector}<small>{total} total records</small></div>}
+        <DataTableView rows={rows} keys={keys} query={query} />
       </>
     );
   }
+
   const timing = view === "Latency";
+  const filtered = rows.filter((row) => !query || JSON.stringify(row).toLowerCase().includes(query.toLowerCase()));
   const points = timing
     ? history
         .slice()
@@ -195,15 +303,29 @@ function Visual({ data, history, view, query }) {
         }));
   const bar = view === "Bar graph",
     Chart = bar ? BarChart : LineChart;
-  if (!points.some((p) => Number.isFinite(p.y)))
-    return <p>No numeric values to plot. Try Latency for recorded request times.</p>;
+
+  if (!points.some((p) => Number.isFinite(p.y))) {
+    return (
+      <div className="labEmptyState">
+        <ChartNoAxesCombined size={24} className="dim" />
+        <strong>No numeric fields to plot</strong>
+        <p>
+          {timing
+            ? "Send multiple requests to inspect response timing trends."
+            : "This response does not contain numeric values. Try Table view or Latency."}
+        </p>
+      </div>
+    );
+  }
+
   return (
     <>
       <div className="labTools">
         {timing ? (
-          <small>Response time in ms · project history, oldest first</small>
+          <small>Response time in ms · project history (oldest first)</small>
         ) : (
           <>
+            {sourceSelector}
             <label>
               X{" "}
               <select value={label} aria-label="X axis" onChange={(e) => setLabel(e.target.value)}>
@@ -221,7 +343,7 @@ function Visual({ data, history, view, query }) {
                 ))}
               </select>
             </label>
-            <small>{points.length} rows · missing values stay blank</small>
+            <small>{points.length} rows</small>
           </>
         )}
       </div>
@@ -253,13 +375,65 @@ function Visual({ data, history, view, query }) {
 }
 
 function Preview({ format, text, data }) {
+  const [viewport, setViewport] = useState("desktop");
   try {
     if (format === "Markdown") return documentPreview(marked.parse(text, { async: false }));
-    if (format === "HTML") return documentPreview(text);
+    if (format === "HTML") {
+      const widthMap = { desktop: "100%", tablet: "768px", mobile: "390px" };
+      return (
+        <div className="labPreviewShell">
+          <div className="labPreviewBar">
+            <span className="dim">Static sandboxed HTML preview · scripts &amp; parent access blocked</span>
+            <div className="labPreviewSizes">
+              <button
+                type="button"
+                aria-pressed={viewport === "desktop"}
+                title="Desktop viewport"
+                onClick={() => setViewport("desktop")}
+              >
+                <Monitor size={13} />
+              </button>
+              <button
+                type="button"
+                aria-pressed={viewport === "tablet"}
+                title="Tablet viewport (768px)"
+                onClick={() => setViewport("tablet")}
+              >
+                <Tablet size={13} />
+              </button>
+              <button
+                type="button"
+                aria-pressed={viewport === "mobile"}
+                title="Mobile viewport (390px)"
+                onClick={() => setViewport("mobile")}
+              >
+                <Smartphone size={13} />
+              </button>
+            </div>
+          </div>
+          <div className="labPreviewStage">
+            <iframe
+              title="Sandboxed HTML preview"
+              sandbox=""
+              referrerPolicy="no-referrer"
+              srcDoc={text}
+              className="labPreviewFrame"
+              style={{ width: widthMap[viewport] }}
+            />
+          </div>
+        </div>
+      );
+    }
     if (data != null) return <Visual data={data} view="Table" />;
     return <Code format={format} text={text} wrap />;
   } catch {
-    return <p>Unable to render preview. Select Raw to inspect the response.</p>;
+    return (
+      <div className="labEmptyState">
+        <AlertCircle size={24} className="dim" />
+        <strong>Preview unavailable</strong>
+        <p>Select Raw format to inspect the original response content.</p>
+      </div>
+    );
   }
 }
 
@@ -274,6 +448,8 @@ export default function Response({ reply, results, history, notify }) {
   const visual = ["Table", "Line chart", "Bar graph", "Latency"].includes(view);
   const header = view === "Headers";
   const displayed = header ? JSON.stringify(reply.headers, null, 2) : text;
+  const passedCount = results.filter((a) => a.pass).length;
+
   function download() {
     const link = document.createElement("a");
     link.href = URL.createObjectURL(new Blob([displayed], { type: "text/plain" }));
@@ -281,8 +457,21 @@ export default function Response({ reply, results, history, notify }) {
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   }
+
   return (
     <section className="labResult">
+      {reply.redirect && (
+        <div className="labRedirectBanner" role="status">
+          <ArrowRightLeft size={14} />
+          <div>
+            <strong>Redirect returned (HTTP {reply.redirect.status})</strong>
+            <span>
+              Destination: <code>{reply.redirect.resolvedLocation || reply.redirect.location || "unknown"}</code> · Not followed automatically for security.
+            </span>
+          </div>
+        </div>
+      )}
+
       <div className="labTabs">
         {["Body", "Headers", "Tests"].map((t) => (
           <button
@@ -291,15 +480,22 @@ export default function Response({ reply, results, history, notify }) {
             onClick={() => setView(t)}
           >
             {t}
-            {t === "Tests" ? " " + results.filter((a) => a.pass).length + "/" + results.length : ""}
+            {t === "Tests" && results.length > 0 && (
+              <small className={passedCount === results.length ? "labGood" : "labBad"}>
+                {passedCount}/{results.length}
+              </small>
+            )}
           </button>
         ))}
         <div className="labStats">
-          <b className={reply.status >= 400 ? "labBad" : "labGood"}>HTTP {reply.status}</b>
+          <b className={reply.status >= 400 ? "labBad" : reply.status >= 300 ? "labWarn" : "labGood"}>
+            HTTP {reply.status}
+          </b>
           <span>{reply.ms} ms</span>
           <span>{reply.omitted ? "Omitted" : reply.bytes + " B"}</span>
         </div>
       </div>
+
       {view !== "Tests" && (
         <div className="labTools">
           {!header && (
@@ -325,7 +521,7 @@ export default function Response({ reply, results, history, notify }) {
                 <Eye size={14} />
                 Preview
               </button>
-              <label>
+              <label className="labVizSelect">
                 <ChartNoAxesCombined size={14} />
                 <select
                   aria-label="Visualize"
@@ -375,6 +571,7 @@ export default function Response({ reply, results, history, notify }) {
           </button>
         </div>
       )}
+
       {search && view !== "Preview" && (
         <input
           autoFocus
@@ -386,21 +583,44 @@ export default function Response({ reply, results, history, notify }) {
       )}
       {reply.limited && <small>First 64 KiB only · larger response truncated</small>}
       {error && !header && view !== "Tests" && <small className="labBad">{error}</small>}
+
       <div className="labViewport">
         {view === "Tests" ? (
           results.length ? (
-            results.map((r, i) => (
-              <p key={i}>
-                <b className={r.pass ? "labGood" : "labBad"}>{r.pass ? "PASS" : "FAIL"}</b> {r.label} · {r.actual}
-              </p>
-            ))
+            <div className="labTestList">
+              {results.map((r, i) => (
+                <article key={i} className={"labTestCard " + (r.pass ? "is-pass" : "is-fail")}>
+                  <div className="labTestHead">
+                    <span className="labTestStatus">
+                      {r.pass ? <CheckCircle2 size={14} /> : <XCircle size={14} />}
+                      <b>{r.pass ? "Passed" : "Failed"}</b>
+                    </span>
+                    <strong>{r.name || r.label}</strong>
+                    {r.category && <span className="labTestCat">{r.category}</span>}
+                  </div>
+                  <div className="labTestMeta">
+                    {r.expected && <span><small>Expected:</small> {r.expected}</span>}
+                    <span><small>Actual:</small> {String(r.actual)}</span>
+                  </div>
+                  {!r.pass && r.reason && <p className="labTestReason">{r.reason}</p>}
+                </article>
+              ))}
+            </div>
           ) : (
-            <p>No assertions configured.</p>
+            <div className="labEmptyState">
+              <CheckCircle2 size={24} className="dim" />
+              <strong>No assertions configured</strong>
+              <p>Add status, timing, body, or JSON path assertions in the Tests tab.</p>
+            </div>
           )
         ) : visual ? (
           <Visual key={format} data={data} history={history} view={view} query={query} />
         ) : !displayed ? (
-          <p>{reply.omitted ? "Encoded body unavailable." : "Empty response body"}</p>
+          <div className="labEmptyState">
+            <AlertCircle size={22} className="dim" />
+            <strong>{reply.omitted ? "Encoded body unavailable" : "Empty response body"}</strong>
+            <p>The server returned HTTP {reply.status} with no previewable body content.</p>
+          </div>
         ) : view === "Preview" ? (
           <Preview format={format} text={text} data={data} />
         ) : (

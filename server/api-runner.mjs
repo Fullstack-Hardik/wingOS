@@ -82,8 +82,24 @@ export async function executeServerApiRequest({ url, method, headers = {}, body 
         if (n < chunk.length) { limited = true; break; }
       }
     } finally { response.destroy(); }
-    return { url: safe.href, method, status: response.statusCode, ms:Math.round(performance.now()-start), contentType,
-      headers: visible, bytes: omitted ? null : used,
+    const status = response.statusCode;
+    const rawLocation = response.headers["location"];
+    let redirect = null;
+    if (status >= 300 && status < 400 && status !== 304) {
+      let resolvedLocation = null;
+      if (rawLocation) {
+        try { resolvedLocation = new URL(String(rawLocation), safe.href).href; } catch { resolvedLocation = String(rawLocation); }
+      }
+      redirect = {
+        status,
+        originalUrl: safe.href,
+        location: rawLocation ? String(rawLocation).slice(0, 1024) : null,
+        resolvedLocation: resolvedLocation ? resolvedLocation.slice(0, 1024) : null,
+        followed: false,
+      };
+    }
+    return { url: safe.href, method, status, ms:Math.round(performance.now()-start), contentType,
+      headers: visible, redirect, bytes: omitted ? null : used,
       ...(binary && !omitted ? {encoding:"base64", body:preview.toString("base64",0,used)}
         : {encoded:omitted ? "" : preview.toString("base64",0,used),body:omitted ? "" : preview.toString("utf8",0,used)}), limited, omitted };
   } catch {

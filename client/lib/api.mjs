@@ -13,13 +13,69 @@ export async function api(path, body, method = body !== undefined && body !== nu
     err.status = 503;
     throw err;
   }
-  let data;
-  try { data = await response.json(); } catch { const e = Error(response.status >= 500 ? "Backend temporarily unavailable (HTTP " + response.status + "). Retry the check." : "Invalid server response (HTTP " + response.status + ")."); e.status=response.status; throw e; }
+  let data = null;
+  const contentType = (response.headers.get("content-type") || "").toLowerCase();
+  const location = response.headers.get("location") || "";
+  if (response.status >= 300 && response.status < 400) {
+    const dest = location ? ` to ${location}` : "";
+    const err = new Error(
+      `WingOS API redirected (HTTP ${response.status})${dest} instead of returning JSON. Check authentication or deployment routing.`,
+    );
+    err.status = response.status;
+    err.redirectLocation = location || null;
+    err.kind = "redirect";
+    throw err;
+  }
+  if (response.status === 204 || method === "HEAD") {
+    return response.ok ? {} : (() => {
+      const err = new Error(`Request failed (HTTP ${response.status}).`);
+      err.status = response.status;
+      throw err;
+    })();
+  }
+  const rawText = await response.text().catch(() => "");
+  if (!rawText.trim()) {
+    if (!response.ok) {
+      const err = new Error(`Request failed (HTTP ${response.status}).`);
+      err.status = response.status;
+      throw err;
+    }
+    return {};
+  }
+  const looksJson = contentType.includes("json") || /^\s*[{[]/.test(rawText);
+  if (looksJson) {
+    try {
+      data = JSON.parse(rawText);
+    } catch {
+      const preview = rawText.trim().slice(0, 80);
+      const err = new Error(
+        response.status >= 500
+          ? `Backend temporarily unavailable (HTTP ${response.status}). Retry the check.`
+          : `Invalid JSON response from server (HTTP ${response.status}): ${preview}`,
+      );
+      err.status = response.status;
+      err.kind = "invalid_json";
+      throw err;
+    }
+  } else {
+    const snippet = rawText.trim().replace(/\s+/g, " ").slice(0, 120);
+    const isRedirectText = /^redirecting\b/i.test(snippet);
+    const err = new Error(
+      isRedirectText
+        ? `Server responded with a redirect message (HTTP ${response.status}) instead of JSON. Verify the backend route or session.`
+        : response.status >= 500
+          ? `Backend temporarily unavailable (HTTP ${response.status}). Retry the check.`
+          : `Unexpected non-JSON response (HTTP ${response.status}, ${contentType || "unknown type"}): ${snippet}`,
+    );
+    err.status = response.status;
+    err.kind = isRedirectText ? "redirect" : "non_json";
+    throw err;
+  }
   if (!response.ok) {
     const err = new Error(
-      data.error && typeof data.error === "string"
+      data?.error && typeof data.error === "string"
         ? data.error
-        : data.message || `Request failed (HTTP ${response.status}).`,
+        : data?.message || `Request failed (HTTP ${response.status}).`,
     );
     err.status = response.status;
     if (response.status === 429) err.message = "Request limit reached. Try again in " + (Number(response.headers.get("Retry-After")) || 60) + " seconds.";

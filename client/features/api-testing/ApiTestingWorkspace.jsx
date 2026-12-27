@@ -16,6 +16,11 @@ import {
   Clock,
   FolderOpen,
   KeyRound,
+  Eye,
+  EyeOff,
+  Upload,
+  Download,
+  Send,
 } from "lucide-react";
 
 import { apiTarget } from "../../lib/inspect.mjs";
@@ -215,7 +220,10 @@ function RequestWorkspace({
   const [headers, setHeaders] = useState([{ key: "Accept", value: "application/json", enabled: true }]);
   const [authType, setAuthType] = useState("none"); // none | bearer | basic | apikey
   const [authToken, setAuthToken] = useState("");
+  const [authVisible, setAuthVisible] = useState(false);
   const [authKeyName, setAuthKeyName] = useState("X-Api-Key");
+  const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
+  const [histMethodFilter, setHistMethodFilter] = useState("");
   const [bodyType, setBodyType] = useState("json"); // json | form | raw
   const [bodyText, setBodyText] = useState("");
   const [assertions, setAssertions] = useState([
@@ -313,28 +321,87 @@ function RequestWorkspace({
       if (a.type === "status_equals") {
         const expected = Number(a.target);
         const pass = res.status === expected;
-        return { label: `Status === ${expected}`, actual: res.status, pass };
+        const isRedirect = res.status >= 300 && res.status < 400;
+        return {
+          name: "HTTP Status Validation",
+          category: "Status",
+          label: `Status === ${expected}`,
+          expected: `HTTP ${expected}`,
+          actual: `HTTP ${res.status}`,
+          pass,
+          reason: pass
+            ? ""
+            : isRedirect
+              ? `The request returned a redirect (HTTP ${res.status})${res.redirect?.resolvedLocation ? ` to ${res.redirect.resolvedLocation}` : ""} instead of HTTP ${expected}.`
+              : `Expected HTTP ${expected}, but the server returned HTTP ${res.status}.`,
+        };
       }
       if (a.type === "time_lt") {
         const max = Number(a.target);
         const pass = typeof res.ms === "number" && res.ms < max;
-        return { label: `Response time < ${max} ms`, actual: `${res.ms} ms`, pass };
-      }
-      if (res.limited || res.omitted) return { label: a.type, actual: "Incomplete body", pass: false };
-      if (!a.target.trim()) return { label: a.type, actual: "Missing expected value", pass: false };
-      if (a.type === "body_contains") {
-        const pass = String(res.body || "").includes(a.target);
-        return { label: `Body contains "${a.target}"`, actual: pass ? "found" : "missing", pass };
-      }
-      if (a.type === "json_exists") {
-        const v = parsedJson ? evalPath(parsedJson, a.target) : undefined;
         return {
-          label: `JSON path "${a.target}" exists`,
-          actual: v !== undefined ? String(v).slice(0, 40) : "undefined",
-          pass: v !== undefined,
+          name: "Response Time Validation",
+          category: "Performance",
+          label: `Response time < ${max} ms`,
+          expected: `< ${max} ms`,
+          actual: typeof res.ms === "number" ? `${res.ms} ms` : "Unmeasured",
+          pass,
+          reason: pass ? "" : `Response took ${res.ms} ms, exceeding the ${max} ms threshold.`,
         };
       }
-      return { label: a.type, actual: "n/a", pass: false };
+      if (res.limited || res.omitted) {
+        return {
+          name: a.type === "body_contains" ? "Body Content Validation" : "JSON Field Validation",
+          category: "Content",
+          label: a.type,
+          expected: a.target || "Value",
+          actual: "Incomplete body",
+          pass: false,
+          reason: "Response body was truncated or encoded, so this check could not be verified completely.",
+        };
+      }
+      if (!a.target.trim()) {
+        return {
+          name: a.type === "body_contains" ? "Body Content Validation" : "JSON Field Validation",
+          category: "Configuration",
+          label: a.type,
+          expected: "Configured target value",
+          actual: "Empty",
+          pass: false,
+          reason: "Enter an expected value or JSON path for this assertion.",
+        };
+      }
+      if (a.type === "body_contains") {
+        const pass = String(res.body || "").includes(a.target);
+        return {
+          name: "Body Content Validation",
+          category: "Content",
+          label: `Body contains "${a.target}"`,
+          expected: `Contains "${a.target}"`,
+          actual: pass ? "Found in response" : "Not found",
+          pass,
+          reason: pass ? "" : `The response body does not contain "${a.target}".`,
+        };
+      }
+      if (a.type === "json_exists") {
+        const isHtml = /text\/html/i.test(res.contentType || "") || /^\s*<!doctype html/i.test(res.body || "");
+        const v = parsedJson ? evalPath(parsedJson, a.target) : undefined;
+        const pass = v !== undefined;
+        return {
+          name: "JSON Response Validation",
+          category: "Schema",
+          label: `JSON path "${a.target}" exists`,
+          expected: `Valid JSON containing "${a.target}"`,
+          actual: !parsedJson ? (isHtml ? "HTML response" : "Non-JSON response") : pass ? String(v).slice(0, 60) : "Path missing",
+          pass,
+          reason: pass
+            ? ""
+            : !parsedJson
+              ? `The server returned ${isHtml ? "HTML" : "non-JSON content"} instead of valid JSON.`
+              : `Path "${a.target}" was not found in the JSON response.`,
+        };
+      }
+      return { name: a.type, category: "Check", label: a.type, expected: a.target, actual: "n/a", pass: false, reason: "Unsupported check type." };
     });
   }
 
@@ -499,11 +566,11 @@ function RequestWorkspace({
       if (file.size > 1024 * 1024) throw Error("Choose a collection under 1 MiB.");
       const items = importTemplates(JSON.parse(await file.text()));
       if (items.length + collections.length > 40)
-        throw Error("Only 40 templates fit. Remove some saved requests first.");
+        throw Error("Only 40 saved requests fit. Remove some saved requests first.");
       const next = [...items, ...collections];
       setCollections(next);
       persist(STORE_COL, next);
-      notify("Imported " + items.length + " templates");
+      notify("Imported " + items.length + " request(s)");
     } catch (e) {
       setError(e.message);
     }
@@ -638,21 +705,23 @@ function RequestWorkspace({
         <Explorer {...{ files, apis, openFile, busy, pane, setPane, running }} load={loadItem}>
           {pane === "Saved" && (
             <>
-              <div className="row gap">
-                <FolderOpen size={14} className="orange" />
-                <strong style={{ fontSize: 12 }}>Collections ({collections.length})</strong>
+              <div className="row spread gap">
+                <span className="row gap">
+                  <FolderOpen size={14} className="orange" />
+                  <strong style={{ fontSize: 12 }}>Collections ({collections.length})</strong>
+                </span>
               </div>
-              <div className="row wrap gap">
-                <label className="btn small secondary">
-                  Import
+              <div className="labCollectionBtns">
+                <label className="btn small secondary labColBtn">
+                  <Upload size={12} /> Import Collection
                   <input type="file" accept=".json" hidden onChange={importFile} />
                 </label>
-                <button className="btn small secondary" disabled={!collections.length} onClick={exportFile}>
-                  Export
+                <button className="btn small secondary labColBtn" disabled={!collections.length} onClick={exportFile}>
+                  <Download size={12} /> Export Collection
                 </button>
               </div>
               <small>
-                Postman v2.1 templates · names, methods and paths only. Saved requests stay on this device.
+                Postman v2.1 compatible · secrets &amp; auth tokens are never exported. Saved locally in this browser.
               </small>
               {!!collections.length && (
                 <>
@@ -723,47 +792,86 @@ function RequestWorkspace({
               )}
             </>
           )}
-          {pane === "History" && (
-            <>
-              <div className="row gap" style={{ paddingTop: 10, borderTop: "1px solid var(--line)" }}>
-                <Clock size={14} className="orange" />
-                <strong>History ({history.length})</strong>
-                <button
-                  className="textLink"
-                  onClick={() => {
-                    setHistory([]);
-                    persist(STORE_HIST, []);
-                  }}
-                >
-                  Clear
-                </button>
-              </div>
-              {history.length === 0 ? (
-                <p className="hint" style={{ fontSize: 11, margin: 0 }}>
-                  Recent HTTP calls appear here.
-                </p>
-              ) : (
-                history.map((h) => (
-                  <button
-                    key={h.id}
-                    type="button"
-                    className="histItem mono"
-                    title={h.url}
-                    disabled={busy}
-                    onClick={() => loadItem(h)}
-                  >
-                    <span className={h.status >= 400 || !h.status ? "orange" : "green"}>{h.status || "ERR"}</span>{" "}
-                    <strong>{h.method}</strong>{" "}
-                    <span className="dim">{h.url.replace(/^https?:\/\//, "").slice(0, 36)}</span>
-                    <br />
-                    <small>
-                      {new Date(h.at).toLocaleString()} · {h.ms} ms
-                    </small>
-                  </button>
-                ))
-              )}
-            </>
-          )}
+          {pane === "History" && (() => {
+            const todayStr = new Date().toDateString();
+            const yest = new Date();
+            yest.setDate(yest.getDate() - 1);
+            const yestStr = yest.toDateString();
+            const filteredHist = history.filter((h) => !histMethodFilter || h.method === histMethodFilter);
+            const groups = [
+              ["Today", filteredHist.filter((h) => new Date(h.at).toDateString() === todayStr)],
+              ["Yesterday", filteredHist.filter((h) => new Date(h.at).toDateString() === yestStr)],
+              ["Earlier", filteredHist.filter((h) => {
+                const d = new Date(h.at).toDateString();
+                return d !== todayStr && d !== yestStr;
+              })],
+            ].filter(([, list]) => list.length > 0);
+            return (
+              <>
+                <div className="row spread gap" style={{ paddingTop: 6 }}>
+                  <span className="row gap">
+                    <Clock size={14} className="orange" />
+                    <strong>History ({history.length})</strong>
+                  </span>
+                  {history.length > 0 && (
+                    <button
+                      type="button"
+                      className="textLink"
+                      style={{ fontSize: 11 }}
+                      onClick={() => setClearConfirmOpen(true)}
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+                {history.length > 0 && (
+                  <div className="labHistFilters">
+                    {["", "GET", "POST", "PUT", "PATCH", "DELETE"].map((m) => (
+                      <button
+                        key={m || "ALL"}
+                        type="button"
+                        aria-pressed={histMethodFilter === m}
+                        onClick={() => setHistMethodFilter(m)}
+                      >
+                        {m || "All"}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {filteredHist.length === 0 ? (
+                  <p className="hint" style={{ fontSize: 11, margin: 0 }}>
+                    {history.length ? "No matching history entries." : "Recent HTTP calls appear here."}
+                  </p>
+                ) : (
+                  groups.map(([label, items]) => (
+                    <div key={label} className="labHistGroup">
+                      <div className="labHistGroupLabel">{label}</div>
+                      {items.map((h) => (
+                        <button
+                          key={h.id}
+                          type="button"
+                          className="histItem mono"
+                          title={h.url}
+                          disabled={busy}
+                          onClick={() => loadItem(h)}
+                        >
+                          <span className="labHistRow">
+                            <b data-method={h.method}>{h.method}</b>
+                            <span className={h.status >= 400 || !h.status ? "labBad" : h.status >= 300 ? "labWarn" : "labGood"}>
+                              {h.status || "ERR"}
+                            </span>
+                            <small>{h.ms != null ? `${h.ms} ms` : "—"}</small>
+                          </span>
+                          <span className="labHistUrl">{h.url.replace(/^https?:\/\//, "")}</span>
+                          <small className="dim">{new Date(h.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</small>
+                        </button>
+                      ))}
+                    </div>
+                  ))
+                )}
+              </>
+            );
+          })()}
         </Explorer>
       )}
       <div className="labMain">
@@ -927,9 +1035,12 @@ function RequestWorkspace({
               {expanded && (
                 <div className="labEditor">
                   {reqTab === "settings" && (
-                    <div className="labTools">
-                      <label>
-                        Timeout
+                    <div className="labSettingsGrid">
+                      <div className="labSettingRow">
+                        <div>
+                          <strong>Request Timeout</strong>
+                          <small>Maximum time to wait for a response before aborting.</small>
+                        </div>
                         <select
                           disabled={mode === "server"}
                           value={mode === "server" ? 15 : timeoutSeconds}
@@ -941,12 +1052,32 @@ function RequestWorkspace({
                             </option>
                           ))}
                         </select>
-                      </label>
-                      <small>
-                        {mode === "server"
-                          ? "Server transport · hosted APIs · redirects returned without following"
-                          : "Direct transport · CORS required · cookies and redirects disabled"}
-                      </small>
+                      </div>
+                      <div className="labSettingRow">
+                        <div>
+                          <strong>Execution Mode</strong>
+                          <small>
+                            {mode === "server"
+                              ? "Sent via WingOS server proxy (SSRF-guarded, hosted APIs)."
+                              : "Sent directly from your browser (localhost supported, CORS required)."}
+                          </small>
+                        </div>
+                        <span className="labSettingPill">{mode === "server" ? "WingOS Server" : "My Browser"}</span>
+                      </div>
+                      <div className="labSettingRow">
+                        <div>
+                          <strong>Redirect Handling</strong>
+                          <small>Redirects are returned without auto-following to protect credentials.</small>
+                        </div>
+                        <span className="labSettingPill">Manual (Safe)</span>
+                      </div>
+                      <div className="labSettingRow">
+                        <div>
+                          <strong>Response Preview Limit</strong>
+                          <small>Responses are streamed safely up to 64 KiB per request.</small>
+                        </div>
+                        <span className="labSettingPill">64 KiB</span>
+                      </div>
                     </div>
                   )}
                   {reqTab === "scripts" && (
@@ -1002,12 +1133,23 @@ function RequestWorkspace({
                           />
                         )}
                         {authType !== "none" && (
-                          <input
-                            type="password"
-                            value={authToken}
-                            onChange={(e) => setAuthToken(e.target.value)}
-                            placeholder="Value (never saved to history/localStorage)"
-                          />
+                          <div className="labSecretField">
+                            <input
+                              type={authVisible ? "text" : "password"}
+                              value={authToken}
+                              onChange={(e) => setAuthToken(e.target.value)}
+                              placeholder="Credential value (never saved to history or storage)"
+                            />
+                            <button
+                              type="button"
+                              className="icon"
+                              aria-label={authVisible ? "Hide credential" : "Show credential"}
+                              title={authVisible ? "Hide credential" : "Show credential"}
+                              onClick={() => setAuthVisible((v) => !v)}
+                            >
+                              {authVisible ? <EyeOff size={14} /> : <Eye size={14} />}
+                            </button>
+                          </div>
                         )}
                       </div>
                     </div>
@@ -1102,10 +1244,23 @@ function RequestWorkspace({
               <Response reply={reply} history={history} results={assertResults} notify={notify} />
             ) : (
               <div className="labBlank">
-                <strong>{busy ? "Waiting for response…" : "Response"}</strong>
-                <span>
-                  {busy ? "Cancel to stop waiting." : "Select an endpoint or enter a URL above, then press Send."}
-                </span>
+                {busy ? (
+                  <>
+                    <Loader2 size={24} className="spin orange" />
+                    <strong>Sending {method} request…</strong>
+                    <span>Press Cancel above to stop waiting for a response.</span>
+                  </>
+                ) : (
+                  <>
+                    <span className="labBlankIcon" aria-hidden="true">
+                      <Send size={20} />
+                    </span>
+                    <strong>Ready to inspect your API</strong>
+                    <span>
+                      Select an endpoint or enter a request URL, then send a request to view its response, headers, test results, and visualizations.
+                    </span>
+                  </>
+                )}
               </div>
             )}
             <footer className="labStatus">
@@ -1124,6 +1279,34 @@ function RequestWorkspace({
           </>
         )}
       </div>
+      {clearConfirmOpen && (
+        <div className="labConfirmBackdrop" role="dialog" aria-modal="true" aria-label="Clear request history">
+          <div className="labConfirmCard">
+            <h3>Clear request history?</h3>
+            <p>
+              This will remove the saved request history for the current project. Saved collections will not be affected.
+            </p>
+            <div className="labConfirmActions">
+              <button type="button" className="btn small secondary" onClick={() => setClearConfirmOpen(false)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn small labDangerBtn"
+                onClick={() => {
+                  setHistory([]);
+                  persist(STORE_HIST, []);
+                  setClearConfirmOpen(false);
+                  notify("Request history cleared");
+                }}
+              >
+                Clear History
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {review && (
         <div className="labReview">
           <InlineReview
