@@ -48,9 +48,13 @@ test("redirects are returned and never followed", async t => {
   server.listen(0, "127.0.0.1");
   t.after(() => server.close());
   await once(server, "listening");
-  const result = await run({ url: "http://127.0.0.1:" + server.address().port, method: "GET" }, { local: true });
-  assert.equal(result.status, 302);
+  const manual = await run({ url: "http://127.0.0.1:" + server.address().port, method: "GET", followRedirects: false }, { local: true });
+  assert.equal(manual.status, 302);
   assert.equal(calls, 1);
+  assert.equal(manual.redirect?.followed, false);
+  const followed = await run({ url: "http://127.0.0.1:" + server.address().port, method: "GET", followRedirects: true }, { local: true });
+  assert.equal(followed.status, 302);
+  assert.equal(followed.redirect?.chain?.length, 5);
 });
 
 test("BSON response survives both transports with exact integer types",async t=>{

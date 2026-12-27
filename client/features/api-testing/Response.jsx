@@ -38,6 +38,7 @@ import {
   Monitor,
   Tablet,
   Smartphone,
+  ExternalLink,
   ArrowRightLeft,
   Table2,
   CheckCircle2,
@@ -374,16 +375,27 @@ function Visual({ data, history, view, query }) {
   );
 }
 
-function Preview({ format, text, data }) {
+function withBaseHref(html, targetUrl) {
+  if (!targetUrl || !/^https?:\/\//i.test(targetUrl)) return html;
+  const safeBase = targetUrl.replace(/"/g, "&quot;");
+  const baseTag = `<base href="${safeBase}" target="_blank" />`;
+  if (/<head\b[^>]*>/i.test(html)) {
+    return html.replace(/<head\b[^>]*>/i, (m) => `${m}\n${baseTag}`);
+  }
+  return `${baseTag}\n${html}`;
+}
+
+function Preview({ format, text, data, url = "" }) {
   const [viewport, setViewport] = useState("desktop");
   try {
     if (format === "Markdown") return documentPreview(marked.parse(text, { async: false }));
     if (format === "HTML") {
       const widthMap = { desktop: "100%", tablet: "768px", mobile: "390px" };
+      const htmlDoc = withBaseHref(text, url);
       return (
         <div className="labPreviewShell">
           <div className="labPreviewBar">
-            <span className="dim">Static sandboxed HTML preview · scripts &amp; parent access blocked</span>
+            <span className="dim">Live HTML preview · relative assets resolved (scripts sandboxed)</span>
             <div className="labPreviewSizes">
               <button
                 type="button"
@@ -409,6 +421,17 @@ function Preview({ format, text, data }) {
               >
                 <Smartphone size={13} />
               </button>
+              {url && /^https?:\/\//i.test(url) && (
+                <a
+                  href={url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="labPreviewOpenLink"
+                  title="Open live website in a new tab"
+                >
+                  Open live <ExternalLink size={12} />
+                </a>
+              )}
             </div>
           </div>
           <div className="labPreviewStage">
@@ -416,7 +439,7 @@ function Preview({ format, text, data }) {
               title="Sandboxed HTML preview"
               sandbox=""
               referrerPolicy="no-referrer"
-              srcDoc={text}
+              srcDoc={htmlDoc}
               className="labPreviewFrame"
               style={{ width: widthMap[viewport] }}
             />
@@ -461,12 +484,23 @@ export default function Response({ reply, results, history, notify }) {
   return (
     <section className="labResult">
       {reply.redirect && (
-        <div className="labRedirectBanner" role="status">
+        <div
+          className={"labRedirectBanner " + (reply.redirect.followed ? "is-followed" : "")}
+          role="status"
+        >
           <ArrowRightLeft size={14} />
           <div>
-            <strong>Redirect returned (HTTP {reply.redirect.status})</strong>
+            <strong>
+              {reply.redirect.followed
+                ? `Followed redirect (${reply.redirect.chain?.map((h) => h.status).join(" → ") || reply.redirect.status} → HTTP ${reply.status})`
+                : `Redirect returned (HTTP ${reply.redirect.status})`}
+            </strong>
             <span>
-              Destination: <code>{reply.redirect.resolvedLocation || reply.redirect.location || "unknown"}</code> · Not followed automatically for security.
+              {reply.redirect.followed ? "Final URL: " : "Destination: "}
+              <code>{reply.redirect.resolvedLocation || reply.redirect.location || "unknown"}</code>
+              {reply.redirect.followed
+                ? ""
+                : " · Enable Follow Redirects in Settings to follow automatically."}
             </span>
           </div>
         </div>
@@ -622,7 +656,7 @@ export default function Response({ reply, results, history, notify }) {
             <p>The server returned HTTP {reply.status} with no previewable body content.</p>
           </div>
         ) : view === "Preview" ? (
-          <Preview format={format} text={text} data={data} />
+          <Preview format={format} text={text} data={data} url={reply.url} />
         ) : (
           <Code text={displayed} format={header ? "JSON" : format} wrap={wrap} query={query} />
         )}

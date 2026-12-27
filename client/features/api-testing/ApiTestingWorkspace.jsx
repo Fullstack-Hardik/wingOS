@@ -203,14 +203,14 @@ function RequestWorkspace({
   const current = useRef(null);
   useEffect(() => () => current.current?.abort(), []);
   const [timeoutSeconds, setTimeoutSeconds] = useState(15);
+  const [followRedirects, setFollowRedirects] = useState(true);
 
   const STORE_COL = "wingos_api_collections_v2:" + projectId;
   const STORE_HIST = "wingos_api_history_v2:" + projectId;
   const [method, setMethod] = useState("GET");
   const [url, setUrl] = useState(projectUrl || "");
-  const [mode, setMode] = useState(
-    /^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(projectUrl) ? "browser" : "server",
-  );
+  const isLocalUrl = (val) => /^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(String(val || "").trim());
+  const mode = isLocalUrl(url) ? "browser" : "server";
   const [reqTab, setReqTab] = useState("params"); // params | headers | auth | body | assert | env
   useEffect(() => {
     onLabel(method + " " + (url.split(/[?#]/)[0].split("/").filter(Boolean).at(-1) || "Request").slice(0, 26));
@@ -441,9 +441,10 @@ function RequestWorkspace({
           throw Error("Invalid JSON. Check the request body.");
         }
       }
+      const sendMode = isLocalUrl(cleanUrl) ? "browser" : "server";
       const resData = await sendOnce(
-        { url: cleanUrl, method, headers: reqHeaders, body: sendBody },
-        mode,
+        { url: cleanUrl, method, headers: reqHeaders, body: sendBody, followRedirects },
+        sendMode,
         controller.signal,
         timeoutSeconds,
       );
@@ -533,7 +534,8 @@ function RequestWorkspace({
             .filter((h) => h.enabled && h.key)
             .map((h) => [h.key, interpolate(h.value, envVars)]),
         );
-        const result = await sendOnce({ url, method, headers }, mode, controller.signal, timeoutSeconds);
+        const runMode = isLocalUrl(url) ? "browser" : "server";
+        const result = await sendOnce({ url, method, headers, followRedirects }, runMode, controller.signal, timeoutSeconds);
         const pass = result.status < 400 && runAssertions(result, task.checks).every((r) => r.pass);
         if (!pass) failed++;
         const row = {
@@ -629,7 +631,6 @@ function RequestWorkspace({
     setExpanded(false);
     if (window.innerWidth <= 760) setFilesOpen(false);
     setMethod(item.method || "GET");
-    if (/^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(item.url)) setMode("browser");
     setUrl(item.url || "");
     setPathValues({});
     setScript(item.script || "");
@@ -893,30 +894,9 @@ function RequestWorkspace({
             </button>
           ) : (
             <>
-              <div className="labModes">
-                {[
-                  [
-                    "server",
-                    "WingOS",
-                    "Send from the WingOS server to a hosted API. Entered credentials pass through WingOS.",
-                  ],
-                  [
-                    "browser",
-                    "My browser",
-                    "Send directly from this device. Localhost is supported. The API must allow CORS.",
-                  ],
-                ].map(([id, title, help]) => (
-                  <button
-                    key={id}
-                    disabled={busy || running}
-                    title={help}
-                    aria-pressed={mode === id}
-                    onClick={() => setMode(id)}
-                  >
-                    {title}
-                  </button>
-                ))}
-              </div>
+              <span className="labAutoChip" title={mode === "browser" ? "Localhost URLs are sent directly from your browser." : "Public URLs are routed automatically through the WingOS server proxy."}>
+                {mode === "browser" ? "Auto · Local" : "Auto · Cloud"}
+              </span>
               <button onClick={() => setShowSave(!showSave)} aria-pressed={showSave}>
                 <Save size={14} />
                 Save
@@ -1055,21 +1035,26 @@ function RequestWorkspace({
                       </div>
                       <div className="labSettingRow">
                         <div>
-                          <strong>Execution Mode</strong>
+                          <strong>Automatic Routing</strong>
                           <small>
-                            {mode === "server"
-                              ? "Sent via WingOS server proxy (SSRF-guarded, hosted APIs)."
-                              : "Sent directly from your browser (localhost supported, CORS required)."}
+                            Localhost requests run directly from your browser; hosted HTTPS requests route via WingOS automatically.
                           </small>
                         </div>
-                        <span className="labSettingPill">{mode === "server" ? "WingOS Server" : "My Browser"}</span>
+                        <span className="labSettingPill">{mode === "server" ? "Auto · Cloud" : "Auto · Local"}</span>
                       </div>
                       <div className="labSettingRow">
                         <div>
-                          <strong>Redirect Handling</strong>
-                          <small>Redirects are returned without auto-following to protect credentials.</small>
+                          <strong>Follow Redirects</strong>
+                          <small>Automatically follow HTTP 301/302/303/307/308 redirects (up to 5 hops). Auth headers are stripped across origins.</small>
                         </div>
-                        <span className="labSettingPill">Manual (Safe)</span>
+                        <label className="labToggleCheck">
+                          <input
+                            type="checkbox"
+                            checked={followRedirects}
+                            onChange={(e) => setFollowRedirects(e.target.checked)}
+                          />
+                          <span>{followRedirects ? "On" : "Off"}</span>
+                        </label>
                       </div>
                       <div className="labSettingRow">
                         <div>

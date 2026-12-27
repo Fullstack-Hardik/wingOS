@@ -824,7 +824,8 @@ const server = createServer(async (req, res) => {
       if (!(await allow("proxy", owner, 40))) return many();
       const valid = z.object({url:z.string().max(2048),method:z.enum(["GET","POST","HEAD","OPTIONS","PUT","PATCH","DELETE"]),
         headers:z.record(z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/),z.string().max(4096).regex(/^[^\r\n]*$/)).optional(),
-        body:z.string().max(60000).optional()}).strict().safeParse(body);
+        body:z.string().max(60000).optional(),
+        followRedirects:z.boolean().optional()}).strict().safeParse(body);
       if (!valid.success) return fail("Check method, URL, headers and body.");
       const controller = new AbortController();
       const cancel = () => controller.abort();
