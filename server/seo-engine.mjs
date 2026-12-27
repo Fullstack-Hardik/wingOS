@@ -250,3 +250,199 @@ export async function runDeepSeoAnalysis(rawUrl) {
     issues,
   };
 }
+
+function extractFontsFromHtml($, pageUrl) {
+  const fonts = new Map();
+  const addFont = (rawName, source) => {
+    const clean = String(rawName || "")
+      .replace(/['"`]/g, "")
+      .split(":")[0]
+      .replace(/\+/g, " ")
+      .trim();
+    if (!clean || clean.length > 60) return;
+    if (/^(inherit|initial|unset|revert|sans-serif|serif|monospace|cursive|fantasy|system-ui|-apple-system|BlinkMacSystemFont|ui-sans-serif|ui-serif|ui-monospace|var\()/i.test(clean)) return;
+    if (!fonts.has(clean)) fonts.set(clean, { name: clean, source });
+  };
+
+  $('link[href*="fonts.googleapis.com"], link[href*="fonts.bunny.net"], link[href*="fontshare.com"]').each((_, el) => {
+    const href = $(el).attr("href") || "";
+    try {
+      const u = new URL(href, pageUrl);
+      const fams = [...u.searchParams.getAll("family"), ...u.searchParams.getAll("f[]")];
+      for (const f of fams) addFont(f, u.hostname.includes("google") ? "Google Fonts" : u.hostname);
+    } catch {}
+  });
+
+  $("style").each((_, el) => {
+    const css = $(el).html() || "";
+    for (const m of css.matchAll(/font-family\s*:\s*([^;}{]+)/gi)) {
+      const parts = m[1].split(",").slice(0, 2);
+      for (const p of parts) addFont(p, "Inline CSS");
+    }
+    for (const m of css.matchAll(/@font-face\s*{[^}]*font-family\s*:\s*([^;}{]+)/gi)) {
+      addFont(m[1], "@font-face");
+    }
+  });
+
+  $("[style*='font-family']").each((_, el) => {
+    const st = $(el).attr("style") || "";
+    for (const m of st.matchAll(/font-family\s*:\s*([^;]+)/gi)) {
+      addFont(m[1].split(",")[0], "Inline style");
+    }
+  });
+
+  return [...fonts.values()];
+}
+
+function parseSinglePageContent(html, pageUrl, status) {
+  const $ = cheerio.load(html || "");
+  const u = new URL(pageUrl);
+  const title = $("title").first().text().trim();
+  const description = $('meta[name="description"]').attr("content")?.trim() || "";
+  const canonical = $('link[rel="canonical"]').attr("href")?.trim() || "";
+
+  const headings = [];
+  const headingCounts = { h1: 0, h2: 0, h3: 0, h4: 0, h5: 0, h6: 0 };
+  $("h1,h2,h3,h4,h5,h6").each((_, el) => {
+    const tag = el.tagName.toLowerCase();
+    headingCounts[tag] = (headingCounts[tag] || 0) + 1;
+    const text = $(el).text().replace(/\s+/g, " ").trim().slice(0, 180);
+    if (text && headings.length < 60) headings.push({ tag, level: Number(tag[1]), text });
+  });
+
+  const images = [];
+  const seenImg = new Set();
+  $("img").each((_, el) => {
+    const raw = ($(el).attr("src") || $(el).attr("data-src") || "").trim();
+    if (!raw || raw.startsWith("data:")) return;
+    let abs = raw;
+    try { abs = new URL(raw, pageUrl).href; } catch { return; }
+    if (!/^https?:\/\//i.test(abs) || seenImg.has(abs)) return;
+    seenImg.add(abs);
+    const alt = $(el).attr("alt");
+    if (images.length < 60) {
+      images.push({
+        url: abs,
+        name: abs.split("?")[0].split("/").filter(Boolean).pop() || "image",
+        alt: (alt || "").trim().slice(0, 140),
+        missingAlt: alt === undefined || !alt.trim(),
+      });
+    }
+  });
+
+  const fonts = extractFontsFromHtml($, pageUrl);
+
+  const tagCounts = {
+    h1: headingCounts.h1,
+    h2: headingCounts.h2,
+    h3: headingCounts.h3,
+    p: $("p").length,
+    a: $("a[href]").length,
+    img: $("img").length,
+    form: $("form").length,
+    button: $("button").length,
+    video: $("video").length,
+    svg: $("svg").length,
+  };
+
+  // Clone and strip non-content chrome to extract real body text preview
+  const $body = cheerio.load(html || "");
+  $body("script,style,noscript,svg,iframe,nav,footer,header").remove();
+  const paragraphs = [];
+  $body("p,li").each((_, el) => {
+    const t = $body(el).text().replace(/\s+/g, " ").trim();
+    if (t.length >= 28 && paragraphs.length < 6) paragraphs.push(t.slice(0, 260));
+  });
+  const bodyText = $body("body").text().replace(/\s+/g, " ").trim();
+  const wordCount = bodyText ? bodyText.split(/\s+/).length : 0;
+
+  const internalLinks = new Set();
+  $("a[href]").each((_, el) => {
+    const raw = ($(el).attr("href") || "").trim();
+    if (!raw || raw.startsWith("#") || raw.startsWith("mailto:") || raw.startsWith("tel:")) return;
+    try {
+      const link = new URL(raw, pageUrl);
+      if (link.origin === u.origin && !/\.(png|jpe?g|webp|gif|svg|pdf|zip|css|js|ico|woff2?)$/i.test(link.pathname)) {
+        link.hash = "";
+        link.search = "";
+        internalLinks.add(link.href);
+      }
+    } catch {}
+  });
+
+  return {
+    url: pageUrl,
+    path: u.pathname || "/",
+    status,
+    title,
+    description,
+    canonical,
+    wordCount,
+    headingCounts,
+    headings,
+    tagCounts,
+    fonts,
+    images,
+    excerpt: paragraphs,
+    discoveredLinks: [...internalLinks],
+  };
+}
+
+export async function analyzeSiteContent(rawUrl) {
+  const safe = await validateOutboundUrl(rawUrl, { allowLoopback: local });
+  const home = await safeFetchText(safe.href, 262144, 9000);
+  if (home.status < 200 || home.status >= 300) {
+    throw Error(`Target returned HTTP ${home.status}.`);
+  }
+  if (!home.contentType.toLowerCase().includes("html")) {
+    throw Error("Content audit requires an HTML webpage.");
+  }
+
+  const origin = new URL(home.url).origin;
+  const homeParsed = parseSinglePageContent(home.text, home.url, home.status);
+  const visited = new Set([home.url.replace(/\/+$/, "")]);
+  const toCrawl = homeParsed.discoveredLinks
+    .filter((l) => !visited.has(l.replace(/\/+$/, "")))
+    .slice(0, 7);
+
+  const pages = [homeParsed];
+  await Promise.all(
+    toCrawl.map(async (linkUrl) => {
+      try {
+        const res = await safeFetchText(linkUrl, 200000, 6500);
+        if (res.status >= 200 && res.status < 300 && res.contentType.toLowerCase().includes("html")) {
+          const norm = res.url.replace(/\/+$/, "");
+          if (!visited.has(norm)) {
+            visited.add(norm);
+            pages.push(parseSinglePageContent(res.text, res.url, res.status));
+          }
+        }
+      } catch {}
+    }),
+  );
+
+  // Aggregate unique fonts & images across all crawled pages
+  const fontMap = new Map();
+  const imgMap = new Map();
+  for (const p of pages) {
+    for (const f of p.fonts) {
+      const existing = fontMap.get(f.name) || { name: f.name, source: f.source, pages: [] };
+      if (!existing.pages.includes(p.path)) existing.pages.push(p.path);
+      fontMap.set(f.name, existing);
+    }
+    for (const img of p.images) {
+      if (!imgMap.has(img.url)) {
+        imgMap.set(img.url, { ...img, page: p.path });
+      }
+    }
+  }
+
+  return {
+    origin,
+    scannedAt: Date.now(),
+    totalPages: pages.length,
+    pages: pages.map(({ discoveredLinks, ...rest }) => rest),
+    allFonts: [...fontMap.values()],
+    allImages: [...imgMap.values()],
+  };
+}

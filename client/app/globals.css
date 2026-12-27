@@ -7767,3 +7767,165 @@ summary {
   object-fit: contain;
   border-radius: 5px;
 }
+
+/* =====================================================================
+ * Dedicated SEO & Content Page (fonts, H1-H6 outline, excerpts, images)
+ * ===================================================================== */
+.seoContentEmpty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 46px 24px;
+  text-align: center;
+}
+.seoContentEmpty h3 {
+  font-size: 16.5px;
+  font-weight: 600;
+}
+.seoContentEmpty p {
+  max-width: 480px;
+  font-size: 13px;
+}
+.seoContentKpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.seoAiSummary {
+  max-width: 100%;
+}
+.seoFontGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+}
+.seoFontCard {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 13px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--tile);
+}
+.seoFontCard strong {
+  font-size: 15px;
+  color: var(--ink);
+}
+.seoPageCard {
+  padding: 0 !important;
+  overflow: hidden;
+}
+.seoPageHead {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  text-align: left;
+  background: transparent;
+  color: var(--ink);
+  flex-wrap: wrap;
+}
+.seoPageHead:hover {
+  background: color-mix(in srgb, var(--elevated) 40%, transparent);
+}
+.seoPageTitle {
+  color: var(--dim);
+  font-size: 12.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 360px;
+}
+.seoPageBody {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 14px 16px 18px;
+  border-top: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bg) 55%, transparent);
+}
+.seoPageDesc {
+  font-size: 13px;
+  color: var(--dim);
+  margin: 0;
+}
+.seoTagStrip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.seoTagChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--tile);
+  font-size: 11.5px;
+  color: var(--dim);
+}
+.seoTagChip b {
+  color: var(--ink);
+  font-weight: 600;
+}
+.seoSubBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.seoSubBlock h4 {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  margin: 0;
+}
+.seoHeadingsList {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.seoHeadingRow {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--tile);
+  border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+  font-size: 12.5px;
+  color: var(--ink);
+}
+.seoHeadingRow.level-2 { margin-left: 16px; }
+.seoHeadingRow.level-3 { margin-left: 32px; }
+.seoHeadingRow.level-4 { margin-left: 44px; }
+.seoHeadingTag {
+  font-size: 11px;
+  color: var(--copper);
+  flex: none;
+}
+.seoExcerptList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.seoExcerptList p {
+  margin: 0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--tile);
+  border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+  font-size: 12.8px;
+  line-height: 1.55;
+  color: var(--dim);
+}
+@media (max-width: 820px) {
+  .seoContentKpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

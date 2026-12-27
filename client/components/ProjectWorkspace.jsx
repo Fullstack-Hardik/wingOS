@@ -38,6 +38,7 @@ import {
   Clock3,
   Globe,
   Activity,
+  FileSearch,
 } from "lucide-react";
 
 import { useTheme } from "./ThemeProvider";
@@ -67,6 +68,7 @@ import { downloadProjectPdf } from "../lib/project-pdf.mjs";
 import { fromFolder } from "../lib/source.mjs";
 import { AuditMetrics, TechnologyInventory } from "./AuditDashboard";
 import MediaGallery from "./MediaGallery";
+import SeoContentPage from "./SeoContentPage";
 import { toNetworkRows } from "../lib/network-evidence.mjs";
 
 const CodeViewer = dynamic(() => import("./CodeViewer"), {
@@ -90,6 +92,7 @@ export const PROJECT_SECTIONS = [
   { id: "devtools", label: "Website DevTools", icon: TerminalSquare, group: "Inspect" },
   { id: "api-testing", label: "API Testing", icon: Send, group: "Inspect" },
   { id: "performance", label: "Metrics & SEO", icon: Gauge, group: "Inspect" },
+  { id: "seo-content", label: "SEO & Content", icon: FileSearch, group: "Inspect" },
   { id: "security", label: "Security", icon: ShieldCheck, group: "Analyze" },
   { id: "traffic-testing", label: "Traffic Testing", icon: Users, group: "Analyze" },
   { id: "monitoring-sdk", label: "Monitoring SDK", icon: PlugZap, group: "Analyze" },
@@ -978,6 +981,10 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
           )}
 
           {/* 5. SECURITY */}
+          {section === "seo-content" && (
+            <SeoContentPage project={project} />
+          )}
+
           {section === "security" && (() => {
             const secChecks = audits.security?.checks || [];
             const secPass = secChecks.filter((c) => c.pass).length;

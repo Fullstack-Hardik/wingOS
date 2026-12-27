@@ -34,7 +34,7 @@ import {
   getYouTubeDownloadLinks,
 } from "./integrations.mjs";
 import { runDeepWebsiteInspection, getInspectionQueueStatus } from "./inspector-engine.mjs";
-import { runDeepSeoAnalysis } from "./seo-engine.mjs";
+import { runDeepSeoAnalysis, analyzeSiteContent } from "./seo-engine.mjs";
 import { scanNetwork } from "./network-scan.mjs";
 import { runLighthouseAudit, runFullWebsiteAudit } from "./audit-engine.mjs";
 import { inspectSslCertificate } from "./modules/monitoring/ssl-check.mjs";
@@ -855,6 +855,16 @@ const server = createServer(async (req, res) => {
         return sendJson(res, await analyzeUrlServer(target(body?.url)));
       } catch (e) {
         return fail(e.message || "URL analysis failed.", 400);
+      }
+    }
+
+    // Multi-page SEO Content, Headings, Fonts & Images Audit
+    if (path === "seo/content-audit" && method === "POST") {
+      if (!(await allow("seo-content", owner, 12))) return many();
+      try {
+        return sendJson(res, await analyzeSiteContent(target(body?.url)));
+      } catch (e) {
+        return fail(e.message || "SEO content audit failed.", 400);
       }
     }
 
