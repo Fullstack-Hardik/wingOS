@@ -1,3 +1,4 @@
+import helmet from "helmet";
 import { executeServerApiRequest, withSlot } from "./api-runner.mjs";
 import { readReport } from "./lighthouse-reports.mjs";
 import { createServer } from "node:http";
@@ -107,7 +108,7 @@ function sendJson(res, body, status = 200, extraHeaders = {}) {
     "Content-Type": "application/json; charset=utf-8",
     "Cache-Control": "private, no-store",
     "X-Content-Type-Options": "nosniff",
-    ...(status === 429 ? { "Retry-After": "60" } : {}),
+    ...(status === 429 ? { "Retry-After": res.getHeader("Retry-After") || "60" } : {}),
     ...extraHeaders,
   });
   res.end(payload);
@@ -226,6 +227,13 @@ function getRequestOrigin(req) {
   return origin;
 }
 
+const runnerHeaders = helmet({ strictTransportSecurity: false });
+if (process.env.WINGOS_MEMORY_LOG === "1") {
+  setInterval(() => {
+    const { rss, heapUsed, external, arrayBuffers } = process.memoryUsage();
+    console.info(JSON.stringify({ event: "api-memory", rss, heapUsed, external, arrayBuffers }));
+  }, 60000).unref();
+}
 const sdkSource = buildMonitoringSdkSource();
 const sdkTag = '"' + createHash("sha256").update(sdkSource).digest("hex") + '"';
 const server = createServer(async (req, res) => {
@@ -266,6 +274,13 @@ const server = createServer(async (req, res) => {
   }
 
   const path = reqUrl.pathname.slice("/api/".length).replace(/\/+$/, "");
+  if (path === "proxy-request") {
+    try {
+      await new Promise((resolve, reject) => runnerHeaders(req, res, error => error ? reject(error) : resolve()));
+    } catch {
+      return sendJson(res, { error: "Unable to set API response headers." }, 500);
+    }
+  }
   const fail = (error, status = 400) => sendJson(res, { error }, status);
   const many = () => fail("Too many requests. Try again in a minute.", 429);
 
