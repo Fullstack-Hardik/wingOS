@@ -45,6 +45,12 @@ import {
   CheckCircle2,
   XCircle,
   AlertCircle,
+  Clock3,
+  Database,
+  Activity,
+  ImageOff,
+  FileCode2,
+  Heading1,
 } from "lucide-react";
 import { detectFormat, rowsFor, arraySources, bytesText } from "./model.mjs";
 
@@ -408,126 +414,213 @@ function Visual({ data, history, view, query }) {
   );
 }
 
-function Overview({ reply, format, results, data, error, history, open }) {
+function formatBytes(n) {
+  if (!Number.isFinite(n)) return "Unavailable";
+  if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+  if (n >= 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${n} B`;
+}
+
+function Overview({ reply, format, results, data, error, history }) {
   const html = useMemo(() => (format === "HTML" ? inspectHtml(reply.body, reply.url) : null), [format, reply]);
   const measured = history.filter((h) => Number.isFinite(h.ms));
   const same = reply.capture
     ? []
     : history.filter(
-        (h) => h.method === reply.method && h.url === (reply.redirect?.originalUrl||reply.url).split(/[?#]/)[0] && h.reason !== "Cancelled",
+        (h) =>
+          h.method === reply.method &&
+          h.url === (reply.redirect?.originalUrl || reply.url).split(/[?#]/)[0] &&
+          h.reason !== "Cancelled",
       );
   const ok = same.filter((h) => h.status >= 200 && h.status < 300).length;
+  const ratePct = same.length >= 2 ? Math.round((ok * 100) / same.length) : null;
   const counts = { ...html, ...reply.capture?.dom };
   const bars = html
     ? [
-        ["Images", counts.images],
-        ["Scripts", counts.scripts],
-        ["Styles", counts.styles],
-        ["Links", counts.links],
-        ["Forms", counts.forms],
+        ["Images", counts.images || 0, "#38bdf8"],
+        ["Scripts", counts.scripts || 0, "#a855f7"],
+        ["Styles", counts.styles || 0, "#f59e0b"],
+        ["Links", counts.links || 0, "#34d399"],
+        ["Forms", counts.forms || 0, "#f97316"],
       ]
     : [];
   const max = Math.max(1, ...bars.map((b) => b[1]));
+  const sizeLabel = reply.omitted ? "Unavailable" : formatBytes(reply.bytes);
+  const passCount = results.filter((r) => r.pass).length;
+
   return (
-    <div className="labSummary">
-      <small>
-        {reply.capture
-          ? "Imported Chromium capture · load time"
-          : reply.redirect?.followed
-            ? "Final response after redirect"
-            : "Response inspection"}
-      </small>
-      <h3>{html?.title || format + " response"}</h3>
-      <p>
-        {/^\s*redirecting\b/i.test(reply.body || "")
-          ? "Redirect message received. Check Location and use the final URL."
-          : nextCheck(reply.status)}
-      </p>
-      <div className="inspectGrid">
-        {[
-          [reply.capture ? "Load time" : "Response time", reply.ms + " ms"],
-          [
-            reply.limited && !reply.capture ? "Captured bytes" : "Bytes",
-            reply.omitted ? "Unavailable" : reply.bytes,
-          ],
-          ...(reply.capture
-            ? [
-                ["Requests", reply.capture.requests],
-                ["Page errors", reply.capture.errors],
-              ]
-            : [
-                ["Recent 2xx rate", same.length >= 2 ? Math.round((ok * 100) / same.length) + "%" : "Need 2 runs"],
-                ["Matching runs", same.length],
-              ]),
-          ...(html
-            ? [
-                ["Images", counts.images],
-                ["Scripts", counts.scripts],
-                ["Missing alt", counts.missingAlt],
-              ]
-            : []),
-        ].map(([label, value]) => (
-          <div className="auditPanel" key={label}>
-            <small>{label}</small>
-            <strong>{value}</strong>
-          </div>
-        ))}
-      </div>
-      {!reply.capture && (
-        <small>
-          Success rate uses recent attempts for this method and path, excluding cancellations. Query values are
-          ignored.
-        </small>
-      )}
-      {html && (
-        <>
-          <p>
-            <b>Page heading</b> · {html.heading || "None found in the captured markup"}
-          </p>
-          <div className="auditPanel resourceBars">
-            <strong>{reply.capture ? "Rendered document" : "Captured HTML"} · element counts</strong>
-            {bars.map(([name, n]) => (
-              <div key={name}>
-                <span>{name}</span>
-                <span>
-                  <i style={{ width: (n / max) * 100 + "%" }} />
-                </span>
-                <b>{n}</b>
-              </div>
-            ))}
-          </div>
-          {reply.capture?.screenshot && (
-            <img
-              style={{ width: "100%" }}
-              alt="Local Chromium screenshot"
-              src={"data:image/jpeg;base64," + reply.capture.screenshot}
-            />
+    <div className="labOvBento">
+      {/* Compact Header Summary Card */}
+      <div className="labOvHero">
+        <div className="labOvHeroMeta">
+          <span className="labOvEyebrow">
+            {reply.capture
+              ? "Imported Chromium capture"
+              : reply.redirect?.followed
+                ? "Final response after redirect"
+                : "Response inspection"}
+          </span>
+          {html?.heading && (
+            <span className="labOvH1Chip" title="Primary H1 heading">
+              <Heading1 size={12} /> {html.heading}
+            </span>
           )}
-        </>
-      )}
-      {format === "JSON" && !error && data != null && (
+        </div>
+        <h3>{html?.title || `${format} response`}</h3>
         <p>
-          {Array.isArray(data)
-            ? data.length + " records"
-            : typeof data === "object"
-              ? Object.keys(data).length + " top-level fields"
-              : typeof data}
+          {/^\s*redirecting\b/i.test(reply.body || "")
+            ? "Redirect message received. Check Location and use the final URL."
+            : nextCheck(reply.status)}
         </p>
-      )}
-      <div className="row gap wrap">
-        <button className="btn small secondary" onClick={() => open("Preview")}>
-          <Eye size={14} /> Preview
-        </button>
-        {data != null && (
-          <button className="btn small secondary" onClick={() => open("Table")}>
-            <Table2 size={14} /> Table
-          </button>
-        )}
-        <button className="btn small secondary" onClick={() => open("Tests")}>
-          {results.length ? results.filter((r) => !r.pass).length + " failed checks" : "No tests configured"}
-        </button>
       </div>
-      {measured.length > 1 && <Visual history={measured} view="Latency" query="" />}
+
+      {/* 4-Column Tinted Bento KPI Grid (matches WingOS Dashboard theme, zero duplicates) */}
+      <div className="labOvKpis">
+        <div className="tbCard tint-amber labOvCard">
+          <div className="tbCardTop">
+            <Clock3 size={16} className="tbIcon" />
+            <span className="tbBadge">{reply.capture ? "Load" : "TTFB"}</span>
+          </div>
+          <div className="tbMetric">
+            {reply.ms}
+            <small>ms</small>
+          </div>
+          <div className="tbLabel">{reply.capture ? "Load time" : "Response time"}</div>
+        </div>
+
+        <div className="tbCard tint-blue labOvCard">
+          <div className="tbCardTop">
+            <Database size={16} className="tbIcon" />
+            <span className="tbBadge">{format}</span>
+          </div>
+          <div className="tbMetric">{sizeLabel}</div>
+          <div className="tbLabel">{reply.limited && !reply.capture ? "Captured size" : "Payload size"}</div>
+        </div>
+
+        <div
+          className={
+            "tbCard labOvCard " +
+            (reply.capture
+              ? (reply.capture.errors || 0) > 0
+                ? "tint-red"
+                : "tint-green"
+              : ratePct == null
+                ? "tint-violet"
+                : ratePct >= 80
+                  ? "tint-green"
+                  : "tint-copper")
+          }
+        >
+          <div className="tbCardTop">
+            <Activity size={16} className="tbIcon" />
+            <span className="tbBadge">
+              {reply.capture ? `${reply.capture.requests} req` : `${same.length} runs`}
+            </span>
+          </div>
+          <div className="tbMetric">
+            {reply.capture ? reply.capture.errors : ratePct != null ? `${ratePct}%` : "—"}
+          </div>
+          <div className="tbLabel">
+            {reply.capture ? "Page errors" : "Recent 2xx rate"}
+          </div>
+        </div>
+
+        {html ? (
+          <div
+            className={
+              "tbCard labOvCard " + ((counts.missingAlt || 0) === 0 ? "tint-green" : "tint-red")
+            }
+          >
+            <div className="tbCardTop">
+              <ImageOff size={16} className="tbIcon" />
+              <span className="tbBadge">{(counts.missingAlt || 0) === 0 ? "Clean" : "Fix"}</span>
+            </div>
+            <div className="tbMetric">{counts.missingAlt ?? 0}</div>
+            <div className="tbLabel">Missing alt text</div>
+          </div>
+        ) : (
+          <div className="tbCard tint-violet labOvCard">
+            <div className="tbCardTop">
+              <FileCode2 size={16} className="tbIcon" />
+              <span className="tbBadge">Checks</span>
+            </div>
+            <div className="tbMetric">
+              {results.length ? `${passCount}/${results.length}` : "—"}
+            </div>
+            <div className="tbLabel">
+              {format === "JSON" && !error && data != null
+                ? Array.isArray(data)
+                  ? `${data.length} records`
+                  : `${Object.keys(data).length} fields`
+                : "Configured tests"}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* 2-Column Side-by-Side Visualization Grid (zero empty gap, zero duplicate stats) */}
+      <div className={"labOvCharts " + (html && measured.length > 1 ? "is-two" : "")}>
+        {html && (
+          <div className="labOvPanel">
+            <div className="labOvPanelHead">
+              <strong>{reply.capture ? "Rendered DOM elements" : "Captured HTML elements"}</strong>
+              <small>Element counts</small>
+            </div>
+            <div className="labOvBars">
+              {bars.map(([name, n, color]) => (
+                <div key={name} className="labOvBarRow">
+                  <span className="labOvBarName">{name}</span>
+                  <span className="labOvBarTrack">
+                    <i style={{ width: `${Math.max(n > 0 ? 4 : 0, (n / max) * 100)}%`, background: color }} />
+                  </span>
+                  <b>{n}</b>
+                </div>
+              ))}
+            </div>
+            {reply.capture?.screenshot && (
+              <img
+                className="labOvShot"
+                alt="Local Chromium screenshot"
+                src={"data:image/jpeg;base64," + reply.capture.screenshot}
+              />
+            )}
+          </div>
+        )}
+
+        {measured.length > 1 && (
+          <div className="labOvPanel">
+            <div className="labOvPanelHead">
+              <strong>Response time trend</strong>
+              <small>{measured.length} project responses (ms)</small>
+            </div>
+            <div className="labOvTrendChart">
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart
+                  data={measured
+                    .slice()
+                    .reverse()
+                    .map((h, i) => ({ x: String(i + 1), y: h.ms }))}
+                  margin={{ top: 10, right: 16, bottom: 0, left: 0 }}
+                >
+                  <CartesianGrid stroke="var(--line)" vertical={false} strokeDasharray="3 4" />
+                  <XAxis dataKey="x" tick={{ fontSize: 10.5, fill: "var(--dim)" }} minTickGap={16} />
+                  <YAxis width={46} tick={{ fontSize: 10.5, fill: "var(--dim)" }} />
+                  <Tooltip contentStyle={{ background: "var(--tile)", borderColor: "var(--line)", fontSize: 12 }} />
+                  <Line
+                    name="ms"
+                    dataKey="y"
+                    type="monotone"
+                    stroke="#34d399"
+                    strokeWidth={2.2}
+                    dot={measured.length < 30}
+                    isAnimationActive={false}
+                  />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
