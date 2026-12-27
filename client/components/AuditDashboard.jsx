@@ -270,9 +270,6 @@ export function AuditMetrics({
   checkStates,
   stats = [],
   onSelect,
-  onAudit,
-  busy,
-  hasUrl,
 }) {
   const samples = useMemo(
     () =>
@@ -381,19 +378,6 @@ export function AuditMetrics({
 
   return (
     <div className="auditVisuals">
-      <div className="auditTop">
-        <div>
-          <div className="auditEyebrow">
-            <span className="auditDot" /> ANALYSIS WORKSPACE
-          </div>
-          <h2>Website health</h2>
-          <p>Real HTTP and source evidence. Browser metrics are optional.</p>
-        </div>
-        <button className="btn" disabled={busy || !hasUrl} onClick={onAudit}>
-          <Gauge size={16} />
-          {busy ? "Analyzing…" : "Run website analysis"}
-        </button>
-      </div>
       <EditorialStatStrip
         items={[
           {

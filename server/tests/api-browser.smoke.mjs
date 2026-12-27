@@ -77,6 +77,28 @@ const send = async (path) => {
   await p.locator("form button[type=submit]").first().click();
 };
 try {
+  await p.goto("http://127.0.0.1:3000/workspace?project=demo");
+  await p.locator(".overviewActions").waitFor();
+  assert.equal(await p.getByText("Website health").count(),0);
+  for (const width of [1400,390]) {
+    await p.setViewportSize({width,height:840});
+    await p.getByTitle("Project information").click();
+    const box=await p.locator(".basicDetails").boundingBox();
+    console.log("details",box);
+    assert.ok(box.x>=0 && box.x+box.width<=width);
+    await p.locator(".basicDetails").getByText("Close").click();
+    await p.locator(".wingNextToggle").click();
+    const q=p.getByLabel("Editable review prompt");
+    assert.equal((await q.inputValue()).split("\n").length,11);
+    await click("Ask Wing AI");
+    await p.locator(".quickPanel td").first().waitFor();
+    console.log("panel",await p.locator(".quickPanel").boundingBox());
+    await p.getByLabel("New chat",{exact:true}).click();
+    await p.keyboard.press("Escape");
+  }
+  assert.deepEqual(errors,[]);
+  console.log("overview ok");
+  await p.setViewportSize({ width: 1400, height: 840 });
   await open("demo");
   await p.getByText("/itemsa", { exact: false }).first().waitFor();
   revision = "b";
@@ -85,14 +107,17 @@ try {
   console.log("sync ok");
   await send("/");
   await click("Fixture");
-  await p.locator(".labSummary button").first().click();
+  await p.locator(".labResult").getByText("Body",{exact:true}).click();
+  await click("Preview");
   const h = () => p.frameLocator(".labPreviewFrame").locator("h1");
   await h().getByText("Real page").waitFor();
   await click("Load website");
   await h().getByText("Rendered site").waitFor();
   console.log("preview ok", await p.locator(".labPreviewFrame").boundingBox());
   await send("/data");
-  await click("Table");
+  await p.locator(".labResult").getByText("application/json", {exact:false}).first().waitFor();
+  await p.locator(".labResult").getByText("Body",{exact:true}).click();
+  await p.getByLabel("Visualize").selectOption("Table");
   await p.locator(".labViewport td").first().waitFor();
   await p.getByLabel("Visualize").selectOption("Line chart");
   await p.locator(".recharts-line").waitFor();

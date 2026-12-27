@@ -2,7 +2,6 @@
 import { importTemplates, exportTemplates } from "./collections.mjs";
 import { responseFacts } from "./diagnostics.mjs";
 import LocalCapture from "./LocalCapture";
-import InlineReview from "../../components/InlineReview";
 import { sendOnce } from "./transport.mjs";
 import { useEffect, useRef, useMemo, useState } from "react";
 import {
@@ -176,6 +175,7 @@ export default function ApiTestingWorkspace(props) {
 }
 
 function RequestWorkspace({
+  renderReview,
   projectUrl = "",
   projectId,
   coverage,
@@ -205,8 +205,6 @@ function RequestWorkspace({
   const [notice, setNotice] = useState("");
   const [showSave, setShowSave] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  const [review, setReview] = useState(false);
-  const [reviewBusy, setReviewBusy] = useState(false);
   const sourceApis = useMemo(() => endpoints(routes, [], [], [], projectUrl, true), [routes, projectUrl]);
   const apis = useMemo(
     () => endpoints(routes, traffic, history, collections, projectUrl),
@@ -470,7 +468,7 @@ function RequestWorkspace({
 
   async function sendRequest(e) {
     e.preventDefault();
-    if (busy || current.current || reviewBusy) return;
+    if (busy || current.current) return;
     const controller = new AbortController();
     current.current = controller;
     setFile(null);
@@ -727,7 +725,7 @@ function RequestWorkspace({
   }
 
   function loadItem(item) {
-    if (busy || running || reviewBusy) return;
+    if (busy || running) return;
     resetRequest();
     setFile(null);
     setNotice("");
@@ -1127,7 +1125,7 @@ function RequestWorkspace({
                     Cancel
                   </button>
                 ) : (
-                  <button key="submit" disabled={running || reviewBusy} type="submit" className="btn small">
+                  <button key="submit" disabled={running} type="submit" className="btn small">
                     <Play size={13} /> Send
                   </button>
                 )}
@@ -1493,70 +1491,20 @@ function RequestWorkspace({
         </div>
       )}
 
-      {review && (
-        <div
-          className="reviewShade"
-          onPointerDown={(e) => {
-            if (e.target === e.currentTarget) {
-              setReview(false);
-              setReviewBusy(false);
-            }
-          }}
-        >
-          <div className="labReview">
-            <InlineReview
-              key={reply?.requestId || method}
-              category="API"
-              initiallyOpen
-              onClose={() => setReview(false)}
-              onPending={setReviewBusy}
-              onError={setError}
-              suggestion={
-                reply
-                  ? "Explain HTTP " + reply.status + " and my test results. What should I check next?"
-                  : localFailure
-                    ? "How can I diagnose a browser fetch failure on localhost, including CORS?"
-                    : "How should I test this " + method + " request?"
-              }
-              evidence={{
-                method: reply?.method || method,
-                status: reply?.status,
-                ms: reply?.ms,
-                bytes: reply?.bytes,
-                type: reply?.contentType?.split(";")[0]?.slice(0, 60),
-                redirected: !!reply?.redirect,
-                limited: !!reply?.limited,
-                ...facts,
-                localReadFailed: !!localFailure,
-                failed: assertResults
-                  .filter((a) => !a.pass)
-                  .slice(0, 4)
-                  .map((a) => a.name),
-                passed: assertResults.filter((a) => a.pass).length,
-                checks: assertResults.length,
-              }}
-            />
-          </div>
-        </div>
-      )}
-      <button
-        className="wingNextToggle no-print"
-        aria-expanded={review}
-        onClick={() => {
-          if (!reviewBusy) setReview(!review);
-        }}
-      >
-        ✧ AI review
-      </button>
-      {(busy || running || reading || reviewBusy || error || notice) && (
+      {renderReview?.({
+        method: reply?.method || method, status: reply?.status, ms: reply?.ms, bytes: reply?.bytes,
+        ...facts, localReadFailed: !!localFailure, checks: assertResults.length,
+        failed: assertResults.filter(a=>!a.pass).slice(0,4).map(a=>a.name.slice(0,60))
+      })}
+      {(busy || running || reading || error || notice) && (
         <div
           role={error ? "alert" : "status"}
           className={
             "wingToast " +
-            (error ? "auditWarning" : busy || running || reading || reviewBusy ? "" : "auditSuccess")
+            (error ? "auditWarning" : busy || running || reading ? "" : "auditSuccess")
           }
         >
-          {busy || running || reading || reviewBusy ? (
+          {busy || running || reading ? (
             <Loader2 className="spin" size={16} />
           ) : error ? (
             <AlertCircle size={16} />
@@ -1570,11 +1518,9 @@ function RequestWorkspace({
                 ? "Opening file…"
                 : busy
                   ? "Sending " + method + "…"
-                  : reviewBusy
-                    ? "Reviewing response…"
                     : error || notice}
           </span>
-          {!(reading || running || busy || reviewBusy) && (
+          {!(reading || running || busy) && (
             <button title="Dismiss" onClick={() => notify("")}>
               <X size={14} />
             </button>

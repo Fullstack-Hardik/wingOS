@@ -558,7 +558,8 @@ const server = createServer(async (req, res) => {
         const cached = repairCache.get(cacheKey);
         if (cached && Date.now() - cached.generatedAt < 300000) return sendJson(res, { ...cached, cached: true });
         // Skip internal planner for quick inline repository/file Q&A for faster, shorter replies
-        const internalPlan = category==="API" ? {plan:"Use the supplied HTTP measurements and check results."} : isShortQa
+        const workspaceReview = body?.mode === "workspace-review";
+        const internalPlan = workspaceReview ? {plan:"Review current checkpoints. Separate missing evidence from failures."} : category==="API" ? {plan:"Use the supplied HTTP measurements and check results."} : isShortQa
           ? { plan: "Answer concisely in 3-6 short lines using only the provided repository summary and open file code. Reply in the same language as the question." }
           : await askAiPlanner({
               project: body?.project || { name: "WingOS Project" },
@@ -568,7 +569,7 @@ const server = createServer(async (req, res) => {
             }).catch(() => ({ plan: "" }));
         // Actionable executor response returned to user
         const exec = await askAiExecutor({
-          apiReview:category==="API",
+          workspaceReview, apiReview:category==="API",
           project: body?.project || { name: "WingOS Project" },
           plan: internalPlan.plan || "",
           sourceContext,

@@ -19,6 +19,18 @@ export function ThemeProvider({ children }) {
     } catch {}
   }, []);
 
+  useEffect(() => {
+    function highlight(event) {
+      const button = event.target.closest?.(".btn, .wingButton");
+      if (!button || button.disabled || event.pointerType === "touch" ||
+          window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+      const rect = button.getBoundingClientRect();
+      button.style.setProperty("--shine", (event.clientX - rect.left) + "px");
+    }
+    document.addEventListener("pointermove", highlight, { passive: true });
+    return () => document.removeEventListener("pointermove", highlight);
+  }, []);
+
   function setTheme(next) {
     const val = next === "light" ? "light" : "dark";
     setThemeState(val);

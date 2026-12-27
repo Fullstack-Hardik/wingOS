@@ -1,5 +1,4 @@
 "use client";
-import InlineReview from "./InlineReview";
 import MetricInfo from "./MetricInfo";
 import LighthouseDetail from "./LighthouseDetail";
 
@@ -226,20 +225,7 @@ function Findings({ category }) {
   );
 }
 
-function Review({ lab, seo, security }) {
-      const evidence = {
-        scores: lab?.scores,
-        lcpMs: lab?.metrics?.lcpMs,
-        cls: lab?.metrics?.cls,
-        tbtMs: lab?.metrics?.tbtMs,
-        failed: Object.values(lab?.categories || {}).flatMap((c) =>
-          c.audits.filter((a) => a.status === "failed").slice(0, 5).map((a) => a.id),
-        ),
-        seo: seo?.issues?.slice(0, 10).map((i) => i.id),
-        headers: security?.checks?.filter((c) => !c.pass).map((c) => c.id),
-      };
-  return <InlineReview category="Metrics" evidence={evidence} suggestion="Prioritize three measured issues. Give evidence, a fix and a verification step for each." />;
-}
+
 
 function BrowserFiles({ activity }) {
   if (!activity) return null;
@@ -600,7 +586,6 @@ export default function MetricsLab({ audit, device, setDevice, disabled, busy, r
       </section>
 
       <BrowserFiles activity={lab?.activity} />
-      <Review key={String(local) + (lab?.fetchedAt || page?.observedAt)} lab={lab} seo={seo} security={security} />
     </div>
   );
 }

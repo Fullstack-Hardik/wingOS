@@ -1,4 +1,5 @@
 "use client";
+import QuickReview from "./QuickReview";
 import {scopeFor} from "./ProjectActivity";
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import dynamic from "next/dynamic";
@@ -146,18 +147,8 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
   const [section, setSection] = useState(defaultTab);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
+  const toastStart = useRef(null);
   const [wingAiOpen, setWingAiOpen] = useState(false);
-  const [nextCardOpen, setNextCardOpen] = useState(false);
-
-  useEffect(() => {
-    if (!nextCardOpen) return;
-    const onKey = (e) => {
-      if (e.key === "Escape" && !cmdOpen && !wingAiOpen) setNextCardOpen(false);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [nextCardOpen, cmdOpen, wingAiOpen]);
-
   // Real observed telemetry state (zero fake/random defaults!)
   const [page, setPage] = useState(initial?.page || null);
   const [deep, setDeep] = useState(initial?.page?.url === project.url || initial?.deep?.url === project.url ? initial?.deep || null : null);
@@ -631,6 +622,36 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
     { id: "pdf", label: "Export PDF Report", icon: FileDown, run: exportPdf },
   ];
 
+  function swipeDismiss(dismiss) {
+    return {
+      onTouchStart: e => { toastStart.current = e.touches[0].clientX; },
+      onTouchEnd: e => {
+        if (toastStart.current !== null && Math.abs(e.changedTouches[0].clientX - toastStart.current) > 72) dismiss("");
+        toastStart.current = null;
+      }
+    };
+  }
+  const renderReview = (details = {}) => (
+    <QuickReview key={scope + section} scope={scope} section={section} details={details}
+      label={PROJECT_SECTIONS.find(item => item.id === section)?.label || section}
+      onAdvanced={() => setWingAiOpen(true)}
+      data={{
+        http: page?.status, headers: page?.status ? audits.security?.checks || [] : [],
+        tls: sslInfo?.error || sslInfo?.applicable === false ? undefined : sslInfo?.valid,
+        requests: devNetwork.length, failures: devNetwork.filter(r=>r.failed || r.status>=400).length,
+        unknown: devNetwork.filter(r=>!r.status).length,
+        apiStatus: network.findLast(r=>r.source==="API Testing")?.status,
+        seo: seo?.issues?.length, seoScore: seo?.score, scores: lhAudit?.scores,
+        lcpMs: lhAudit?.metrics?.lcpMs, cls: lhAudit?.metrics?.cls,
+        seoIssues: seo?.issues?.slice(0,6).map(i=>i.id),
+        failedAudits: Object.values(lhAudit?.categories || {}).flatMap(c=>
+          c.audits?.filter(a=>a.status==="failed").map(a=>a.id) || []).slice(0,6),
+        files: explorerFiles.length, routes: code.routes?.length, reports: savedReports.length,
+        samples: monitors.length, latestMonitorStatus: monitors[0]?.httpStatus,
+        issues: reviewItems.slice(0,4).map(f=>f.category+" / "+f.severity)
+      }}/>
+  );
+
   return (
     <main className={"wsShell flatWorkspace " + (section==="api-testing"?"labShell ":"")+ (sidebarOpen ? "" : "is-collapsed")}>
       <header className="workHeader">
@@ -651,12 +672,12 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
             <button className="syncAuto" aria-pressed={autoSync} title="Check GitHub every two minutes while visible" onClick={()=>{try{localStorage.setItem("auto:"+scope,autoSync?"off":"on")}catch{}setAutoSync(v=>!v)}}>Auto {autoSync?"on":"off"}</button>
           </div>}
           {showInfo && (
-            <div className="auditPanel projectPopup" role="dialog" aria-label="Project details">
+            <div className="auditPanel projectPopup basicDetails" role="dialog" aria-label="Project details">
               <div className="row spread gap">
                 <strong>{project.name}</strong>
                 <span className={"envBadge " + (project.envType || "local")}>{project.envType || "local"}</span>
               </div>
-              <div className="projectPopupGrid">
+              <div className="projectPopupGrid seoEvidenceGrid">
                 <div><span>URL</span><small>{project.url || "None attached"}</small></div>
                 <div><span>Repository</span><small>{project.repo || "None linked"}</small></div>
                 <div><span>Files</span><small>{explorerFiles.length}</small></div>
@@ -674,8 +695,6 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
         {section==="api-testing"&&<div id="labHeader"/>}
         <div className="row gap push">
 
-          <button className="icon" title="Open Wing AI" aria-label="Open Wing AI" onClick={()=>setWingAiOpen(true)}><WingAiIcon size={17}/></button>
-          {section==="performance" && <button className="icon wideOnly" title="Review this page" aria-label="Review this page" onClick={()=>{const panel=document.querySelector(".wsContent .inlineReview");panel?.scrollIntoView({block:"center"});panel?.querySelector('button[aria-expanded="false"]')?.click()}}><Sparkles size={15}/></button>}
           <button type="button" className="cmdTrigger" onClick={() => setCmdOpen(true)} aria-label="Command palette">
             <Command size={13} /><kbd>⌘K</kbd>
           </button>
@@ -705,27 +724,26 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
 
         <section className="wsContent flow">
           {error && !busy && (
-            <div role="alert" className="wingToast auditWarning">
+            <div {...swipeDismiss(setError)} role="alert" className="wingToast auditWarning">
               <AlertCircle size={18}/><span>{error}</span>
               <button type="button" className="toastClose" aria-label="Dismiss error" onClick={()=>setError("")}>×</button>
             </div>
           )}
           {busy && <div role="status" className="wingToast"><Loader2 size={14} className="spin orange" /><strong>{lifecycle.status}</strong><span className="dim">{lifecycle.stage || busy}</span></div>}
-          {notice && !error && !busy && <div role="status" className={"wingToast "+(error||lifecycle.status!=="COMPLETED"?"auditWarning":"auditSuccess")}>{error||lifecycle.status!=="COMPLETED"?<AlertCircle size={18}/>:<CheckCircle2 size={18}/>}<span>{notice}</span><button type="button" className="toastClose" aria-label="Dismiss status" onClick={()=>setNotice("")}>×</button></div>}
+          {notice && !error && !busy && <div {...swipeDismiss(setNotice)} role="status" className={"wingToast "+(error||lifecycle.status!=="COMPLETED"?"auditWarning":"auditSuccess")}>{error||lifecycle.status!=="COMPLETED"?<AlertCircle size={18}/>:<CheckCircle2 size={18}/>}<span>{notice}</span><button type="button" className="toastClose" aria-label="Dismiss status" onClick={()=>setNotice("")}>×</button></div>}
 
           {section!=="api-testing" && section!=="overview" && section!=="devtools" && section!=="performance" && section!=="traffic-testing" && <div className="auditPageGuide">{{ "api-testing":"Send real API requests and inspect response status, body and latency.", security:"Review imported modules, registered handlers and public response checks.", "monitoring-sdk":"View recorded checks and connect authorized runtime telemetry. Automatic checks run while this page is open.", "source-mindmap":"Inspect repository files, declared packages and static routes.", reports:"Export saved evidence and measured findings."}[section]}</div>}
           {/* 1. OVERVIEW */}
           {section === "overview" && (
             <div className="flow">
-              <div className="flatBar">
-                <div>
-                  <h1>Overview</h1>
-                  <p className="dim" style={{ fontSize: 12.5 }}>{project.url || project.repo || "No URL attached"} · measured data only</p>
-                </div>
-
+              <div className="flatBar overviewActions">
+                <h1>Overview</h1>
+                <button className="btn small" disabled={!!busy || !project.url} onClick={runFullAudit}
+                  title={project.url ? undefined : "Attach a website URL first"}>
+                  <Gauge size={16}/>{busy ? "Analyzing…" : "Run website analysis"}
+                </button>
               </div>
-
-              <AuditMetrics page={page} seo={seo} ssl={sslInfo} deep={deep} lhAudit={lhAudit} monitors={monitors} checkStates={checkStates} stats={overviewStats} onSelect={setSection} onAudit={runFullAudit} busy={Boolean(busy)} hasUrl={Boolean(project.url)}/>
+              <AuditMetrics page={page} seo={seo} ssl={sslInfo} deep={deep} lhAudit={lhAudit} monitors={monitors} checkStates={checkStates} stats={overviewStats} onSelect={setSection}/>
               {devNetwork.length > 0 && <div className="twoColCharts">
                 <ChartCard title="HTTP Status Distribution" unit="requests" source="Observed HTTP / API / HAR / browser" period="Current evidence">
                   <StatusDistributionChart network={devNetwork.map(r=>({status:r.status,method:r.method,path:r.url,ms:r.durationMs}))}/>
@@ -900,7 +918,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
 
           {/* 3. API TESTING */}
           {section === "api-testing" && (
-            <ApiTestingWorkspace
+            <ApiTestingWorkspace renderReview={renderReview}
               projectUrl={project.url}
               projectId={scope} legacyId={!project.localOnly&&user?.id?project.id:undefined}
               coverage={code.available ? (code.files+" of "+code.available+" files scanned"+(code.truncated?" · partial":"")) : ""}
@@ -1260,45 +1278,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
               </div>
             </div>
           )}
-          {!["performance","traffic-testing","api-testing"].includes(section) && (
-            nextCardOpen ? (
-              <footer className="wingNext wingNextOpen no-print" role="region" aria-label="AI review suggestion">
-                <div className="wingNextHead">
-                  <span className="wingNextTitle">
-                    <WingAiIcon size={20} />
-                    <b>Next step</b>
-                  </span>
-                  <button
-                    type="button"
-                    className="wingNextClose"
-                    onClick={() => setNextCardOpen(false)}
-                    aria-label="Hide AI review card"
-                    title="Close"
-                  >
-                    <X size={15} />
-                  </button>
-                </div>
-                <div>
-                  <p className="hint">{reviewItems[0]?.suggestedFix || reviewItems[0]?.title || "Run a check or import a project for an evidence-based review."}</p>
-                </div>
-                <div className="wingNextActions">
-                  <button type="button" className="btn small secondary" onClick={() => setWingAiOpen(true)}>AI review</button>
-                </div>
-              </footer>
-            ) : (
-              <button
-                type="button"
-                className="wingNextToggle no-print"
-                onClick={() => setNextCardOpen(true)}
-                aria-expanded={false}
-                aria-label="Show AI review card"
-              >
-                <WingAiIcon size={18} />
-                <span>AI review</span>
-                {reviewItems.length > 0 && <i className="wingNextDot" aria-hidden="true" />}
-              </button>
-            )
-          )}
+          {section !== "api-testing" && renderReview()}
         </section>
       </div>
 
