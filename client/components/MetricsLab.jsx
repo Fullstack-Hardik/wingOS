@@ -1,10 +1,11 @@
 "use client";
+import InlineReview from "./InlineReview";
 import MetricInfo from "./MetricInfo";
 import LighthouseDetail from "./LighthouseDetail";
-import { api } from "../lib/api.mjs";
+
 import { useState } from "react";
 import {
-  Sparkles,
+
   Gauge,
   Accessibility,
   ShieldCheck,
@@ -226,11 +227,6 @@ function Findings({ category }) {
 }
 
 function Review({ lab, seo, security }) {
-  const [answer, setAnswer] = useState("");
-  const [pending, setPending] = useState(false);
-  async function analyze() {
-    setPending(true);
-    try {
       const evidence = {
         scores: lab?.scores,
         lcpMs: lab?.metrics?.lcpMs,
@@ -242,38 +238,7 @@ function Review({ lab, seo, security }) {
         seo: seo?.issues?.slice(0, 10).map((i) => i.id),
         headers: security?.checks?.filter((c) => !c.pass).map((c) => c.id),
       };
-      const res = await api("ai/repair", {
-        category: "Metrics",
-        title: "Analysis review",
-        evidence: JSON.stringify(evidence),
-        prompt:
-          "Prioritize three measured findings at most. For each give evidence, a concrete fix and a verification step. Never assume missing measurements or invent affected files.",
-      });
-      setAnswer(res.output || "No review returned.");
-    } catch (error) {
-      setAnswer(error.message);
-    } finally {
-      setPending(false);
-    }
-  }
-  return (
-    <section className="auditPanel flow">
-      <div className="auditPanelHead">
-        <div>
-          <h3 className="row gap">
-            <Sparkles size={17} className="orange" /> Wing AI Summary
-          </h3>
-          <p>Prioritizes top 3 measured findings across performance, SEO, and headers.</p>
-        </div>
-        <Button disabled={pending || !(lab || seo || security)} onClick={analyze}>
-          {pending ? "Reviewing…" : "AI review"}
-        </Button>
-      </div>
-      <p className="auditEmpty" style={{ whiteSpace: "pre-wrap" }}>
-        {answer || "Run an analysis and click AI review to prioritize concrete fixes."}
-      </p>
-    </section>
-  );
+  return <InlineReview category="Metrics" evidence={evidence} suggestion="Prioritize three measured issues. Give evidence, a fix and a verification step for each." />;
 }
 
 function BrowserFiles({ activity }) {

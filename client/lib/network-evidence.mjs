@@ -3,12 +3,13 @@ const metric = v => typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 
 export function resourceType(r) {
   const raw=String(r.rawType||r.resourceType||"").toLowerCase();
   const types={fetch:"Fetch/XHR",xhr:"Fetch/XHR","fetch/xhr":"Fetch/XHR",document:"Document",stylesheet:"CSS",css:"CSS",script:"JavaScript",javascript:"JavaScript",font:"Fonts",fonts:"Fonts",image:"Images",images:"Images",media:"Media",websocket:"WebSocket",manifest:"Manifest",wasm:"Wasm"};
-  if(types[raw])return types[raw];
-  const url=String(r.url||r.path||"").split("?")[0].toLowerCase(),mime=String(r.mimeType||"").toLowerCase();
+  if(types[raw] && !["fetch","xhr","fetch/xhr"].includes(raw))return types[raw];
+  const url=String(r.url||r.path||"").split(/[?#]/)[0].toLowerCase(),mime=String(r.mimeType||r.contentType||"").toLowerCase();
   if(/wasm/.test(mime)||/\.wasm$/.test(url))return "Wasm";
-  if(/manifest/.test(mime)||/\.webmanifest$/.test(url))return "Manifest";
+  if(/manifest/.test(mime)||/(?:\.webmanifest|\/manifest\.json)$/.test(url))return "Manifest";
   if(/^image\//.test(mime)||/\.(png|jpe?g|webp|avif|gif|svg|ico)$/.test(url))return "Images";
-  if(/^(audio|video)\//.test(mime)||/\.(mp4|webm|mp3|m4v|ogg|wav)$/.test(url))return "Media";
+  if(/^(audio|video)\//.test(mime)||/\.(mp4|webm|mp3|m4v|ogg|wav|m3u8|m4a|aac|mov|flac)$/.test(url))return "Media";
+  if(types[raw])return types[raw];
   if(/font/.test(mime)||/\.(woff2?|ttf|otf|eot)$/.test(url))return "Fonts";
   if(/css/.test(mime)||/\.css$/.test(url))return "CSS";
   if(/javascript/.test(mime)||/\.(js|mjs|cjs)$/.test(url))return "JavaScript";

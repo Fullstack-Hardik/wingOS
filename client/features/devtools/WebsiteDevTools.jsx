@@ -46,7 +46,7 @@ export default function WebsiteDevTools({
   page,
   sslInfo,
   network = [],
-  sourceRoutes = [],
+  logs = [],
   events = [],
   busy = false,
   onCapture,
@@ -164,35 +164,18 @@ export default function WebsiteDevTools({
       {tab === "network" && (
         <div className="flow">
           <NetworkPanel
-            key={deep?.observedAt}
+            logs={logs}
             capture={deep}
             requests={network}
             projectName={project.name}
             busy={busy}
             canCapture={Boolean(project.url)}
-            onCapture={opts => onCapture?.(opts)}
+            onCapture={onCapture}
             scan={networkScan}
             onClear={onClearNetwork}
             onImportHar={onImportHar}
           />
-          {sourceRoutes.length > 0 && (
-            <div className="flatSection">
-              <div className="row spread">
-                <strong style={{ fontSize: 12.5 }}>Source-Discovered Routes ({sourceRoutes.length})</strong>
-                <span className="dim" style={{ fontSize: 11 }}>Static repository scan (separate from live observed traffic)</span>
-              </div>
-              <div className="flatList" style={{ marginTop: 8 }}>
-                {sourceRoutes.slice(0, 12).map((r, i) => (
-                  <div key={i} className="flatListRow mono" style={{ fontSize: 11 }}>
-                    <span><span className="orange">{r.method}</span> {r.path}</span>
-                    <button type="button" className="textLink" onClick={() => onOpenSource?.(r.file, r.line)}>
-                      {r.file}:{r.line}
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
+
         </div>
       )}
 

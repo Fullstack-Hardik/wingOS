@@ -64,12 +64,12 @@ export async function executeServerApiRequest({ url, method, headers = {}, body 
       req.on("error", reject);
       req.end(payload);
     });
-    const ms = Math.round(performance.now() - start);
+
     const contentType = response.headers["content-type"] || "";
     const visible = Object.fromEntries(Object.entries(response.headers)
       .filter(([key]) => !/^(set-cookie2?|authorization|proxy-authorization)$/i.test(key))
       .map(([key, value]) => [key, String(value).slice(0, 400)]));
-    const omitted = !/text\/|json|xml|javascript|svg/i.test(contentType) ||
+    const omitted = !/text\/|bson|json|xml|javascript|svg/i.test(contentType) ||
       (response.headers["content-encoding"] || "identity") !== "identity";
     let limited = false;
     const preview = Buffer.alloc(65536);
@@ -81,8 +81,10 @@ export async function executeServerApiRequest({ url, method, headers = {}, body 
         if (n < chunk.length) { limited = true; break; }
       }
     } finally { response.destroy(); }
-    return { url: safe.href, method, status: response.statusCode, ms, contentType,
-      headers: visible, body: omitted ? "" : preview.toString("utf8", 0, used), limited, omitted };
+    return { url: safe.href, method, status: response.statusCode, ms:Math.round(performance.now()-start), contentType,
+      headers: visible, bytes: omitted ? null : used,
+      ...(/bson/i.test(contentType) && !omitted ? {encoding:"base64", body:preview.toString("base64",0,used)}
+        : {body:omitted ? "" : preview.toString("utf8",0,used)}), limited, omitted };
   } catch {
     const timeout = deadline.aborted;
     throw Object.assign(Error(timeout ? "Target timed out." : "Target connection failed."), { status: timeout ? 504 : 502 });

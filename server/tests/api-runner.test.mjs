@@ -52,3 +52,36 @@ test("redirects are returned and never followed", async t => {
   assert.equal(result.status, 302);
   assert.equal(calls, 1);
 });
+
+test("BSON response survives both transports with exact integer types",async t=>{
+  const {serialize,Long}=await import("bson");
+  const {readPreview,decodePreview}=await import("../../client/features/api-testing/preview.mjs");
+  const bytes=serialize({id:Long.fromString("9007199254740993")});
+  const server=createServer((req,res)=>{res.setHeader("Content-Type","application/bson");res.end(bytes)});
+  server.listen(0,"127.0.0.1");
+  t.after(()=>server.close());
+  await once(server,"listening");
+  const url="http://127.0.0.1:"+server.address().port;
+  const browser={contentType:"application/bson",...await readPreview(await fetch(url),"application/bson")};
+  const proxy=await run({url,method:"GET",headers:{}},{local:true});
+  for(const response of [browser,proxy]){
+    assert.equal(response.bytes,bytes.length);
+    assert.equal(JSON.parse((await decodePreview(response)).body).id.$numberLong,"9007199254740993");
+  }
+  assert.match((await decodePreview({...browser,limited:true})).body,/Incomplete/);
+});
+
+test("network categories handle MIME data and signed media URLs",async()=>{
+  const {resourceType}=await import("../../client/lib/network-evidence.mjs");
+  assert.equal(resourceType({rawType:"Other",mimeType:"image/avif"}),"Images");
+  assert.equal(resourceType({rawType:"fetch",url:"https://example.test/a.m3u8?t=1"}),"Media");
+  assert.equal(resourceType({url:"https://example.test/manifest.json"}),"Manifest");
+  assert.equal(resourceType({rawType:"XHR",mimeType:"application/json"}),"Fetch/XHR");
+});
+
+test("collection templates ignore scripts and omit authorization, query values and bodies",async()=>{
+  const {importTemplates,exportTemplates}=await import("../../client/features/api-testing/collections.mjs");
+  const items=importTemplates({item:[{item:[{name:"example",request:{url:{raw:"{{BASE_URL}}/api?token=private"},method:"POST",body:{raw:"private"},auth:{token:"private"}},event:[{script:{exec:["private"]}}]}]}]});
+  assert.equal(items[0].url,"{{BASE_URL}}/api");
+  assert.doesNotMatch(JSON.stringify(exportTemplates(items)),/private/);
+});

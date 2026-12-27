@@ -66,7 +66,9 @@ export default function ProjectConnectionView({ project }) {
   useEffect(()=>{
     if(!newToken) return;
     const timer=setTimeout(()=>setNewToken(""),60000);
-    return ()=>clearTimeout(timer);
+    const clear=()=>{if(document.hidden)setNewToken("")};
+    document.addEventListener("visibilitychange",clear);
+    return ()=>{clearTimeout(timer);document.removeEventListener("visibilitychange",clear)};
   },[newToken]);
 
   async function generateToken() {
@@ -89,6 +91,7 @@ export default function ProjectConnectionView({ project }) {
   async function copy(text, tag) {
     try { await navigator.clipboard.writeText(text); }
     catch { setError("Clipboard unavailable. Allow clipboard access and retry."); return; }
+    if(tag==="token")setNewToken("");
     setCopiedKey(tag);
     setTimeout(() => setCopiedKey(""), 1600);
   }
@@ -126,13 +129,11 @@ export default function ProjectConnectionView({ project }) {
           </div>
         </div>
 
-        <details className="wingDetails" open={!c.configured}>
-          <summary>How does the SDK work? What happens when I rotate the key?</summary>
-          <p>1. Generate a project key and store it on your server. Keep it out of public source files.</p>
-          <p>2. Your app → authenticated heartbeat → WingOS. A heartbeat means the integration can reach WingOS.</p>
-          <p>3. Instrumented requests and errors → events below. Only code that sends events appears here. Review messages for personal data.</p>
-          <p>Rotate if the key was exposed. Replace the old key on each sender, restart and check the last signal time.</p>
-        </details>
+        <div className="seoEvidenceGrid">
+          <div><strong>1 · Generate</strong><small>Copy once to your server environment. Only a keyed digest is stored for verification.</small></div>
+          <div><strong>2 · Verify</strong><small>Send a heartbeat from your backend. Check the last signal below.</small></div>
+          <div><strong>3 · Rotate</strong><small>Rotation invalidates the previous key immediately. Update all senders.</small></div>
+        </div>
         <div className="kvGrid mono">
           <div><span>Connection Status</span><strong>{c.status}</strong></div>
           <div><span>Token Prefix</span><strong>{c.tokenPrefix ? `${c.tokenPrefix}…` : "Not generated"}</strong></div>
@@ -157,7 +158,7 @@ export default function ProjectConnectionView({ project }) {
           <div className="alert flow">
             <strong>Copy now. Display clears in 60 seconds. Key expires at the time shown above or on rotation.</strong>
             <div className="snippet" style={{ marginTop: 6 }}>
-              <code style={{overflowWrap:"anywhere"}}>{newToken}</code><button type="button" className="btn small secondary" onClick={()=>setNewToken("")}>Hide</button>
+              <code>••••••••{newToken.slice(-4)}</code><button type="button" className="btn small secondary" onClick={()=>setNewToken("")}>Hide</button>
               <button type="button" className="icon" onClick={() => copy(newToken, "token")} aria-label="Copy token">
                 {copiedKey === "token" ? <Check size={14} /> : <Copy size={14} />}
               </button>
@@ -165,6 +166,7 @@ export default function ProjectConnectionView({ project }) {
           </div>
         )}
 
+        {copiedKey==="token" && <p role="status">Key copied. Store it privately.</p>}
         {error && <div className="alert">{error}</div>}
       </section>
 

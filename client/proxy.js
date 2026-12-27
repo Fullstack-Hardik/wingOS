@@ -31,7 +31,7 @@ export async function proxy(request) {
       return NextResponse.redirect(login);
     }
   }
-  const targets = "https: http://localhost:* http://127.0.0.1:* http://[::1]:*";
+  const targets = "https: http://localhost:* http://127.0.0.1:*";
 
   const frameSrc = isYouTube
     ? "https://www.youtube-nocookie.com https://www.youtube.com"

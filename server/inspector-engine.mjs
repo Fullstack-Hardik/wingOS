@@ -496,6 +496,20 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
 
     onStage?.("Capturing network activity");
     stage = "collection";
+    if (options.scroll) {
+      // Trigger lazy loads without clicking links, playing media or following infinite feeds.
+      for (let step=0;step<4;step++) {
+        const moved=await page.evaluate(()=>{
+          const before=scrollY;
+          window.scrollBy({top:innerHeight,behavior:"instant"});
+          return scrollY!==before;
+        }).catch(()=>false);
+        if(!moved)break;
+        await page.waitForTimeout(250);
+      }
+      await page.evaluate(()=>window.scrollTo({top:0,behavior:"instant"})).catch(()=>{});
+      await cdp.send("Page.getAppManifest").catch(()=>{});
+    }
     await page.waitForTimeout(1500);
     await Promise.allSettled(responseBodyPromises);
     onStage?.("Collecting console messages");

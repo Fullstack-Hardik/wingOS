@@ -7183,3 +7183,79 @@ summary {
   font-size: 13.8px;
   line-height: 1.58;
 }
+
+/* Project header and request workspace */
+.flatWorkspace .profileLink { gap:8px;font-size:12px }
+.flatWorkspace .envBadge {font-size:10px;padding:3px 7px;white-space:nowrap}
+.flatWorkspace .envBadge::before {content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:currentColor;margin-right:5px}
+.flatWorkspace .envBadge.production::before {background:#34d399}
+.projectPopup {position:absolute;top:54px;left:10%;z-index:100;box-shadow:0 16px 42px #0004;max-width:80vw;overflow-wrap:anywhere}
+.flatWorkspace .wingToast, .flatWorkspace .wingToast.auditSuccess {
+  position:fixed;inset:72px auto auto 50%;translate:-50% 0;z-index:1000;
+  width:max-content;max-width:min(90vw,520px);border:0;border-radius:16px;
+  background:var(--tile);color:var(--ink);box-shadow:0 12px 36px #0004;
+}
+.flatWorkspace .wingToast.auditSuccess {background:#105740;color:#effff6}
+.flatWorkspace .wingToast.auditWarning {background:#632e20;color:#fff3e5}
+.flatWorkspace .wingToast .toastClose {color:inherit}
+.flatWorkspace .wingToast .dim {color:var(--dim)}
+.flatWorkspace .wsBody.apiTopNav {display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr)}
+.flatWorkspace.is-collapsed .apiTopNav .wsSidebar.sxpRail {position:static;width:100%;height:auto;padding:5px;overflow:auto;border:0;border-bottom:1px solid var(--line)}
+.apiTopNav .sxpRailNav {display:flex;flex-direction:row;gap:5px;width:max-content}
+.apiTopNav .sxpRailNav .sxpRailItem {flex:none}
+.apiTopNav .sxpNavPill {display:none}
+.apiTopNav .sxpRailItem.active {background:#ee884222;color:#ed8842;border-radius:9px}
+.apiDesk {min-width:0;display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
+.apiDesk .hint {margin:0;font-size:12px;color:var(--dim)}
+.apiColumns {display:grid;grid-template-columns:clamp(196px,20%,280px) minmax(0,1fr);gap:14px;align-items:start}
+.apiDesk .apiSide {padding:14px;gap:12px;max-height:76vh;overflow:auto;font-size:12px}
+.apiFiles {overflow:auto;max-height:34vh;flex:none}
+.apiFiles button,.methodPicker div button {display:flex;align-items:center;gap:8px;width:100%;text-align:left;border:none;border-radius:7px;background:none;color:var(--ink);padding:9px 6px;cursor:pointer;font-size:12px;overflow-wrap:anywhere}
+.apiFiles svg {flex:none;color:#ee9155}
+.apiFiles button:hover,.methodPicker div button:is(:hover,:focus,[aria-pressed=true]) {background:#ee88421c}
+.apiDesk .histItem {width:100%;overflow-wrap:anywhere;white-space:normal}
+.apiDesk .surface {overflow:visible;min-width:0;border-radius:14px;border:1px solid var(--line);background:var(--tile);padding:16px}
+.apiDesk .requestBar {display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:8px}
+.apiDesk .requestBar :is(input,.btn) {height:42px;min-height:42px}
+.apiDesk .requestBar .btn {min-width:94px}
+.apiDesk :is(.btn,.pillBtn,.modeToggle button), .netControls :is(.btn,select) {min-height:34px;display:inline-flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;font-size:12px}
+.apiDesk .row input:not([type=checkbox]) {min-width:0}
+.apiDesk .mono,.apiDesk .response {overflow-wrap:anywhere;max-width:100%}
+.apiDesk .response {max-height:400px;overflow:auto;line-height:1.7}
+.apiDesk .modeToggle button[aria-pressed=true],.netControls .btn[aria-pressed=true] {background:#ee88421e;color:#ec8743}
+.methodPicker {position:relative}
+.methodPicker>div {position:absolute;top:calc(100% + 6px);left:0;z-index:30;width:min(315px,72vw);border:1px solid var(--line);background:var(--tile);border-radius:12px;box-shadow:0 14px 40px #0005;padding:6px}
+.methodPicker b {color:#88a8f8;font:600 12px monospace}
+.methodPicker div b {flex:0 0 62px}
+.methodPicker [data-method=GET] {color:#26b889}
+.methodPicker [data-method=POST] {color:#de9c34}
+.methodPicker [data-method=DELETE] {color:#ee6666}
+.wnPanel .netControls {border:0;border-radius:0}
+.netControls .row {align-items:end}
+.netControls label {display:grid;gap:6px;font-size:12px;color:var(--dim)}
+.netControls select {width:auto;min-width:125px;padding:5px 9px}
+.netControls .btn:last-child {margin-left:auto}
+@media(max-width:980px){
+  .apiColumns {grid-template-columns:minmax(0,1fr)}
+  .apiDesk .apiSide {max-height:210px}
+  .apiDesk .apiFiles {max-height:120px}
+}
+@media(max-width:650px){
+  .apiDesk .requestBar {grid-template-columns:1fr auto}
+  .apiDesk .requestBar input {grid-column:1/-1;grid-row:1;width:100%}
+  .flatWorkspace .workHeader .crumb strong {max-width:22vw;overflow:hidden;text-overflow:ellipsis}
+  .flatWorkspace .workHeader .envBadge,.flatWorkspace .workHeader .cmdTrigger {display:none}
+  .flatWorkspace .workHeader .row {gap:3px}
+  .netControls .btn:last-child {margin-left:0}
+}
+.apiDesk .histItem {display:block;text-align:left;line-height:1.6}
+.apiDesk .histItem :is(strong,small) {white-space:nowrap}
+.apiDesk .histItem small {font-size:10px;color:var(--dim)}
+.apiDesk .modeToggle button {min-width:86px}
+.apiDesk .row label:has(select[aria-label="Browser timeout"]) {display:flex;gap:6px;align-items:center;margin:0}
+.apiDesk .row select[aria-label="Browser timeout"] {width:74px;height:34px;margin:0}
+.netControls .row label,.netControls .row select {margin:0}
+.netControls .row :is(select,.btn) {height:36px}
+.wsShell.is-collapsed .apiTopNav .wsSidebar.sxpRail .wsNavItem.sxpRailItem {width:40px;min-width:40px;flex:0 0 40px}
+.wsShell.is-collapsed .apiTopNav .sxpRailItem:is(.active,:hover) {box-shadow:inset 0 0 0 1px var(--line)}
+.apiDesk .row select[aria-label="Browser timeout"] {padding:4px 9px;line-height:1.2}

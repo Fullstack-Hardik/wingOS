@@ -51,28 +51,7 @@ function Details({r,onClose}){
   </aside>;
 }
 
-function CaptureReview({capture}) {
-  const rows=capture.network;
-  const counts={};
-  for (const row of rows) {
-    const type=resourceType(row);
-    counts[type]=(counts[type]||0)+1;
-  }
-  return <section style={{padding:"12px 16px",display:"grid",gap:10}}>
-    <div className="row gap wrap">
-      <strong>Chromium · {rows.length} retained requests</strong>
-      <small>{new Date(capture.observedAt).toLocaleString()}</small>
-    </div>
-    {capture.warning && <p role="status">Partial capture · {capture.warning}</p>}
-    {capture.dropped>0 && <small>Latest run omitted {capture.dropped} requests after the 300-row limit.</small>}
-    <div style={{display:"flex",height:8,borderRadius:6,overflow:"hidden"}}>
-      {Object.entries(counts).map(([type,count])=><div key={type} title={type+" · "+count} style={{flex:count,background:COLORS[type]}}/>)}
-    </div>
-    <div className="row gap wrap">{Object.entries(counts).map(([type,count])=><span key={type}><span style={{color:COLORS[type]}}>●</span> {type} {count}</span>)}</div>
-  </section>;
-}
-
-export default function NetworkPanel({capture,requests=[],projectName="wingos",onCapture,onClear,onImportHar,busy=false,canCapture=false,scan}){
+export default function NetworkPanel({logs=[],capture,requests=[],projectName="wingos",onCapture,onClear,onImportHar,busy=false,canCapture=false,scan}){
   const [type,setType]=useState("All"),[query,setQuery]=useState(""),[source,setSource]=useState("all"),[status,setStatus]=useState("all"),[sort,setSort]=useState(["startOffsetMs","asc"]),[selectedId,setSelectedId]=useState(null),[throttle,setThrottle]=useState("none"),[device,setDevice]=useState("desktop"),[preserve,setPreserve]=useState(false);
   const groups=useMemo(()=>{const map=new Map();for(const r of requests){const key=r.timingGroup||"untimed";const old=map.get(key)||{key,name:r.evidenceSource||"Recorded requests",max:0,rows:0,at:r.startedDateTime};old.rows++;if(measured(r.startOffsetMs)&&measured(r.durationMs))old.max=Math.max(old.max,r.startOffsetMs+r.durationMs);map.set(key,old);}return [...map.values()].map(g=>({...g,max:axisMax(g.max)}));},[requests]);
   const activeGroup=groups.find(g=>g.key===source);
@@ -85,9 +64,17 @@ export default function NetworkPanel({capture,requests=[],projectName="wingos",o
   const capturedDuration=visibleGroups.length===1&&rows.some(r=>measured(r.startOffsetMs)&&measured(r.durationMs))?Math.max(0,...rows.filter(r=>measured(r.startOffsetMs)&&measured(r.durationMs)).map(r=>r.startOffsetMs+r.durationMs)):null;
   const toggleSort=key=>setSort(([old,dir])=>[key,old===key&&dir==="asc"?"desc":"asc"]);
   return <section className="wnPanel">
-    <header className="wnHeader"><div><div className="wnHeading"><Activity size={20}/><h2>Network explorer</h2></div></div></header>
-    <div className="wnCaptureSettings"><span>Browser session</span><select aria-label="Browser device" value={device} onChange={e=>setDevice(e.target.value)}><option value="desktop">Desktop</option><option value="mobile">Mobile</option></select><select aria-label="Browser network throttle" value={throttle} onChange={e=>setThrottle(e.target.value)}><option value="none">No throttle</option><option value="fast4g">Fast 4G</option><option value="slow4g">Slow 4G</option></select><small className="wnMuted">Isolated fresh browser context</small><label><input type="checkbox" checked={preserve} onChange={e=>setPreserve(e.target.checked)}/> Keep previous capture</label><button className="btn small" disabled={busy||!canCapture} onClick={()=>onCapture?.({device,throttle,disableCache:true,preserve})}><RefreshCw size={14}/>{busy?"Capturing…":"Capture network"}</button></div>
-    {!!capture?.network?.length && <CaptureReview capture={capture}/>}
+    <section className="auditPanel netControls">
+      <div className="auditPanelHead"><div><h3>Network</h3>
+        <p>{canCapture?"Capture a fresh browser session, including a short scroll for lazy content.":"Add a project URL to enable capture or import a HAR file."}</p></div></div>
+      <div className="row gap wrap">
+        <label>Device<select value={device} onChange={e=>setDevice(e.target.value)}><option value="desktop">Desktop</option><option value="mobile">Mobile</option></select></label>
+        <label>Connection<select value={throttle} onChange={e=>setThrottle(e.target.value)}><option value="none">Unthrottled</option><option value="fast4g">Fast 4G</option><option value="slow4g">Slow 4G</option></select></label>
+        <button className="btn small secondary" aria-pressed={preserve} title="Retain up to 600 browser requests across captures" onClick={()=>setPreserve(!preserve)}>Keep previous · {preserve?"On":"Off"}</button>
+        <button className="btn small" disabled={busy||!canCapture} onClick={()=>{setSource("all");setSelectedId(null);setType("All");setStatus("all");setQuery("");onCapture?.({device,throttle,disableCache:true,preserve})}}><RefreshCw size={14}/>{busy?"Working…":"Capture network"}</button>
+      </div>
+      {capture?.observedAt && <small>Last browser session · {new Date(capture.observedAt).toLocaleString()} · {capture.captureOptions?.device} · {capture.captureOptions?.throttle} {capture.warning} {capture.dropped>0 && " · "+capture.dropped+" omitted"}</small>}
+    </section>
     <div className="wnStats"><div><small>Visible requests<MetricInfo label="Visible requests">Request rows matching the current filters.</MetricInfo></small><strong>{rows.length}<em> / {requests.length}</em></strong></div><div><small>Failed<MetricInfo label="Failed">HTTP errors and requests that failed to load.</MetricInfo></small><strong className={failures?"wnError":""}>{failures}</strong></div><div><small>Measured transfer<MetricInfo label="Measured transfer">Only recorded transfer sizes are included.</MetricInfo></small><strong>{transfer.length?bytes(transfer.reduce((s,r)=>s+r.transferSize,0)):"—"}</strong><small>{transfer.length} of {rows.length} records</small></div><div><small>Capture span<MetricInfo label="Capture span">Elapsed time across timed requests in a single capture.</MetricInfo></small><strong>{time(capturedDuration)}</strong></div><div className="wnSourceNote"><strong>{scan?"HTTP scan available":"Capture sources"}</strong><small>{scan?"HTTP fallback only. JavaScript was not executed in this scan.":"Use the source filter to separate browser, HTTP and imported data."}</small></div></div>
     <div className="wnToolbar"><div className="wnSearch"><Search size={15}/><input aria-label="Filter network requests" placeholder="Search URL, method, status, initiator…" value={query} onChange={e=>setQuery(e.target.value)}/>{query&&<button className="wnIcon" onClick={()=>setQuery("")} aria-label="Clear search"><X size={14}/></button>}</div><select aria-label="Capture source" value={source} onChange={e=>setSource(e.target.value)}><option value="all">All captures</option>{groups.map(g=><option key={g.key} value={g.key}>{g.name} · {g.at?new Date(g.at).toLocaleTimeString():"No time"} ({g.rows})</option>)}</select><select aria-label="Request status filter" value={status} onChange={e=>setStatus(e.target.value)}><option value="all">All statuses</option><option value="success">Successful HTTP</option><option value="failed">Failed</option><option value="cached">Cached</option><option value="pending">Pending / unknown</option></select><div className="wnToolbarIcons"><button className="wnIcon" title="Import HAR" aria-label="Import HAR" onClick={onImportHar}><Upload size={17}/></button><button className="wnIcon" title="Export visible HAR metadata" aria-label="Export HAR" disabled={!rows.some(r=>r.startedDateTime&&/^https?:|^wss?:/i.test(r.url||""))} onClick={()=>exportHar(rows,projectName)}><Download size={17}/></button><button className="wnIcon" title="Clear network records" aria-label="Clear network requests" disabled={!requests.length||busy} onClick={()=>{onClear?.();setSelectedId(null);setSource("all");}}><Trash2 size={17}/></button></div></div>
     <div className="wnFilters" role="group" aria-label="Resource types">{TYPES.map(t=><button key={t} type="button" aria-pressed={type===t} className={type===t?"active":""} onClick={()=>setType(t)}>{t!=="All"&&<i style={{background:COLORS[t]}}/>}{t}<small>{counts[t]}</small></button>)}</div>
@@ -97,6 +84,10 @@ export default function NetworkPanel({capture,requests=[],projectName="wingos",o
       {selected&&<Details key={selected.id} r={selected} onClose={()=>setSelectedId(null)}/>}
     </div>
     <footer className="wnFooter"><span>{rows.length} shown · {requests.length} recorded · unknown data stays unmeasured</span>{scan&&<span>{scan.skipped?.length||0} out-of-scope references · {scan.limited?"bounded sample":"sample completed"}</span>}</footer>
+    <section className="auditPanel"><h3>Recent activity</h3>
+      {!logs.length && <small>No capture activity yet.</small>}
+      {logs.slice(0,8).map((item,i)=><small key={i}>{new Date(item.at).toLocaleString()} · {item.text}</small>)}
+    </section>
     {scan?.skipped?.length>0&&<details className="wnSkipped"><summary>Declared but not probed ({scan.skipped.length})</summary>{scan.skipped.map((r,i)=><div key={i}><span>{r.resourceType}</span><span title={r.url}>{r.url}</span><small>{r.reason}</small></div>)}</details>}
   </section>;
 }

@@ -1,6 +1,7 @@
 "use client";
 import { useMemo, useState } from "react";
 import { X, Copy, Check, RefreshCw, Pencil, Loader2 } from "lucide-react";
+import InlineReview from "./InlineReview";
 import { api } from "../lib/api.mjs";
 
 export function WingAiIcon({ size = 18 }) {
@@ -121,6 +122,7 @@ export default function WingAiDrawer({ open, onClose, project, findings = [] }) 
           </button>
         </header>
 
+
         <nav className="wingAiTabs" aria-label="Repair categories">
           {CATEGORIES.map((c) => (
             <button
@@ -135,6 +137,7 @@ export default function WingAiDrawer({ open, onClose, project, findings = [] }) 
         </nav>
 
         <div className="wingAiBody">
+          <InlineReview key={cat} category={cat} evidence={{findings:activeItems.length,severities:activeItems.slice(0,12).map(f=>f.severity)}} suggestion={"Explain how to prioritize the "+activeItems.length+" recorded "+cat+" findings. What should I verify first?"}/>
           {error && <div className="alert" role="alert">{error}</div>}
           {activeItems.length === 0 ? (
             <div className="flatEmpty">

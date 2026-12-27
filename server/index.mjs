@@ -1010,7 +1010,7 @@ const server = createServer(async (req, res) => {
       const id = randomUUID(); const job = { owner, created: Date.now(), state: "running" };
       inspectionJobs.set(id, job);
       setTimeout(()=>inspectionJobs.delete(id),600000).unref();
-      const options = { device: body?.device === "mobile" ? "mobile" : "desktop", throttle: ["none","fast4g","slow4g","offline"].includes(body?.throttle) ? body.throttle : "none", disableCache: body?.disableCache === true };
+      const options = { scroll: body?.scroll===true, device: body?.device === "mobile" ? "mobile" : "desktop", throttle: ["none","fast4g","slow4g","offline"].includes(body?.throttle) ? body.throttle : "none", disableCache: body?.disableCache === true };
       Promise.resolve().then(() => kind === "network" ? scanNetwork(url) : kind === "deep" ? runDeepWebsiteInspection(url, options) : kind === "seo" ? runDeepSeoAnalysis(url) : runLighthouseAudit(url, { owner, formFactor: options.device })).then(result => { job.result = result; job.state = "done"; }).catch(e => { job.error = kind === "lighthouse" ? "Lighthouse failed to measure this page." : scrub(String(e.message || "Analysis failed")).slice(0,250); job.state = "failed"; console.error("[analysis]", kind, e.name); });
       return sendJson(res, { id, state: "running" }, 202);
     }
@@ -1111,7 +1111,8 @@ const server = createServer(async (req, res) => {
       if (!(await allow("token-rotate", owner, 10))) return many();
       if (body?.temporary && dbMode !== "mongodb") return fail("Temporary keys require MongoDB.");
       const expiresAt = body?.temporary === true ? Date.now()+3600000 : null;
-      const rawToken = `wos_${randomBytes(24).toString("hex")}`;
+      res.setHeader("Cache-Control","private, no-store");
+      const rawToken = `wos_${randomBytes(32).toString("hex")}`;
       const connection = await db.connections.rotateToken(owner, project.id, rawToken, expiresAt);
       return sendJson(res, {
         token: rawToken, // Returned once upon rotation; only HMAC hash is stored in DB.

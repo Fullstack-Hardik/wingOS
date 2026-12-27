@@ -1,4 +1,4 @@
-export async function api(path, body, method = body !== undefined && body !== null ? "POST" : "GET") {
+export async function api(path, body, method = body !== undefined && body !== null ? "POST" : "GET", signal) {
   let response;
   try {
     response = await fetch("/api/" + path, {
@@ -6,7 +6,7 @@ export async function api(path, body, method = body !== undefined && body !== nu
       headers: body !== undefined && body !== null ? { "content-type": "application/json" } : {},
       body: body !== undefined && body !== null ? JSON.stringify(body) : undefined,
       cache: "no-store",
-      signal: AbortSignal.timeout(48000),
+      signal: signal ? AbortSignal.any([signal,AbortSignal.timeout(48000)]) : AbortSignal.timeout(48000),
     });
   } catch {
     const err = Error("No server response. Check your connection and try again.");
@@ -62,7 +62,7 @@ export async function trackJob(id, kind, options, onStage) {
 async function pollJob(id, onStage) {
   if (typeof id !== "string" || !/^[a-f0-9-]{36}$/.test(id)) throw Error("Server did not return a valid analysis job ID.");
   const deadline = Date.now() + 210000;
-  let misses = 0;
+  let misses = 0, failures = 0;
   while (Date.now() < deadline) {
     await new Promise(resolve => setTimeout(resolve, 1800));
     let job;
@@ -73,11 +73,12 @@ async function pollJob(id, onStage) {
         await new Promise(resolve=>setTimeout(resolve,2500));
         continue;
       }
-      if (![429, 502, 503, 504].includes(e.status)) throw e;
-      onStage?.(e.status === 429 ? "Rate limit reached. Waiting before retry." : "Backend reconnecting. Checking saved job…");
-      await new Promise(resolve => setTimeout(resolve, e.status===429 ? 60000 : 5000));
+      if (++failures >= 3 || ![502, 503, 504].includes(e.status)) throw e;
+      onStage?.("Backend reconnecting. Checking saved job…");
+      await new Promise(resolve => setTimeout(resolve, 5000));
       continue;
     }
+    failures = 0;
     if (job.stage) onStage?.(job.stage);
     if (job.state === "done") return job.result;
     if (job.state === "failed") throw Error(job.error || "Analysis failed");

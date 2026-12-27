@@ -205,6 +205,23 @@ test(
     assert.ok(searchData.projects.some((p) => p.id === created.id));
 
     const second = await account("102");
+    const tokenPath="projects/"+created.id+"/connection/token";
+    assert.equal((await request(tokenPath,{},second)).status,404);
+    const issue=async()=>{
+      const res=await request(tokenPath,{},first);
+      assert.equal(res.status,200);
+      assert.match(res.headers.get("cache-control"),/no-store/);
+      const {token}=await res.json();
+      assert.match(token,/^wos_[a-f0-9]{64}$/);
+      return token;
+    };
+    const heartbeat=key=>fetch(base+"/api/ingest/heartbeat",{method:"POST",headers:{"x-wingos-key":key,"content-type":"application/json"},body:"{}"});
+    const previous=await issue();
+    assert.equal((await heartbeat(previous)).status,200);
+    const current=await issue();
+    assert.notEqual(current,previous);
+    assert.equal((await heartbeat(previous)).status,401);
+    assert.equal((await heartbeat(current)).status,200);
     assert.deepEqual(
       (await (await request("projects", undefined, second)).json()).projects,
       [],

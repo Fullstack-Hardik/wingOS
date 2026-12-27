@@ -74,7 +74,6 @@ export function TopNav({ active = "", user = null, right = null, onOpenCommand =
                 )}
                 <span className="userMeta">
                   <strong>{user.name || "Developer"}</strong>
-                  <small>Profile</small>
                 </span>
               </a>
               <button

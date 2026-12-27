@@ -8,8 +8,10 @@ test("Chromium captures real requests and a console error", {skip: process.env.W
   const server = createServer((req,res) => {
     if (req.url === "/") {
       res.writeHead(200, {"Content-Type":"text/html"});
-      return res.end(`<link rel="stylesheet" href="/screen.css"><script src="/client.js"></script>`);
+      return res.end(`<link rel="manifest" href="/site.webmanifest"><link rel="stylesheet" href="/screen.css"><script src="/client.js"></script><div style="height:3200px"></div><img loading="lazy" src="/lazy.svg"><audio preload="auto" src="/clip.wav"></audio>`);
     }
+    const mime={"/site.webmanifest":"application/manifest+json","/lazy.svg":"image/svg+xml","/clip.wav":"audio/wav"}[req.url];
+    if(mime){res.writeHead(200,{"Content-Type":mime});return res.end("{}")}
     if (req.url === "/screen.css") {
       res.writeHead(200, {"Content-Type":"text/css"});
       return res.end("body{color:red}");
@@ -24,9 +26,10 @@ test("Chromium captures real requests and a console error", {skip: process.env.W
   server.listen(0,"127.0.0.1");
   await once(server,"listening");
   t.after(()=>server.close());
-  const result = await runDeepWebsiteInspection("http://127.0.0.1:"+server.address().port);
+  const result = await runDeepWebsiteInspection("http://127.0.0.1:"+server.address().port,{scroll:true,device:"mobile",throttle:"fast4g",disableCache:true});
+  assert.equal(result.captureOptions?.throttle,"fast4g");
   assert.ok(!result.partial, result.warning);
-  for (const [path,type,status] of [["/","Document",200],["/client.js","JavaScript",200],["/screen.css","CSS",200],["/data","Fetch/XHR",200],["/missing","Fetch/XHR",404]]) {
+  for (const [path,type,status] of [["/lazy.svg","Images",200],["/clip.wav","Media",200],["/site.webmanifest","Manifest",200],["/","Document",200],["/client.js","JavaScript",200],["/screen.css","CSS",200],["/data","Fetch/XHR",200],["/missing","Fetch/XHR",404]]) {
     assert.ok(result.network.some(r=>new URL(r.url).pathname===path && r.resourceType===type && r.status===status),path);
   }
   assert.ok(result.console.some(event=>event.message.includes("fixture error")));

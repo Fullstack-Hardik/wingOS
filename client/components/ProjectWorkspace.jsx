@@ -2,7 +2,7 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import dynamic from "next/dynamic";
 import {
-  LayoutGrid,
+  Info, Sparkles, LayoutGrid,
   TerminalSquare,
   Send,
   Gauge,
@@ -37,7 +37,7 @@ import {
   Globe,
   Activity,
 } from "lucide-react";
-import { Brand } from "./Brand";
+
 import { useTheme } from "./ThemeProvider";
 import { SlidingNavRail } from "./ui/SlidingNavRail";
 import {
@@ -63,7 +63,7 @@ import { buildCentralFindings } from "../lib/findings.mjs";
 import { buildCategorizedRecommendations, RECOMMENDATION_CATEGORIES } from "../lib/recommendations.mjs";
 import { downloadProjectPdf } from "../lib/project-pdf.mjs";
 import { fromFolder } from "../lib/source.mjs";
-import { AuditMetrics, TechnologyInventory, SeoEvidence } from "./AuditDashboard";
+import { AuditMetrics, TechnologyInventory } from "./AuditDashboard";
 import { toNetworkRows } from "../lib/network-evidence.mjs";
 
 const CodeViewer = dynamic(() => import("./CodeViewer"), {
@@ -106,6 +106,8 @@ const REPORT_CATEGORIES = [
   "Repository Analysis",
 ];
 
+const localTree = files => files.filter((f) => !/node_modules|\.git|\.next/i.test(f.webkitRelativePath || f.name)).map((f) => ({ path: (f.webkitRelativePath || f.name).replace(/^[^/]+\//, ""), size: f.size || 0, sensitive: /(\.env|\.pem|\.key)/i.test(f.name) }));
+
 const emptyCode = { files: 0, available: 0, routes: [], notes: [], packages: [], imports: [] };
 
 function loadState(projectId) {
@@ -138,6 +140,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
   const defaultTab =
     project.tab === "Source Code" ? "source-mindmap" : project.url ? "overview" : project.repo || project.initialCode ? "source-mindmap" : "overview";
 
+  const [showInfo,setShowInfo]=useState(false);
   const [section, setSection] = useState(defaultTab);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
@@ -182,8 +185,8 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
   const [sourceSubTab, setSourceSubTab] = useState("mindmap");
   const [branches, setBranches] = useState([]);
   const [activeBranch, setActiveBranch] = useState("HEAD");
-  const [treeFiles, setTreeFiles] = useState([]);
-  const [localFileObjs, setLocalFileObjs] = useState([]);
+  const [treeFiles, setTreeFiles] = useState(()=>localTree(project.localFiles||[]));
+  const [localFileObjs, setLocalFileObjs] = useState(project.localFiles||[]);
   const [localContents, setLocalContents] = useState({});
   const [openTabs, setOpenTabs] = useState([]);
   const [activeFile, setActiveFile] = useState(null);
@@ -329,6 +332,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
   );
 
   // Actions
+  const logCapture = text=>setActivity(prev=>[{at:Date.now(),text:"Network · "+text},...prev].slice(0,20));
   const capturePending = useRef(false);
   const runLiveBrowserCapture = async ({ device = "desktop", throttle = "none", disableCache = false, preserve = false } = {}) => {
     if (busy || capturePending.current) return;
@@ -343,10 +347,14 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
           device,
           throttle,
           disableCache,
+          scroll:true,
         });
         } catch (failure) {
-          if (!/Chromium|Browser capture|browser worker/i.test(failure.message)) throw failure;
+          logCapture("Capture failed · "+device+" · "+throttle);
+          if (!/Chromium|Browser capture|browser worker|playwright|executable|browser launch/i.test(failure.message) || /busy/i.test(failure.message)) throw failure;
           const scan = await analysisJob("network",project.url,{projectId:project.localOnly?undefined:project.id});
+          if(!preserve){setDeep(null);setEvents([])}
+          logCapture("HTTP fallback · "+device+" browser unavailable");
           setNetworkScan(scan);
           setError(failure.message+" Showing separate HTTP resource checks only.");
           return;
@@ -356,6 +364,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
         const current=(result.network||[]).map(r=>({...r,id:group+":"+r.id,timingGroup:group}));
         setDeep(prev=>({...result,network:preserve?[...(prev?.network||[]),...current].slice(-600):current}));
         setEvents((prev) => (preserve ? [...prev, ...(result.console || [])].slice(-300) : result.console || []));
+        logCapture(device+" · "+throttle+" · "+current.length+" requests · "+(result.console?.length||0)+" console events"+(result.warning?" · partial":""));
         setNotice(result.warning || `Captured ${result.network.length} requests and ${result.console.length} console events (${device}, ${throttle}).`);
       });
     } finally {
@@ -462,16 +471,12 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
   const overviewStats = useMemo(() => {
     const last = monitors[0];
     const status = page?.status ?? deep?.status ?? last?.httpStatus;
-    const seoScore = seo?.score;
-    const lat = page?.ttfbMs;
     const fullMs = page?.ms;
     const a11y = deep?.accessibility?.available ? deep.accessibility.violations?.length : null;
     const errCount = deep?.console ? deep.console.filter(e=>e.level==="error").length : events.length ? events.filter(e=>["error","exception","rejection"].includes(e.kind)).length : null;
     const value=(v,missing="Not run")=>v==null?missing:String(v);
     return [
       {title:"HTTP status",val:status?String(status):"Not run",sub:status?"HTTP response":"Awaiting HTTP check",target:"security",tone:status?status<400?"good":"bad":"neutral"},
-      {title:"Technical SEO",val:value(seoScore),unit:seoScore!=null?"/100":"",sub:seo?"Cheerio rules":"Awaiting SEO check",target:"performance",tone:seoScore==null?"neutral":seoScore>=90?"good":"warn"},
-      {title:"Server TTFB",val:value(lat),unit:lat!=null?"ms":"",sub:"Time to final response headers",target:"performance",tone:lat==null?"neutral":lat<800?"good":"warn"},
       {title:"HTTP total",val:value(fullMs),unit:fullMs!=null?"ms":"",sub:"Response + HTML download",target:"performance",tone:fullMs==null?"neutral":"neutral"},
       {title:"TLS certificate",val:sslInfo?sslInfo.applicable===false?"N/A":sslInfo.error?"Unavailable":sslInfo.valid?"Valid":"Review":"Not run",sub:sslInfo?.daysRemaining!=null?sslInfo.daysRemaining+" days remaining":"TLS certificate check",target:"security",tone:sslInfo?sslInfo.applicable===false?"neutral":sslInfo.valid?"good":"warn":"neutral"},
       {title:"Observed requests",val:devNetwork.length?String(devNetwork.length):"Not run",sub:deep?"Browser + HTTP/API/HAR evidence":"HTTP/API/HAR evidence",target:"devtools",tone:"neutral"},
@@ -491,6 +496,12 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
         setActiveFile({ path: filePath, content: localContents[filePath] });
         return;
       }
+      const localFile=localFileObjs.find(f=>(f.webkitRelativePath||f.name).replace(/^[^/]+\//,"")===filePath);
+      if(localFile){
+        if(localFile.size>120000 || /\.env|\.pem|\.key/i.test(filePath)){setFileError("Sensitive or oversized file. Preview unavailable.");return}
+        try{setActiveFile({path:filePath,content:await localFile.text()})}catch{setFileError("Unable to read local file.")}
+        return;
+      }
       const slug = repoInput.trim() || project.repo;
       if (!slug) { setFileError("Connect a GitHub repo or scan a local folder first."); return; }
       setFileBusy(true);
@@ -498,7 +509,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
       catch (e) { setFileError(e.message); }
       finally { setFileBusy(false); }
     },
-    [localContents, repoInput, project.repo, activeBranch],
+    [localContents, localFileObjs, repoInput, project.repo, activeBranch],
   );
 
   async function handleFolderScan(e) {
@@ -516,7 +527,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
         }
       }
       setLocalContents(contents);
-      setTreeFiles(files.filter((f) => !/node_modules|\.git|\.next/i.test(f.webkitRelativePath || f.name)).slice(0, 260).map((f) => ({ path: (f.webkitRelativePath || f.name).replace(/^[^/]+\//, ""), size: f.size || 0, sensitive: /(\.env|\.pem|\.key)/i.test(f.name) })));
+      setTreeFiles(localTree(files));
       setSection("source-mindmap");
       setSourceSubTab("mindmap");
       setNotice(`Mapped ${files.length} local files (${scanned.routes.length} routes).`);
@@ -568,7 +579,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
   const explorerFiles = useMemo(() => {
     if (treeFiles.length) return treeFiles;
     const set = new Set([...(code.routes || []).map((r) => r.file), ...(code.notes || []).map((n) => n.file), ...(code.imports || []).map((i) => i.from)]);
-    return [...set].sort().map((p) => ({ path: p, size: 0, sensitive: false }));
+    return [...set].filter(Boolean).sort().map((p) => ({ path: p, size: 0, sensitive: false }));
   }, [treeFiles, code]);
 
   const uptimePct = useMemo(() => (monitors.length ? Math.round((monitors.filter((m) => m.available).length / monitors.length) * 1000) / 10 : null), [monitors]);
@@ -609,16 +620,20 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
         <button type="button" className="icon" onClick={() => setSidebarOpen((o) => !o)} aria-label="Toggle sidebar">
           {sidebarOpen ? <PanelLeftClose size={16} /> : <PanelLeftOpen size={16} />}
         </button>
-        <Brand />
+        <a className="brand" href="/" aria-label="WingOS home"><span className="wing"/></a>
         <div className="crumb row gap" style={{ minWidth: 0 }}>
           <ChevronRight size={13} className="dim" />
           <Box size={13} className="orange" />
           <strong style={{ whiteSpace: "nowrap", fontSize: 13 }}>{project.name}</strong>
           <span className={"envBadge " + (project.envType || "local")}>{project.envType || "local"}</span>
-          {project.url && <span className="mono dim wideOnly" style={{ fontSize: 11, maxWidth: 240, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{project.url}</span>}
+          {/^https?:\/\//i.test(project.url||"") && <a className="icon" href={project.url} title="Open website in browser" aria-label="Open website in browser" target="_blank" rel="noopener noreferrer"><Globe size={15}/></a>}
+          <button className="icon" title="Project information" aria-expanded={showInfo} onClick={()=>setShowInfo(!showInfo)}><Info size={15}/></button>
+          {showInfo && <div className="auditPanel projectPopup"><strong>{project.name}</strong><small>{project.repo||"No repository"} · {explorerFiles.length} files</small><button className="btn small secondary" onClick={()=>setShowInfo(false)}>Close</button></div>}
         </div>
         <div className="row gap push">
 
+          <button className="icon" title="Open Wing AI" aria-label="Open Wing AI" onClick={()=>setWingAiOpen(true)}><WingAiIcon size={17}/></button>
+          {["performance","api-testing"].includes(section) && <button className="icon wideOnly" title="Review this page" aria-label="Review this page" onClick={()=>{const panel=document.querySelector(".wsContent .inlineReview");panel?.scrollIntoView({block:"center"});panel?.querySelector('button[aria-expanded="false"]')?.click()}}><Sparkles size={15}/></button>}
           <button type="button" className="cmdTrigger" onClick={() => setCmdOpen(true)} aria-label="Command palette">
             <Command size={13} /><kbd>⌘K</kbd>
           </button>
@@ -630,11 +645,12 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
           </button>
           <a href="/profile" className="profileLink" title="Open profile & account details" aria-label="Account profile">
             {user?.image ? <img src={user.image} alt="" className="avatar" /> : <span className="avatarFallback">{(user?.name || "U")[0].toUpperCase()}</span>}
+            <span className="wideOnly">{user?.name}</span>
           </a>
         </div>
       </header>
 
-      <div className="wsBody">
+      <div className={section==="api-testing"&&!sidebarOpen?"wsBody apiTopNav":"wsBody"}>
         <SlidingNavRail
           items={PROJECT_SECTIONS.map((item) => ({
             ...item,
@@ -647,7 +663,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
 
         <section className="wsContent flow">
           {error && section === "devtools" && (
-            <div role="alert" className="wingToast auditWarning" style={{position:"fixed",right:16,left:"auto",top:16,bottom:"auto",maxWidth:"min(420px,90vw)",zIndex:1000}}>
+            <div role="alert" className="wingToast auditWarning">
               <AlertCircle size={18}/><span>{error}</span>
               <button type="button" className="toastClose" aria-label="Dismiss error" onClick={()=>setError("")}>×</button>
             </div>
@@ -656,7 +672,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
           {busy && <div role="status" className="wingToast"><Loader2 size={14} className="spin orange" /><strong>{lifecycle.status}</strong><span className="dim">{lifecycle.stage || busy}</span></div>}
           {notice && !busy && <div role="status" className={"wingToast "+(error||lifecycle.status!=="COMPLETED"?"auditWarning":"auditSuccess")}>{error||lifecycle.status!=="COMPLETED"?<AlertCircle size={18}/>:<CheckCircle2 size={18}/>}<span>{notice}</span><button type="button" className="toastClose" aria-label="Dismiss status" onClick={()=>setNotice("")}>×</button></div>}
 
-          {section!=="overview" && section!=="devtools" && section!=="performance" && section!=="traffic-testing" && <div className="auditPageGuide">{{ "api-testing":"Send real API requests and inspect response status, body and latency.", security:"Review imported modules, registered handlers and public response checks.", "monitoring-sdk":"View recorded checks and connect authorized runtime telemetry. Automatic checks run while this page is open.", "source-mindmap":"Inspect repository files, declared packages and static routes.", reports:"Export saved evidence and measured findings."}[section]}</div>}
+          {section!=="api-testing" && section!=="overview" && section!=="devtools" && section!=="performance" && section!=="traffic-testing" && <div className="auditPageGuide">{{ "api-testing":"Send real API requests and inspect response status, body and latency.", security:"Review imported modules, registered handlers and public response checks.", "monitoring-sdk":"View recorded checks and connect authorized runtime telemetry. Automatic checks run while this page is open.", "source-mindmap":"Inspect repository files, declared packages and static routes.", reports:"Export saved evidence and measured findings."}[section]}</div>}
           {/* 1. OVERVIEW */}
           {section === "overview" && (
             <div className="flow">
@@ -678,7 +694,6 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
                 </ChartCard>
               </div>}
               <TechnologyInventory page={page} code={code}/>
-              <SeoEvidence page={page} seo={seo}/>
               {deep && <div className="wingDetails">Captured {new Date(deep.observedAt).toLocaleString()} · {deep.dom?.totalNodes} DOM nodes · {deep.images?.total} images · {deep.links?.total} links
                 <p>HTTP status groups show which requests succeeded or failed. Transfer size shows which resource types consumed bandwidth.</p></div>}
               <section className="auditPanel flow">
@@ -822,15 +837,14 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
               page={page}
               sslInfo={sslInfo}
               network={devNetwork}
-              sourceRoutes={code.routes || []}
+              logs={activity.filter(a=>a.text?.startsWith("Network ·"))}
               events={events}
               busy={Boolean(busy)}
               onCapture={runLiveBrowserCapture}
               onClearConsole={() => setEvents([])}
-              onClearNetwork={() => { setNetwork([]); setNetworkScan(null); setHiddenHttpEvidence(page?.observedAt || null); setDeep((d) => (d ? { ...d, network: [] } : d)); }}
+              onClearNetwork={() => { logCapture("Cleared requests");setNetwork([]); setNetworkScan(null); setHiddenHttpEvidence(page?.observedAt || null); setDeep((d) => (d ? { ...d, network: [] } : d)); }}
               networkScan={networkScan}
               onImportHar={() => harRef.current?.click()}
-              onOpenSource={openFileInEditor}
               onAddManualConsole={(txt) => {
                 const lines = txt.split("\n").filter((s) => s.trim()).map((message) => ({
                   ...eventRow({ message, kind: /error|exception|failed/i.test(message) ? "error" : /warn/i.test(message) ? "warn" : "log" }),
@@ -848,8 +862,8 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
             <ApiTestingWorkspace
               projectUrl={project.url}
               projectId={project.id}
-              routes={code.routes || []}
-              onRecordNetwork={(r) => setNetwork((n) => [...n, {...requestRow(r),source:"API Testing"}].slice(-500))}
+              files={explorerFiles} openFile={openFileInEditor}
+              onRecordNetwork={(r) => setNetwork((n) => [...n, {...requestRow(r),mimeType:r.mimeType,bytes:r.bytes,source:"API Testing"}].slice(-500))}
             />
           )}
 
@@ -1126,7 +1140,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
 
               <TechnologyInventory page={page} code={code}/>
               {sourceSubTab === "mindmap" ? (
-                <RepoMindmap repoName={repoInput || project.name} treeFiles={explorerFiles} code={code} localFiles={localFileObjs} onOpenFile={(p) => openFileInEditor(p)} />
+                <RepoMindmap repoName={repoInput || project.name} treeFiles={explorerFiles.slice(0,260)} code={code} localFiles={localFileObjs.slice(0,260)} onOpenFile={(p) => openFileInEditor(p)} />
               ) : (
                 <CodeViewer files={explorerFiles} activeFile={activeFile} openTabs={openTabs} highlightLines={highlightLines} loadingFile={fileBusy} error={fileError} repo={repoInput || project.repo} branch={activeBranch} onSelectFile={(p) => openFileInEditor(p)} onCloseTab={(p) => { setOpenTabs((tabs) => tabs.filter((t) => t !== p)); if (activeFile?.path === p) setActiveFile(null); }} />
               )}
@@ -1196,7 +1210,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
               </div>
             </div>
           )}
-          {!["performance","traffic-testing"].includes(section) && (
+          {!["performance","traffic-testing","api-testing"].includes(section) && (
             nextCardOpen ? (
               <footer className="wingNext wingNextOpen no-print" role="region" aria-label="AI review suggestion">
                 <div className="wingNextHead">
@@ -1246,6 +1260,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
           setNetwork((n) => [...n, ...parsed.network.map((x) => ({ ...x, source: parsed.source }))].slice(-500));
           setEvents((ev) => [...ev, ...parsed.events].slice(-300));
           setSection("devtools");
+          logCapture("Imported HAR · "+parsed.network.length+" requests");
           setNotice(`Imported ${parsed.network.length} request records.`);
         });
       }} />

@@ -15,7 +15,7 @@ async function forward(request) {
     headers.set("accept-encoding", "identity");
     // Preserve original request origin and cookies for strict backend authentication.
     headers.set("x-forwarded-host", incoming.host);
-    const options = { method: request.method, headers, redirect: "manual", cache: "no-store", signal: AbortSignal.timeout(44000) };
+    const options = { method: request.method, headers, redirect: "manual", cache: "no-store", signal: AbortSignal.any([request.signal,AbortSignal.timeout(44000)]) };
     if (!["GET", "HEAD"].includes(request.method)) options.body = await request.arrayBuffer();
     const result = await fetch(upstream, options);
     const outgoing = new Headers(result.headers);

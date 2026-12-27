@@ -798,7 +798,6 @@ export async function fetchGitHubTreeAll(value, ref = "HEAD", token = null) {
   const tree = await res.json();
   const allBlobs = (tree.tree || [])
     .filter((item) => item.type === "blob" && !/node_modules\/|\.next\/|dist\/|build\/|\.git\//i.test(item.path))
-    .slice(0, 260)
     .map((item) => ({
       path: scrub(item.path),
       size: Number(item.size) || 0,
@@ -809,7 +808,7 @@ export async function fetchGitHubTreeAll(value, ref = "HEAD", token = null) {
     repo: slug,
     ref: safeRef,
     commit: tree.sha || "",
-    truncated: Boolean(tree.truncated) || (tree.tree || []).length > 260,
+    truncated: Boolean(tree.truncated),
     files: allBlobs,
   };
 }

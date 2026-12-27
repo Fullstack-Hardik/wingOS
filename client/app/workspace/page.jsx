@@ -82,6 +82,7 @@ export default function WorkspaceHubPage() {
   const { theme, toggleTheme } = useTheme();
   const [nav, setNav] = useState("overview");
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [loadError,setLoadError]=useState("");
   const [data, setData] = useState(null);
   const [reports, setReports] = useState([]);
   const [active, setActive] = useState(null);
@@ -149,7 +150,7 @@ export default function WorkspaceHubPage() {
         if (e.status === 401 || /sign in/i.test(e.message)) {
           location.replace("/login?next=/workspace");
         } else {
-          setMsg(e.message);
+          setLoadError(e.message);
         }
       });
     loadHistory();
@@ -320,6 +321,7 @@ export default function WorkspaceHubPage() {
           url: "",
           repo: "",
           envType: "local",
+          localFiles: files,
           initialCode: await fromFolder(files),
         },
         "Source Code",
@@ -673,7 +675,6 @@ export default function WorkspaceHubPage() {
               )}
               <span className="userMeta wideOnly">
                 <strong>{data.user.name || "Developer"}</strong>
-                <small>Profile</small>
               </span>
             </a>
           )}
@@ -694,7 +695,7 @@ export default function WorkspaceHubPage() {
           )}
 
           {!data ? (
-            <div className="surface pad dim">Loading your WingOS workspace…</div>
+            loadError ? <div className="auditPanel" role="alert">{loadError}<button className="btn small" onClick={()=>location.reload()}>Retry</button></div> : <div className="surface pad dim">Loading your WingOS workspace…</div>
           ) : (
             <>
               {/* OVERVIEW */}
