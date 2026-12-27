@@ -1274,7 +1274,17 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
       }} />
       <input hidden type="file" multiple webkitdirectory="" ref={folderRef} onChange={handleFolderScan} />
 
-      {wingAiOpen && <WingAiDrawer open onClose={() => setWingAiOpen(false)} project={project} findings={reviewItems} />}
+      {wingAiOpen && (
+        <WingAiDrawer
+          open
+          onClose={() => setWingAiOpen(false)}
+          project={project}
+          findings={reviewItems}
+          activeFile={activeFile}
+          repoCode={code}
+          repoFiles={explorerFiles}
+        />
+      )}
       <CommandPalette open={cmdOpen} onOpenChange={setCmdOpen} modules={PROJECT_SECTIONS.map((s) => ({ id: s.id, title: s.label, icon: s.icon }))} actions={cmdActions} onSelectModule={setSection} />
     </main>
   );

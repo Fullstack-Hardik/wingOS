@@ -7242,3 +7242,121 @@ summary {
   .flatWorkspace.wsShell .wingToast{animation:labToast .24s ease-out}
   @keyframes labToast{from{opacity:0;transform:translateY(8px);filter:blur(5px)}to{opacity:1;transform:none;filter:none}}
 }
+
+/* Inline Short Q&A inside Wing AI Drawer (Source code / Explain repository) */
+.wingQaBox {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--copper) 28%, var(--line));
+  background:
+    radial-gradient(110% 100% at 0% 0%, rgba(249, 115, 22, 0.1), transparent 60%),
+    var(--tile);
+  margin-bottom: 12px;
+}
+.wingQaHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.wingQaHead strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.wingQaChips {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.wingQaChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  background: color-mix(in srgb, var(--elevated) 90%, transparent);
+  border: 1px solid var(--line);
+  color: var(--dim);
+}
+.wingQaChip.is-file {
+  color: var(--copper);
+  border-color: color-mix(in srgb, var(--copper) 35%, transparent);
+}
+.wingQaForm {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.wingQaForm input {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 9px 12px;
+  font-size: 13px;
+  border-radius: 9px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  color: var(--ink);
+}
+.wingQaForm input:focus {
+  outline: none;
+  border-color: var(--copper);
+}
+.wingQaQuick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.wingQaQuick button {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  color: var(--dim);
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bg) 70%, transparent);
+  transition: border-color 140ms ease, color 140ms ease;
+}
+.wingQaQuick button:hover:not(:disabled) {
+  color: var(--ink);
+  border-color: var(--copper);
+}
+.wingQaThread {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+}
+.wingQaItem {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.wingQaQuestion {
+  font-size: 12.5px;
+  color: var(--ink);
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--elevated) 70%, transparent);
+}
+.wingQaAnswer {
+  font-size: 12.5px;
+  line-height: 1.55;
+  padding: 9px 11px;
+  border-radius: 9px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+}
+.wingQaAnswer p {
+  margin: 5px 0 0;
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

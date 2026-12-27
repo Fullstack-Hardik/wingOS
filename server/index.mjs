@@ -538,28 +538,48 @@ const server = createServer(async (req, res) => {
         const promptText = String(body?.prompt || "").slice(0, 3000);
         const evidence = String(body?.evidence || "").slice(0, 2000);
         const targetRef = scrub(body?.target || "").slice(0, 300);
+        const isShortQa = body?.mode === "short-qa";
+        const sourceContext = Array.isArray(body?.sourceContext) ? body.sourceContext.slice(0, 10) : [];
+        if (body?.activeFile?.path && body?.activeFile?.content) {
+          sourceContext.unshift({
+            type: "open-file",
+            path: String(body.activeFile.path).slice(0, 240),
+            snippet: String(body.activeFile.content).slice(0, 6000),
+          });
+        }
+        if (body?.repoContext) {
+          sourceContext.push({
+            type: "repo-summary",
+            summary: JSON.stringify(body.repoContext).slice(0, 4500),
+          });
+        }
         const cacheKey = createHash("sha256").update(JSON.stringify([owner, body])).digest("hex");
         const cached = repairCache.get(cacheKey);
         if (cached && Date.now() - cached.generatedAt < 300000) return sendJson(res, { ...cached, cached: true });
-        // Internal planning step (not displayed to user)
-        const internalPlan = await askAiPlanner({
-          project: body?.project || { name: "WingOS Project" },
-          telemetrySummary: { category, targetRef, evidence },
-          findings: [],
-          missingInfo: [],
-        }).catch(() => ({ plan: "" }));
+        // Skip internal planner for quick inline repository/file Q&A for faster, shorter replies
+        const internalPlan = isShortQa
+          ? { plan: "Answer concisely in 3-6 short lines using only the provided repository summary and open file code. Reply in the same language as the question." }
+          : await askAiPlanner({
+              project: body?.project || { name: "WingOS Project" },
+              telemetrySummary: { category, targetRef, evidence },
+              findings: [],
+              missingInfo: [],
+            }).catch(() => ({ plan: "" }));
         // Actionable executor response returned to user
         const exec = await askAiExecutor({
           project: body?.project || { name: "WingOS Project" },
           plan: internalPlan.plan || "",
-          findings: [
-            {
-              title: body?.title || `${category} issue`,
-              severity: body?.severity || "medium",
-              evidence,
-              suggestedFix: "Provide minimal concrete edits and explicit acceptance tests.",
-            },
-          ],
+          sourceContext,
+          findings: isShortQa
+            ? []
+            : [
+                {
+                  title: body?.title || `${category} issue`,
+                  severity: body?.severity || "medium",
+                  evidence,
+                  suggestedFix: "Provide minimal concrete edits and explicit acceptance tests.",
+                },
+              ],
           question: promptText || `Fix this ${category} issue at ${targetRef}. Return concrete changes and acceptance tests.`,
         });
         const answer = {
