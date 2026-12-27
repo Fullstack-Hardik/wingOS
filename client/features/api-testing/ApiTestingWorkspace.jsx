@@ -1461,19 +1461,6 @@ function RequestWorkspace({
                 )}
               </div>
             )}
-            <footer className="labStatus">
-              <span>{mode === "browser" ? "Browser · CORS" : "WingOS server"}</span>
-              <span>{reply?.contentType || ""}</span>
-              <button
-                onClick={() => {
-                  setPane("History");
-                  setFilesOpen(true);
-                }}
-              >
-                <Clock size={13} />
-                {history.length} {history.length === 1 ? "request" : "requests"}
-              </button>
-            </footer>
           </>
         )}
       </div>
