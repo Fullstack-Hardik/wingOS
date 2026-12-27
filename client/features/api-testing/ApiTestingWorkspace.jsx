@@ -1,4 +1,5 @@
 "use client";
+import { readPreview } from "./preview.mjs";
 import { useEffect, useMemo, useState } from "react";
 import {
   Play,
@@ -47,12 +48,15 @@ function evalPath(obj, pathStr) {
     .reduce((cur, seg) => (cur != null && typeof cur === "object" ? cur[seg] : undefined), obj);
 }
 
-export default function ApiTestingWorkspace({ projectUrl = "", onRecordNetwork = null, projectId, routes = [] }) {
+export default function ApiTestingWorkspace(props) {
+  return <RequestWorkspace key={props.projectId} {...props} />;
+}
+
+function RequestWorkspace({ projectUrl = "", onRecordNetwork = null, projectId, routes = [] }) {
   const [routeQuery,setRouteQuery]=useState("");
   const [timeoutSeconds,setTimeoutSeconds]=useState(15);
   const [copied,setCopied]=useState("");
   const STORE_COL = "wingos_api_collections_v2:" + projectId;
-  const STORE_ENV = "wingos_api_env_v2:" + projectId;
   const STORE_HIST = "wingos_api_history_v2:" + projectId;
   const [method, setMethod] = useState("GET");
   const [url, setUrl] = useState(projectUrl || "");
@@ -84,9 +88,9 @@ export default function ApiTestingWorkspace({ projectUrl = "", onRecordNetwork =
 
   useEffect(() => {
     setEnvVars(
-      loadJson(STORE_ENV, [
+      [
         { key: "BASE_URL", value: projectUrl ? projectUrl.replace(/\/+$/, "") : "", enabled: true },
-      ]),
+      ],
     );
     setCollections(loadJson(STORE_COL, []));
     setHistory(loadJson(STORE_HIST, []));
@@ -165,6 +169,7 @@ export default function ApiTestingWorkspace({ projectUrl = "", onRecordNetwork =
         const pass = typeof res.ms === "number" && res.ms < max;
         return { label: `Response time < ${max} ms`, actual: `${res.ms} ms`, pass };
       }
+      if (res.limited || res.omitted) return { label: a.type, actual: "Incomplete body", pass: false };
       if (a.type === "body_contains") {
         const pass = String(res.body || "").includes(a.target);
         return { label: `Body contains "${a.target}"`, actual: pass ? "found" : "missing", pass };
@@ -204,6 +209,8 @@ export default function ApiTestingWorkspace({ projectUrl = "", onRecordNetwork =
           headers: reqHeaders,
           body: sendBody,
           mode: "cors",
+          cache: "no-store",
+          redirect: "error",
           credentials: "omit",
           signal: AbortSignal.timeout(timeoutSeconds*1000),
         });
@@ -211,14 +218,14 @@ export default function ApiTestingWorkspace({ projectUrl = "", onRecordNetwork =
         const ct = r.headers.get("content-type") || "";
         const respHeaders = {};
         for (const [k, v] of r.headers.entries()) respHeaders[k] = v;
-        const body = /json|text|xml/i.test(ct) ? (await r.text()).slice(0, 65536) : "Binary body omitted.";
-        resData = { url: cleanUrl, method, status: r.status, ms, contentType: ct, headers: respHeaders, body };
+        const preview = await readPreview(r, ct);
+        resData = { url: cleanUrl, method, status: r.status, ms, contentType: ct, headers: respHeaders, ...preview };
       }
       const bytes = new Blob([resData.body || ""]).size;
       const enriched = { ...resData, bytes };
       setReply(enriched);
       setAssertResults(runAssertions(enriched));
-      onRecordNetwork?.({ url: cleanUrl, method, status: enriched.status, ms: enriched.ms, source: "API Testing" });
+      onRecordNetwork?.({ url: cleanUrl.split(/[?#]/)[0], method, status: enriched.status, ms: enriched.ms, source: "API Testing" });
 
       const histItem = {
         id: crypto.randomUUID(),
@@ -257,6 +264,7 @@ export default function ApiTestingWorkspace({ projectUrl = "", onRecordNetwork =
   }
 
   function loadItem(item) {
+    resetRequest();
     setMethod(item.method || "GET");
     setUrl(item.url || "");
     if (item.params) setParams(item.params);
@@ -475,10 +483,10 @@ export default function ApiTestingWorkspace({ projectUrl = "", onRecordNetwork =
             )}
             {reqTab === "env" && (
               <div className="flow">
-                <p className="hint" style={{ margin: 0 }}>Use <code>{"{{VAR_NAME}}"}</code> in URL, params, headers, or body.</p>
+                <p className="hint" style={{ margin: 0 }}>Use <code>{"{{VAR_NAME}}"}</code> in URL, params, headers, or body. Variables stay in memory until you leave this project.</p>
                 {kvEditor(
                   envVars,
-                  (next) => { setEnvVars(next); persist(STORE_ENV, next); },
+                  setEnvVars,
                   "VAR_NAME",
                   "value",
                 )}
@@ -496,7 +504,7 @@ export default function ApiTestingWorkspace({ projectUrl = "", onRecordNetwork =
                   </span>
                   <span>{reply.ms} ms</span>
                   <button type="button" className="btn secondary small" onClick={async()=>{try{await navigator.clipboard.writeText(reply.body||"");setCopied("Copied");}catch{setCopied("Copy unavailable");}}}>{copied||"Copy body"}</button>
-                  <span className="dim">{reply.bytes} B</span>
+                  <span className="dim">{reply.omitted ? "Body omitted" : reply.limited ? "Preview truncated at 64 KiB" : reply.bytes + " B"}</span>
                   <span className="dim">{reply.contentType}</span>
                 </div>
                 <div className="row gap">
