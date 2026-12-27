@@ -66,6 +66,7 @@ import { buildCategorizedRecommendations, RECOMMENDATION_CATEGORIES } from "../l
 import { downloadProjectPdf } from "../lib/project-pdf.mjs";
 import { fromFolder } from "../lib/source.mjs";
 import { AuditMetrics, TechnologyInventory } from "./AuditDashboard";
+import MediaGallery from "./MediaGallery";
 import { toNetworkRows } from "../lib/network-evidence.mjs";
 
 const CodeViewer = dynamic(() => import("./CodeViewer"), {
@@ -501,11 +502,34 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
       setHighlightLines(lineNum ? [Number(lineNum)] : []);
       setOpenTabs((tabs) => (tabs.includes(filePath) ? tabs : [...tabs.slice(-8), filePath]));
       if (localContents[filePath] != null) {
-        setActiveFile({ path: filePath, content: localContents[filePath] });
+        const isMedia = /\.(png|jpe?g|webp|gif|svg|avif|ico|bmp|pdf)$/i.test(filePath);
+        if (isMedia) {
+          setActiveFile({
+            path: filePath,
+            isMedia: true,
+            mediaType: /\.pdf$/i.test(filePath) ? "pdf" : "image",
+            dataUrl: localContents[filePath],
+            content: "",
+          });
+        } else {
+          setActiveFile({ path: filePath, content: localContents[filePath] });
+        }
         return;
       }
       const localFile=localFileObjs.find(f=>(f.webkitRelativePath||f.name).replace(/^[^/]+\//,"")===filePath);
       if(localFile){
+        const isMedia = /\.(png|jpe?g|webp|gif|svg|avif|ico|bmp|pdf)$/i.test(filePath);
+        if (isMedia && localFile.size <= 5_000_000 && !/\.env|\.pem|\.key/i.test(filePath)) {
+          setActiveFile({
+            path: filePath,
+            isMedia: true,
+            mediaType: /\.pdf$/i.test(filePath) ? "pdf" : "image",
+            dataUrl: URL.createObjectURL(localFile),
+            size: localFile.size,
+            content: "",
+          });
+          return;
+        }
         if(localFile.size>120000 || /\.env|\.pem|\.key/i.test(filePath)){setFileError("Sensitive or oversized file. Preview unavailable.");return}
         try{setActiveFile({path:filePath,content:await localFile.text()})}catch{setFileError("Unable to read local file.")}
         return;
@@ -529,9 +553,13 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
       setCode(scanned);
       setLocalFileObjs(files);
       const contents = {};
-      for (const f of files.slice(0, 60)) {
-        if (f.size < 120000 && !/(\.env|\.pem|\.key|node_modules)/i.test(f.webkitRelativePath || f.name)) {
-          contents[(f.webkitRelativePath || f.name).replace(/^[^/]+\//, "")] = await f.text().catch(() => "");
+      for (const f of files.slice(0, 80)) {
+        const rel = (f.webkitRelativePath || f.name).replace(/^[^/]+\//, "");
+        if (/(\.env|\.pem|\.key|node_modules)/i.test(f.webkitRelativePath || f.name)) continue;
+        if (/\.(png|jpe?g|webp|gif|svg|avif|ico|bmp|pdf)$/i.test(f.name) && f.size <= 5_000_000) {
+          contents[rel] = URL.createObjectURL(f);
+        } else if (f.size < 120000) {
+          contents[rel] = await f.text().catch(() => "");
         }
       }
       setLocalContents(contents);
@@ -936,9 +964,17 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
           )}
 
           {section === "performance" && (
-            <MetricsLab audit={lhAudit} device={device} setDevice={setDevice}
-              disabled={!!busy || !project.url} busy={!!busy} runAnalysis={runMetrics}
-              page={page} seo={seo} security={audits.security} ssl={sslInfo} />
+            <div className="flow">
+              <MetricsLab audit={lhAudit} device={device} setDevice={setDevice}
+                disabled={!!busy || !project.url} busy={!!busy} runAnalysis={runMetrics}
+                page={page} seo={seo} security={audits.security} ssl={sslInfo} />
+              <MediaGallery
+                network={devNetwork}
+                repoFiles={explorerFiles}
+                deepImages={deep?.images || null}
+                onOpenRepoFile={(p) => openFileInEditor(p)}
+              />
+            </div>
           )}
 
           {/* 5. SECURITY */}

@@ -811,6 +811,19 @@ export async function fetchGitHubTreeAll(value, ref = "HEAD", token = null) {
   };
 }
 
+const MEDIA_MIME_MAP = {
+  png: ["image", "image/png"],
+  jpg: ["image", "image/jpeg"],
+  jpeg: ["image", "image/jpeg"],
+  webp: ["image", "image/webp"],
+  gif: ["image", "image/gif"],
+  svg: ["image", "image/svg+xml"],
+  avif: ["image", "image/avif"],
+  ico: ["image", "image/x-icon"],
+  bmp: ["image", "image/bmp"],
+  pdf: ["pdf", "application/pdf"],
+};
+
 export async function fetchGitHubFileContent(value, filePath, ref = "HEAD", token = null) {
   const slug = repoSlug(value);
   const cleanPath = String(filePath || "").replace(/^\/+/, "");
@@ -819,15 +832,53 @@ export async function fetchGitHubFileContent(value, filePath, ref = "HEAD", toke
   }
   const safeRef = /^[\w./-]{1,120}$/.test(String(ref || "")) ? String(ref) : "HEAD";
   const encodedPath = cleanPath.split("/").map(encodeURIComponent).join("/");
+  const ext = cleanPath.split(".").pop()?.toLowerCase() || "";
+  const mediaMeta = MEDIA_MIME_MAP[ext] || null;
   const headers = { Accept: "application/vnd.github+json", "User-Agent": "WingOS/2.0" };
   if (token) headers.Authorization = "Bearer " + token;
   const res = await fetch(
     `https://api.github.com/repos/${slug}/contents/${encodedPath}?ref=${encodeURIComponent(safeRef)}`,
-    { headers, redirect: "error", signal: AbortSignal.timeout(10000) },
+    { headers, redirect: "error", signal: AbortSignal.timeout(12000) },
   );
   if (!res.ok) throw Error(`Could not load file (HTTP ${res.status}).`);
   const data = await res.json();
-  if (data.type !== "file" || typeof data.content !== "string") {
+  if (data.type !== "file") {
+    throw Error("Selected entry is not a readable file.");
+  }
+  const htmlUrl = data.html_url || `https://github.com/${slug}/blob/${safeRef}/${encodedPath}`;
+  if (mediaMeta) {
+    const [mediaType, mimeType] = mediaMeta;
+    const maxMediaBytes = 5_000_000;
+    if ((data.size || 0) > maxMediaBytes) {
+      throw Error(`Media file exceeds ${maxMediaBytes / 1_000_000} MB preview limit.`);
+    }
+    let b64 = typeof data.content === "string" ? data.content.replace(/\s+/g, "") : "";
+    if (!b64 && data.download_url) {
+      const binRes = await fetch(data.download_url, {
+        headers: token ? { Authorization: "Bearer " + token, "User-Agent": "WingOS/2.0" } : { "User-Agent": "WingOS/2.0" },
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!binRes.ok) throw Error(`Could not load media bytes (HTTP ${binRes.status}).`);
+      const buf = Buffer.from(await binRes.arrayBuffer());
+      if (buf.length > maxMediaBytes) throw Error("Media file exceeds 5 MB preview limit.");
+      b64 = buf.toString("base64");
+    }
+    if (!b64) throw Error("Media content unavailable.");
+    return {
+      repo: slug,
+      ref: safeRef,
+      path: cleanPath,
+      sha: data.sha || "",
+      size: data.size || Math.floor((b64.length * 3) / 4),
+      htmlUrl,
+      isMedia: true,
+      mediaType,
+      mimeType,
+      dataUrl: `data:${mimeType};base64,${b64}`,
+      content: "",
+    };
+  }
+  if (typeof data.content !== "string") {
     throw Error("Selected entry is not a readable text file.");
   }
   if ((data.size || 0) > 150000) {
@@ -840,7 +891,7 @@ export async function fetchGitHubFileContent(value, filePath, ref = "HEAD", toke
     path: cleanPath,
     sha: data.sha || "",
     size: data.size || content.length,
-    htmlUrl: data.html_url || `https://github.com/${slug}/blob/${safeRef}/${encodedPath}`,
+    htmlUrl,
     content,
   };
 }

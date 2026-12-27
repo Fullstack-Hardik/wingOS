@@ -7427,3 +7427,252 @@ summary {
 .projectTotals strong{font-size:18px;font-variant-numeric:tabular-nums}
 .projectDetail{display:flex;align-items:center;gap:7px;min-width:0}
 .projectDetail svg{flex:none;color:var(--orange)}
+
+/* =====================================================================
+ * Route-by-Route Media & Images Gallery + Source Code Image/PDF Viewer
+ * ===================================================================== */
+.mediaGalleryPanel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.mgKindPills,
+.mgRoutePills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.mgEmpty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 36px 20px;
+  text-align: center;
+  color: var(--dim);
+  border: 1px dashed var(--line);
+  border-radius: 14px;
+}
+.mgEmpty strong {
+  color: var(--ink);
+  font-size: 14px;
+}
+.mgEmpty p {
+  font-size: 12.5px;
+  max-width: 400px;
+}
+.mgGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
+  gap: 12px;
+}
+.mgCard {
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--tile);
+  overflow: hidden;
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), border-color 180ms ease;
+}
+.mgCard:hover {
+  transform: translateY(-2px);
+  border-color: color-mix(in srgb, var(--copper) 48%, transparent);
+}
+.mgThumbBtn {
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background-color: #141518;
+  background-image:
+    linear-gradient(45deg, rgba(255,255,255,0.04) 25%, transparent 25%),
+    linear-gradient(-45deg, rgba(255,255,255,0.04) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, rgba(255,255,255,0.04) 75%),
+    linear-gradient(-45deg, transparent 75%, rgba(255,255,255,0.04) 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+  cursor: pointer;
+}
+.mgThumbBtn img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 220ms ease;
+}
+.mgCard:hover .mgThumbBtn img {
+  transform: scale(1.04);
+}
+.mgPdfTile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--dim);
+  font-weight: 560;
+}
+.mgCardBody {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 11px 11px;
+}
+.mgCardBody strong {
+  font-size: 12.5px;
+  font-weight: 560;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mgMeta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.mgSourceBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 130px;
+}
+.mgActions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 2px;
+}
+.mgActionBtn {
+  height: 27px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bg) 70%, transparent);
+  color: var(--ink);
+  font-size: 11.5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  transition: border-color 140ms ease, color 140ms ease;
+}
+.mgActionBtn:first-child {
+  flex: 1;
+}
+.mgActionBtn:hover {
+  border-color: var(--copper);
+  color: var(--copper);
+}
+.mgLightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 1400;
+  background: rgba(0, 0, 0, 0.78);
+  backdrop-filter: blur(8px);
+  display: grid;
+  place-items: center;
+  padding: 20px;
+}
+.mgLightboxCard {
+  width: min(980px, 96vw);
+  max-height: 92dvh;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: var(--sidebar);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: 0 28px 90px rgba(0, 0, 0, 0.65);
+}
+.mgLightboxHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+.mgLightboxHead strong {
+  display: block;
+  font-size: 14px;
+}
+.mgLightboxStage {
+  flex: 1;
+  min-height: 360px;
+  max-height: calc(92dvh - 70px);
+  overflow: auto;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background-color: #111214;
+  background-image:
+    linear-gradient(45deg, rgba(255,255,255,0.03) 25%, transparent 25%),
+    linear-gradient(-45deg, rgba(255,255,255,0.03) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, rgba(255,255,255,0.03) 75%),
+    linear-gradient(-45deg, transparent 75%, rgba(255,255,255,0.03) 75%);
+  background-size: 20px 20px;
+  background-position: 0 0, 0 10px, 10px -10px, -10px 0;
+}
+.mgLightboxStage img {
+  max-width: 100%;
+  max-height: 75dvh;
+  object-fit: contain;
+  border-radius: 6px;
+}
+.mgPdfFrame {
+  width: 100%;
+  height: 70dvh;
+  min-height: 440px;
+  border: 0;
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+/* Source Code Image / PDF Viewer inside CodeViewer */
+.cmMediaWrap {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 440px;
+}
+.cmMediaBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--sidebar);
+  flex-wrap: wrap;
+}
+.cmMediaStage {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  overflow: auto;
+  background-color: #141518;
+  background-image:
+    linear-gradient(45deg, rgba(255,255,255,0.035) 25%, transparent 25%),
+    linear-gradient(-45deg, rgba(255,255,255,0.035) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, rgba(255,255,255,0.035) 75%),
+    linear-gradient(-45deg, transparent 75%, rgba(255,255,255,0.035) 75%);
+  background-size: 18px 18px;
+  background-position: 0 0, 0 9px, 9px -9px, -9px 0;
+}
+.cmMediaStage img {
+  max-width: 100%;
+  max-height: 62dvh;
+  object-fit: contain;
+  border-radius: 6px;
+}

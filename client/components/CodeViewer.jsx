@@ -21,6 +21,9 @@ import {
   Lock,
   Loader2,
   AlertTriangle,
+  Download,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
 import { useTheme } from "./ThemeProvider";
 
@@ -161,6 +164,15 @@ export default function CodeViewer({
   const [codeQuery, setCodeQuery] = useState("");
   const [copied, setCopied] = useState(false);
   const [showDiff, setShowDiff] = useState(false);
+  const [mediaZoom, setMediaZoom] = useState(1);
+
+  const isImage =
+    activeFile?.mediaType === "image" ||
+    /\.(png|jpe?g|webp|gif|svg|avif|ico|bmp)$/i.test(activeFile?.path || "");
+  const isPdf =
+    activeFile?.mediaType === "pdf" ||
+    /\.pdf$/i.test(activeFile?.path || "");
+  const mediaSrc = activeFile?.dataUrl || "";
 
   const filteredFiles = useMemo(() => {
     const q = fileQuery.trim().toLowerCase();
@@ -194,6 +206,7 @@ export default function CodeViewer({
 
   useEffect(() => {
     setShowDiff(false);
+    setMediaZoom(1);
   }, [activeFile?.path]);
 
   async function copyContent() {
@@ -317,7 +330,39 @@ export default function CodeViewer({
 
         {loadingFile ? (
           <div className="cmEmpty">
-            <Loader2 size={16} className="spin orange" /> Loading source file…
+            <Loader2 size={16} className="spin orange" /> Loading file…
+          </div>
+        ) : (isImage || isPdf) && mediaSrc ? (
+          <div className="cmMediaWrap">
+            <div className="cmMediaBar">
+              <span className="mono dim" style={{ fontSize: 11.5 }}>
+                {isPdf ? "PDF Document" : activeFile?.mimeType || "Image"}
+                {activeFile?.size ? ` · ${(activeFile.size / 1024).toFixed(1)} KB` : ""}
+              </span>
+              <div className="row gap">
+                {isImage && (
+                  <>
+                    <button type="button" className="icon" onClick={() => setMediaZoom((z) => Math.max(0.5, z - 0.25))} aria-label="Zoom out"><ZoomOut size={14} /></button>
+                    <span className="mono dim" style={{ fontSize: 11 }}>{Math.round(mediaZoom * 100)}%</span>
+                    <button type="button" className="icon" onClick={() => setMediaZoom((z) => Math.min(3, z + 0.25))} aria-label="Zoom in"><ZoomIn size={14} /></button>
+                  </>
+                )}
+                <a className="btn small secondary" href={mediaSrc} download={activeFile?.path?.split("/").pop() || "file"}>
+                  <Download size={13} /> Download
+                </a>
+              </div>
+            </div>
+            <div className="cmMediaStage">
+              {isPdf ? (
+                <iframe title={activeFile?.path || "PDF preview"} src={mediaSrc} className="mgPdfFrame" />
+              ) : (
+                <img
+                  src={mediaSrc}
+                  alt={activeFile?.path || "Preview"}
+                  style={{ transform: `scale(${mediaZoom})`, transition: "transform 160ms ease" }}
+                />
+              )}
+            </div>
           </div>
         ) : showDiff && suggestedDiff ? (
           <pre className="response cmDiff">{suggestedDiff}</pre>
