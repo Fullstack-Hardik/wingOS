@@ -579,7 +579,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
   const explorerFiles = useMemo(() => {
     if (treeFiles.length) return treeFiles;
     const set = new Set([...(code.routes || []).map((r) => r.file), ...(code.notes || []).map((n) => n.file), ...(code.imports || []).map((i) => i.from)]);
-    return [...set].filter(Boolean).sort().map((p) => ({ path: p, size: 0, sensitive: false }));
+    return [...set].filter(Boolean).sort().map((p) => ({ path: p, sensitive: false }));
   }, [treeFiles, code]);
 
   const uptimePct = useMemo(() => (monitors.length ? Math.round((monitors.filter((m) => m.available).length / monitors.length) * 1000) / 10 : null), [monitors]);
@@ -615,7 +615,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
   ];
 
   return (
-    <main className={"wsShell flatWorkspace " + (sidebarOpen ? "" : "is-collapsed")}>
+    <main className={"wsShell flatWorkspace " + (section==="api-testing"?"labShell ":"")+ (sidebarOpen ? "" : "is-collapsed")}>
       <header className="workHeader">
         <button type="button" className="icon" onClick={() => setSidebarOpen((o) => !o)} aria-label="Toggle sidebar">
           {sidebarOpen ? <PanelLeftClose size={16} /> : <PanelLeftOpen size={16} />}
@@ -630,10 +630,11 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
           <button className="icon" title="Project information" aria-expanded={showInfo} onClick={()=>setShowInfo(!showInfo)}><Info size={15}/></button>
           {showInfo && <div className="auditPanel projectPopup"><strong>{project.name}</strong><small>{project.repo||"No repository"} · {explorerFiles.length} files</small><button className="btn small secondary" onClick={()=>setShowInfo(false)}>Close</button></div>}
         </div>
+        {section==="api-testing"&&<div id="labHeader"/>}
         <div className="row gap push">
 
           <button className="icon" title="Open Wing AI" aria-label="Open Wing AI" onClick={()=>setWingAiOpen(true)}><WingAiIcon size={17}/></button>
-          {["performance","api-testing"].includes(section) && <button className="icon wideOnly" title="Review this page" aria-label="Review this page" onClick={()=>{const panel=document.querySelector(".wsContent .inlineReview");panel?.scrollIntoView({block:"center"});panel?.querySelector('button[aria-expanded="false"]')?.click()}}><Sparkles size={15}/></button>}
+          {section==="performance" && <button className="icon wideOnly" title="Review this page" aria-label="Review this page" onClick={()=>{const panel=document.querySelector(".wsContent .inlineReview");panel?.scrollIntoView({block:"center"});panel?.querySelector('button[aria-expanded="false"]')?.click()}}><Sparkles size={15}/></button>}
           <button type="button" className="cmdTrigger" onClick={() => setCmdOpen(true)} aria-label="Command palette">
             <Command size={13} /><kbd>⌘K</kbd>
           </button>
@@ -662,15 +663,14 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
         />
 
         <section className="wsContent flow">
-          {error && section === "devtools" && (
+          {error && !busy && (
             <div role="alert" className="wingToast auditWarning">
               <AlertCircle size={18}/><span>{error}</span>
               <button type="button" className="toastClose" aria-label="Dismiss error" onClick={()=>setError("")}>×</button>
             </div>
           )}
-          {error && section !== "devtools" && <div role="alert" className="alert">{error} {error.includes("limit") && <a href="https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/429" target="_blank" rel="noreferrer">MDN · 429</a>}</div>}
           {busy && <div role="status" className="wingToast"><Loader2 size={14} className="spin orange" /><strong>{lifecycle.status}</strong><span className="dim">{lifecycle.stage || busy}</span></div>}
-          {notice && !busy && <div role="status" className={"wingToast "+(error||lifecycle.status!=="COMPLETED"?"auditWarning":"auditSuccess")}>{error||lifecycle.status!=="COMPLETED"?<AlertCircle size={18}/>:<CheckCircle2 size={18}/>}<span>{notice}</span><button type="button" className="toastClose" aria-label="Dismiss status" onClick={()=>setNotice("")}>×</button></div>}
+          {notice && !error && !busy && <div role="status" className={"wingToast "+(error||lifecycle.status!=="COMPLETED"?"auditWarning":"auditSuccess")}>{error||lifecycle.status!=="COMPLETED"?<AlertCircle size={18}/>:<CheckCircle2 size={18}/>}<span>{notice}</span><button type="button" className="toastClose" aria-label="Dismiss status" onClick={()=>setNotice("")}>×</button></div>}
 
           {section!=="api-testing" && section!=="overview" && section!=="devtools" && section!=="performance" && section!=="traffic-testing" && <div className="auditPageGuide">{{ "api-testing":"Send real API requests and inspect response status, body and latency.", security:"Review imported modules, registered handlers and public response checks.", "monitoring-sdk":"View recorded checks and connect authorized runtime telemetry. Automatic checks run while this page is open.", "source-mindmap":"Inspect repository files, declared packages and static routes.", reports:"Export saved evidence and measured findings."}[section]}</div>}
           {/* 1. OVERVIEW */}
@@ -862,7 +862,15 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
             <ApiTestingWorkspace
               projectUrl={project.url}
               projectId={project.id}
-              files={explorerFiles} openFile={openFileInEditor}
+              files={explorerFiles} routes={code.routes||[]} traffic={devNetwork}
+              readFile={async ({path,size,sensitive})=>{
+                if(sensitive||size>150000)throw Error("Sensitive or oversized file. Preview unavailable.");
+                const file=localFileObjs.find(f=>(f.webkitRelativePath||f.name).replace(/^[^/]+\//,"")===path);
+                if(file)return file.text();
+                if(localContents[path]!=null)return localContents[path];
+                const result=await api("github/file",{repo:repoInput||project.repo,path,ref:activeBranch});
+                return result.content;
+              }}
               onRecordNetwork={(r) => setNetwork((n) => [...n, {...requestRow(r),mimeType:r.mimeType,bytes:r.bytes,source:"API Testing"}].slice(-500))}
             />
           )}

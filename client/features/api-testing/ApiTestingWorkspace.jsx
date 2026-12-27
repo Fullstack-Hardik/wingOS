@@ -1,31 +1,40 @@
 "use client";
-import {importTemplates,exportTemplates} from "./collections.mjs";
+import { importTemplates, exportTemplates } from "./collections.mjs";
 import InlineReview from "../../components/InlineReview";
-import { readPreview, decodePreview } from "./preview.mjs";
+import { sendOnce } from "./transport.mjs";
 import { useEffect, useRef, useMemo, useState } from "react";
 import {
-  Play, FileText,
+  Play,
+  X,
+  PanelLeft,
+  Loader2,
+  AlertCircle,
   Plus,
   Trash2,
   Save,
   CheckCircle2,
-  XCircle,
   Clock,
   FolderOpen,
   KeyRound,
 } from "lucide-react";
-import { api } from "../../lib/api.mjs";
+
 import { apiTarget } from "../../lib/inspect.mjs";
 
-const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
+import { createPortal } from "react-dom";
+import { METHODS, endpoints, bodyTypes, pathKeys, fillPath, parseChecks } from "./model.mjs";
+import Response, { Code } from "./Response";
+import Explorer from "./Explorer";
+import "./workspace.css";
 
 const descriptions = {
-  GET: "Retrieve data", POST: "Submit data or create a record.",
-  PUT: "Replace an existing record.", PATCH: "Update selected fields.",
+  GET: "Retrieve data",
+  POST: "Submit data or create a record.",
+  PUT: "Replace an existing record.",
+  PATCH: "Update selected fields.",
   DELETE: "Remove a resource. Check the address before sending.",
-  HEAD: "Read response headers only.", OPTIONS: "Ask which operations the server supports."
+  HEAD: "Read response headers only.",
+  OPTIONS: "Ask which operations the server supports.",
 };
-
 
 function loadJson(key, fallback) {
   try {
@@ -51,26 +60,156 @@ function evalPath(obj, pathStr) {
 }
 
 export default function ApiTestingWorkspace(props) {
-  return <RequestWorkspace key={props.projectId} {...props} />;
+  const [tabs, setTabs] = useState([1]);
+  const [active, setActive] = useState(1);
+  const [labels, setLabels] = useState({});
+  const [collections, setCollections] = useState(() =>
+    loadJson("wingos_api_collections_v2:" + props.projectId, []),
+  );
+  const historyKey = "wingos_api_history_v2:" + props.projectId;
+  const [history, setHistory] = useState(() => loadJson(historyKey, []));
+  useEffect(() => {
+    try {
+      localStorage.setItem(historyKey, JSON.stringify(history));
+    } catch {}
+  }, [history, historyKey]);
+  const [host, setHost] = useState(null);
+  const id = useRef(1);
+  useEffect(() => setHost(document.getElementById("labHeader")), []);
+  const toolbar = (
+    <div className="labSessions">
+      {tabs.map((n) => (
+        <div key={n} className={active === n ? "selected" : ""}>
+          <button onClick={() => setActive(n)} title={labels[n]}>
+            {labels[n] || "New request"}
+          </button>
+          {tabs.length > 1 && (
+            <button
+              aria-label="Close request"
+              onClick={() => {
+                const next = tabs.filter((t) => t !== n);
+                setTabs(next);
+                if (active === n) setActive(next.at(-1));
+              }}
+            >
+              <X size={12} />
+            </button>
+          )}
+        </div>
+      ))}
+      <button
+        title="New request"
+        disabled={tabs.length >= 6}
+        onClick={() => {
+          const n = ++id.current;
+          setTabs([...tabs, n]);
+          setActive(n);
+        }}
+      >
+        <Plus size={15} />
+      </button>
+    </div>
+  );
+  return (
+    <div className="labRoot">
+      {host && createPortal(toolbar, host)}
+      {tabs.map((n) => (
+        <div className="labSession" key={n} hidden={active !== n}>
+          <RequestWorkspace
+            {...props}
+            collections={collections}
+            setCollections={setCollections}
+            history={history}
+            setHistory={setHistory}
+            onLabel={(label) => setLabels((prev) => ({ ...prev, [n]: label }))}
+          />
+        </div>
+      ))}
+    </div>
+  );
 }
 
-function RequestWorkspace({ projectUrl = "", onRecordNetwork = null, projectId, files = [], openFile }) {
-  const [filter,setFilter]=useState("");
-  const [visibleFiles,setVisibleFiles]=useState(100);
-  const matches=useMemo(()=>files.filter(f=>f.path?.toLowerCase().includes(filter.toLowerCase())),[files,filter]);
-  const [filesOpen,setFilesOpen]=useState(true);
-  const [methodOpen,setMethodOpen]=useState(false);
-  const current=useRef(null);
-  useEffect(()=>()=>current.current?.abort(),[]);
-  const [timeoutSeconds,setTimeoutSeconds]=useState(15);
-  const [copied,setCopied]=useState("");
+function RequestWorkspace({
+  projectUrl = "",
+  projectId,
+  onRecordNetwork,
+  files = [],
+  routes = [],
+  traffic = [],
+  readFile,
+  collections,
+  setCollections,
+  history,
+  setHistory,
+  onLabel,
+}) {
+  const [filesOpen, setFilesOpen] = useState(() => typeof window === "undefined" || window.innerWidth > 760);
+  useEffect(() => {
+    const screen = matchMedia("(max-width:760px)");
+    function sync() {
+      if (screen.matches) setFilesOpen(false);
+    }
+    screen.addEventListener("change", sync);
+    return () => screen.removeEventListener("change", sync);
+  }, []);
+  const [pane, setPane] = useState("APIs");
+  const [file, setFile] = useState(null);
+  const [reading, setReading] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [showSave, setShowSave] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const [review, setReview] = useState(false);
+  const [reviewBusy, setReviewBusy] = useState(false);
+  const apis = useMemo(
+    () => endpoints(routes, traffic, history, collections, projectUrl),
+    [routes, traffic, history, collections, projectUrl],
+  );
+  function notify(message, failed = false) {
+    setError(failed ? message : "");
+    setNotice(failed ? "" : message);
+  }
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(""), 3000);
+    return () => clearTimeout(timer);
+  }, [notice]);
+  async function openFile(entry) {
+    if (reading) return;
+    setReading(true);
+    setError("");
+    try {
+      const text = await readFile(entry);
+      if (typeof text !== "string" || text.includes("\0")) throw Error("Text preview unavailable.");
+      const ext = entry.path.split(".").pop().toLowerCase();
+      setFile({
+        path: entry.path,
+        text,
+        format:
+          { mjs: "JavaScript", js: "JavaScript", jsx: "JavaScript", md: "Markdown", yml: "YAML" }[ext] || ext,
+      });
+      if (window.innerWidth <= 760) setFilesOpen(false);
+    } catch (e) {
+      notify(e.message, true);
+    } finally {
+      setReading(false);
+    }
+  }
+  const [methodOpen, setMethodOpen] = useState(false);
+  const current = useRef(null);
+  useEffect(() => () => current.current?.abort(), []);
+  const [timeoutSeconds, setTimeoutSeconds] = useState(15);
+
   const STORE_COL = "wingos_api_collections_v2:" + projectId;
   const STORE_HIST = "wingos_api_history_v2:" + projectId;
   const [method, setMethod] = useState("GET");
   const [url, setUrl] = useState(projectUrl || "");
-  const [mode, setMode] = useState("server"); // "server" | "browser"
+  const [mode, setMode] = useState(
+    /^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(projectUrl) ? "browser" : "server",
+  );
   const [reqTab, setReqTab] = useState("params"); // params | headers | auth | body | assert | env
-  const [resTab, setResTab] = useState("body"); // body | headers | assertions
+  useEffect(() => {
+    onLabel(method + " " + (url.split(/[?#]/)[0].split("/").filter(Boolean).at(-1) || "Request").slice(0, 26));
+  }, [method, url]);
 
   const [params, setParams] = useState([{ key: "", value: "", enabled: true }]);
   const [headers, setHeaders] = useState([{ key: "Accept", value: "application/json", enabled: true }]);
@@ -85,8 +224,13 @@ function RequestWorkspace({ projectUrl = "", onRecordNetwork = null, projectId, 
   ]);
 
   const [envVars, setEnvVars] = useState([]);
-  const [collections, setCollections] = useState([]);
-  const [history, setHistory] = useState([]);
+
+  const [pathValues, setPathValues] = useState({});
+  const [script, setScript] = useState("");
+  const [batch, setBatch] = useState([]);
+  const [queue, setQueue] = useState([]);
+  const [running, setRunning] = useState(false);
+  const keys = pathKeys(url);
   const [saveName, setSaveName] = useState("");
 
   const [reply, setReply] = useState(null);
@@ -95,13 +239,7 @@ function RequestWorkspace({ projectUrl = "", onRecordNetwork = null, projectId, 
   const [error, setError] = useState("");
 
   useEffect(() => {
-    setEnvVars(
-      [
-        { key: "BASE_URL", value: projectUrl ? projectUrl.replace(/\/+$/, "") : "", enabled: true },
-      ],
-    );
-    setCollections(loadJson(STORE_COL, []));
-    setHistory(loadJson(STORE_HIST, []));
+    setEnvVars([{ key: "BASE_URL", value: projectUrl ? projectUrl.replace(/\/+$/, "") : "", enabled: true }]);
   }, [projectUrl]);
 
   useEffect(() => {
@@ -109,11 +247,12 @@ function RequestWorkspace({ projectUrl = "", onRecordNetwork = null, projectId, 
   }, [projectUrl]);
 
   function resetRequest() {
-    setParams([]);
+    setParams([{ key: "", value: "", enabled: true }]);
     setHeaders([]);
     setAuthType("none");
     setAuthToken("");
     setBodyText("");
+    setBodyType("json");
     setReply(null);
     setError("");
     setAssertResults([]);
@@ -122,21 +261,24 @@ function RequestWorkspace({ projectUrl = "", onRecordNetwork = null, projectId, 
   const persist = (k, val) => {
     try {
       localStorage.setItem(k, JSON.stringify(val));
-    } catch {setError("Device storage is unavailable. Changes are in memory only.")}
+    } catch {
+      setError("Device storage is unavailable. Changes are in memory only.");
+    }
   };
 
   const resolvedUrl = useMemo(() => {
-    const base = interpolate(url, envVars);
+    const base = interpolate(fillPath(url, pathValues), envVars);
     try {
       const u = new URL(apiTarget(base, projectUrl));
       for (const p of params) {
-        if (p.enabled && p.key.trim()) u.searchParams.set(interpolate(p.key.trim(), envVars), interpolate(p.value, envVars));
+        if (p.enabled && p.key.trim())
+          u.searchParams.set(interpolate(p.key.trim(), envVars), interpolate(p.value, envVars));
       }
       return u.href;
     } catch {
       return base;
     }
-  }, [url, params, envVars, projectUrl]);
+  }, [url, params, envVars, projectUrl, pathValues]);
 
   function buildHeaders() {
     const h = {};
@@ -152,21 +294,22 @@ function RequestWorkspace({ projectUrl = "", onRecordNetwork = null, projectId, 
     } else if (authType === "apikey" && authKeyName.trim() && authToken.trim()) {
       h[authKeyName.trim()] = authToken.trim();
     }
-    if (!["GET", "HEAD"].includes(method) && bodyType === "json" && !Object.keys(h).some((k) => k.toLowerCase() === "content-type")) {
-      h["Content-Type"] = "application/json";
-    }
-    if (!["GET", "HEAD"].includes(method) && bodyType === "form" && !Object.keys(h).some((k) => k.toLowerCase() === "content-type")) {
-      h["Content-Type"] = "application/x-www-form-urlencoded";
+    if (
+      !["GET", "HEAD"].includes(method) &&
+      bodyText &&
+      !Object.keys(h).some((k) => k.toLowerCase() === "content-type")
+    ) {
+      h["Content-Type"] = bodyTypes[bodyType] || "text/plain";
     }
     return h;
   }
 
-  function runAssertions(res) {
+  function runAssertions(res, checks) {
     let parsedJson = null;
     try {
       parsedJson = JSON.parse(res.body || "");
     } catch {}
-    return assertions.map((a) => {
+    return checks.map((a) => {
       if (a.type === "status_equals") {
         const expected = Number(a.target);
         const pass = res.status === expected;
@@ -178,13 +321,18 @@ function RequestWorkspace({ projectUrl = "", onRecordNetwork = null, projectId, 
         return { label: `Response time < ${max} ms`, actual: `${res.ms} ms`, pass };
       }
       if (res.limited || res.omitted) return { label: a.type, actual: "Incomplete body", pass: false };
+      if (!a.target.trim()) return { label: a.type, actual: "Missing expected value", pass: false };
       if (a.type === "body_contains") {
         const pass = String(res.body || "").includes(a.target);
         return { label: `Body contains "${a.target}"`, actual: pass ? "found" : "missing", pass };
       }
       if (a.type === "json_exists") {
         const v = parsedJson ? evalPath(parsedJson, a.target) : undefined;
-        return { label: `JSON path "${a.target}" exists`, actual: v !== undefined ? String(v).slice(0, 40) : "undefined", pass: v !== undefined };
+        return {
+          label: `JSON path "${a.target}" exists`,
+          actual: v !== undefined ? String(v).slice(0, 40) : "undefined",
+          pass: v !== undefined,
+        };
       }
       return { label: a.type, actual: "n/a", pass: false };
     });
@@ -192,59 +340,61 @@ function RequestWorkspace({ projectUrl = "", onRecordNetwork = null, projectId, 
 
   async function sendRequest(e) {
     e.preventDefault();
-    if (current.current) return;
-    const controller=new AbortController();
-    current.current=controller;
-    setResTab("body");
+    if (busy || current.current) return;
+    const controller = new AbortController();
+    current.current = controller;
+    setFile(null);
     setError("");
-    setCopied("");
+    setNotice("");
     setBusy(true);
     setReply(null);
     setAssertResults([]);
     try {
-      if (/\/:[\w-]+|\{\{/.test(url.replace(/\{\{[^}]+\}\}/g, token=>interpolate(token,envVars)))) throw Error("Replace route parameters and unresolved variables first.");
+      const checks = [...assertions, ...parseChecks(script)];
+      if (pathKeys(fillPath(url, pathValues)).length) {
+        setExpanded(true);
+        setReqTab("params");
+        throw Error("Enter a value for each path parameter.");
+      }
+      if (url.includes("{{BASE_URL}}") && !envVars.some((v) => v.key === "BASE_URL" && v.enabled && v.value)) {
+        setExpanded(true);
+        setReqTab("env");
+        throw Error("Set BASE_URL to the address of your API.");
+      }
+      if (/\{\{/.test(interpolate(url, envVars))) throw Error("Replace unresolved variables before sending.");
       const cleanUrl = apiTarget(resolvedUrl, projectUrl);
       const reqHeaders = buildHeaders();
-      if (Object.values(reqHeaders).some(v=>/[\r\n]/.test(v))) throw Error("Remove line breaks from request headers.");
-      const sendBody = !["GET", "HEAD"].includes(method) && bodyText.trim() ? interpolate(bodyText, envVars) : undefined;
-      if (sendBody && bodyType==="json") {
-        try { JSON.parse(sendBody); } catch { throw Error("Invalid JSON. Check the request body."); }
-      }
-      let resData;
-      if (mode === "server") {
-        resData = await api("proxy-request", {
-          url: cleanUrl,
-          method,
-          headers: reqHeaders,
-          body: sendBody,
-        }, "POST",controller.signal);
-      } else {
-        if(new URL(cleanUrl).hostname==="[::1]") throw Error("Use localhost or 127.0.0.1 for a local browser request.");
-        const t0 = performance.now();
-        const r = await fetch(cleanUrl, {
-          method,
-          headers: reqHeaders,
-          body: sendBody,
-          mode: "cors",
-          cache: "no-store",
-          redirect: "error",
-          credentials: "omit",
-          signal: AbortSignal.any([controller.signal,AbortSignal.timeout(timeoutSeconds*1000)]),
-        });
 
-        const ct = r.headers.get("content-type") || "";
-        const respHeaders = {};
-        for (const [k, v] of r.headers.entries()) respHeaders[k] = v;
-        const preview = await readPreview(r, ct);
-        resData = { url: cleanUrl, method, status: r.status, ms:Math.round(performance.now()-t0), contentType: ct, headers: respHeaders, ...preview };
+      const sendBody =
+        !["GET", "HEAD"].includes(method) && bodyText.trim() ? interpolate(bodyText, envVars) : undefined;
+      if (sendBody && bodyType === "json") {
+        try {
+          JSON.parse(sendBody);
+        } catch {
+          throw Error("Invalid JSON. Check the request body.");
+        }
       }
-      resData = await decodePreview(resData);
-      controller.signal.throwIfAborted();
+      const resData = await sendOnce(
+        { url: cleanUrl, method, headers: reqHeaders, body: sendBody },
+        mode,
+        controller.signal,
+        timeoutSeconds,
+      );
       const bytes = resData.bytes ?? new Blob([resData.body || ""]).size;
       const enriched = { ...resData, bytes };
       setReply(enriched);
-      setAssertResults(runAssertions(enriched));
-      onRecordNetwork?.({ url: cleanUrl.split(/[?#]/)[0], method, status: enriched.status, ms: enriched.ms, mimeType: enriched.contentType, bytes: enriched.omitted||enriched.limited?null:bytes, source: "API Testing" });
+      setExpanded(false);
+      notify(method + " · HTTP " + enriched.status + " · " + enriched.ms + " ms", enriched.status >= 400);
+      setAssertResults(runAssertions(enriched, checks));
+      onRecordNetwork?.({
+        url: cleanUrl.split(/[?#]/)[0],
+        method,
+        status: enriched.status,
+        ms: enriched.ms,
+        mimeType: enriched.contentType,
+        bytes: enriched.omitted || enriched.limited ? null : bytes,
+        source: "API Testing",
+      });
 
       const histItem = {
         id: crypto.randomUUID(),
@@ -254,48 +404,132 @@ function RequestWorkspace({ projectUrl = "", onRecordNetwork = null, projectId, 
         ms: enriched.ms,
         at: Date.now(),
       };
-      const nextHist = [histItem, ...history].slice(0, 25);
-      setHistory(nextHist);
-      persist(STORE_HIST, nextHist);
+      setHistory((prev) => [histItem, ...prev].slice(0, 25));
     } catch (err) {
-      if(mode==="browser" && err instanceof TypeError && !controller.signal.aborted){
-        try {onRecordNetwork?.({method,url:apiTarget(resolvedUrl,projectUrl).split(/[?#]/)[0],status:0,ms:null})} catch {}
+      if (mode === "browser" && err instanceof TypeError && !controller.signal.aborted) {
+        try {
+          onRecordNetwork?.({
+            method,
+            url: apiTarget(resolvedUrl, projectUrl).split(/[?#]/)[0],
+            status: 0,
+            ms: null,
+          });
+        } catch {}
       }
-      setError(controller.signal.aborted ? "Request cancelled." : err.name==="TimeoutError" ? "Request timed out. Check the server or increase the timeout." :
-        mode==="browser" && err instanceof TypeError ? "Browser could not complete the request. Check the address, TLS, redirects and CORS for "+location.origin+". For hosted APIs try WingOS. Verify the previous result before resending." : err.message || "Request failed.");
+      setError(
+        controller.signal.aborted
+          ? "Request cancelled."
+          : err.name === "TimeoutError"
+            ? "Request timed out. Check the server or increase the timeout."
+            : mode === "browser" && err instanceof TypeError
+              ? "Browser could not complete the request. Check the address, TLS, redirects and CORS for " +
+                location.origin +
+                ". For hosted APIs try WingOS. Verify the previous result before resending."
+              : err.message || "Request failed.",
+      );
     } finally {
-      current.current=null;
+      current.current = null;
       setBusy(false);
     }
   }
 
-  async function importFile(event){
-    const file=event.target.files?.[0];
-    event.target.value="";
-    if(!file)return;
+  async function runSaved() {
+    if (current.current || !queue.length) return;
+    const controller = new AbortController();
+    current.current = controller;
+    setRunning(true);
+    setBatch([]);
+    notify("");
     try {
-      if(file.size>1024*1024)throw Error("Choose a collection under 1 MiB.");
-      const items=importTemplates(JSON.parse(await file.text()));
-      if(items.length+collections.length>40)throw Error("Only 40 templates fit. Remove some saved requests first.");
-      const next=[...items,...collections];
-      setCollections(next);
-      persist(STORE_COL,next);
-      setError("");
-    } catch(e){setError(e.message)}
+      const base = envVars.find((v) => v.key === "BASE_URL" && v.enabled)?.value || projectUrl;
+      if (!base) throw Error("Set BASE_URL first.");
+      const origin = new URL(apiTarget(base)).origin;
+      const tasks = collections
+        .filter((c) => queue.includes(c.id))
+        .map((c) => {
+          const address = interpolate(c.url, envVars);
+          if (pathKeys(address).length || address.includes("{{") || !["GET", "HEAD"].includes(c.method))
+            throw Error("Select complete GET or HEAD requests.");
+          const target = new URL(apiTarget(address, base));
+          if (target.origin !== origin) throw Error("Run requests from one BASE_URL origin at a time.");
+          for (const row of c.params || [])
+            if (row.enabled && row.key) target.searchParams.set(row.key, interpolate(row.value, envVars));
+          return { ...c, url: target.href, checks: [...(c.assertions || []), ...parseChecks(c.script || "")] };
+        });
+      let failed = 0;
+      for (const task of tasks) {
+        controller.signal.throwIfAborted();
+        const { url, method } = task;
+
+        const headers = Object.fromEntries(
+          (task.headers || [])
+            .filter((h) => h.enabled && h.key)
+            .map((h) => [h.key, interpolate(h.value, envVars)]),
+        );
+        const result = await sendOnce({ url, method, headers }, mode, controller.signal, timeoutSeconds);
+        const pass = result.status < 400 && runAssertions(result, task.checks).every((r) => r.pass);
+        if (!pass) failed++;
+        const row = {
+          id: crypto.randomUUID(),
+          url: url.split(/[?#]/)[0],
+          method,
+          status: result.status,
+          ms: result.ms,
+          at: Date.now(),
+        };
+        setHistory((prev) => [row, ...prev].slice(0, 25));
+        setBatch((prev) => [...prev, { ...row, pass, name: task.name }]);
+        onRecordNetwork?.({ ...row, mimeType: result.contentType });
+        if (result.status === 429) throw Error("Rate limited. Collection stopped.");
+      }
+      notify(tasks.length - failed + " of " + tasks.length + " saved checks passed", !!failed);
+    } catch (e) {
+      notify(controller.signal.aborted ? "Collection stopped." : e.message, true);
+    } finally {
+      current.current = null;
+      setRunning(false);
+    }
   }
 
-  function exportFile(){
-    const link=document.createElement("a");
-    link.href=URL.createObjectURL(new Blob([JSON.stringify(exportTemplates(collections),null,2)],{type:"application/json"}));
-    link.download="WingOS.postman_collection.json";
+  async function importFile(event) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    try {
+      if (file.size > 1024 * 1024) throw Error("Choose a collection under 1 MiB.");
+      const items = importTemplates(JSON.parse(await file.text()));
+      if (items.length + collections.length > 40)
+        throw Error("Only 40 templates fit. Remove some saved requests first.");
+      const next = [...items, ...collections];
+      setCollections(next);
+      persist(STORE_COL, next);
+      notify("Imported " + items.length + " templates");
+    } catch (e) {
+      setError(e.message);
+    }
+  }
+
+  function exportFile() {
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(
+      new Blob([JSON.stringify(exportTemplates(collections), null, 2)], { type: "application/json" }),
+    );
+    link.download = "WingOS.postman_collection.json";
     link.click();
-    setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   }
 
   function saveToCollection() {
-    if(collections.length>=40){setError("Collection full. Remove a saved request first.");return}
-    if(url.includes("@") || /[?&](?:token|password|secret|api[_-]?key|access_token)=/i.test(url) ||
-      /["']?(?:password|token|secret|api[_-]?key|access_token)["']?\s*[:=]/i.test(bodyText)){
+    if (!url.trim()) return;
+    if (collections.length >= 40) {
+      setError("Collection full. Remove a saved request first.");
+      return;
+    }
+    if (
+      url.includes("@") ||
+      /[?&](?:token|password|secret|api[_-]?key|access_token)=/i.test(url) ||
+      /["']?(?:password|token|secret|api[_-]?key|access_token)["']?\s*[:=]/i.test(bodyText)
+    ) {
       setError("Remove credentials from URLs and bodies before saving. Use the Auth tab.");
       return;
     }
@@ -304,27 +538,51 @@ function RequestWorkspace({ projectUrl = "", onRecordNetwork = null, projectId, 
       name: saveName.trim() || `${method} ${url.slice(0, 40)}`,
       method,
       url,
-      params:params.filter(p=>!/password|token|secret|auth|key/i.test(p.key)),
-      headers: headers.filter(h => !/authorization|cookie|key|secret|token/i.test(h.key)),
+      params: params.filter((p) => !/password|token|secret|auth|key/i.test(p.key)),
+      headers: headers.filter((h) => !/authorization|cookie|key|secret|token/i.test(h.key)),
       bodyType,
       bodyText,
+      script,
       assertions,
     };
     const next = [item, ...collections].slice(0, 40);
     setCollections(next);
     persist(STORE_COL, next);
     setSaveName("");
+    setShowSave(false);
+    setPane("Saved");
+    setNotice("Request saved");
   }
 
   function loadItem(item) {
+    if (busy || running) return;
     resetRequest();
+    setFile(null);
+    setNotice("");
+    setExpanded(false);
+    if (window.innerWidth <= 760) setFilesOpen(false);
     setMethod(item.method || "GET");
+    if (/^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(item.url)) setMode("browser");
     setUrl(item.url || "");
+    setPathValues({});
+    setScript(item.script || "");
+    if (pathKeys(item.url || "").length) {
+      setExpanded(true);
+      setReqTab("params");
+    } else if (item.url?.includes("{{BASE_URL}}") && !projectUrl) {
+      setExpanded(true);
+      setReqTab("env");
+    }
     if (item.params) setParams(item.params);
     if (item.headers) setHeaders(item.headers);
     if (item.bodyType) setBodyType(item.bodyType);
     if (item.bodyText != null) setBodyText(item.bodyText);
-    if (item.assertions) setAssertions(item.assertions);
+    setAssertions(
+      item.assertions || [
+        { id: "a1", type: "status_equals", target: "200" },
+        { id: "a2", type: "time_lt", target: "2000" },
+      ],
+    );
   }
 
   const kvEditor = (rows, setRows, keyPlaceholder, valPlaceholder) => (
@@ -375,290 +633,563 @@ function RequestWorkspace({ projectUrl = "", onRecordNetwork = null, projectId, 
   );
 
   return (
-    <div className="apiDesk">
-      <div className="row spread wrap gap">
-        <button className="btn secondary small" aria-expanded={filesOpen} onClick={()=>setFilesOpen(!filesOpen)}><FolderOpen size={15}/> Explorer</button>
-        <div className="modeToggle">
-          {[["server","WingOS","Send from the WingOS server to a hosted API. Credentials you enter pass through WingOS."],["browser","My browser","Send directly from this device, including localhost. The API must allow your origin. Cookies and redirects are disabled."]].map(([id,title,help])=>
-            <button key={id} disabled={busy} type="button" title={help} aria-pressed={mode===id} className={mode===id?"active":""} onClick={()=>setMode(id)}>{title}</button>)}
-        </div>
-      </div>
-      <p className="hint">{mode==="server"?"Hosted API · sent via WingOS. Use My browser for localhost.":"Direct request · requires CORS permission. No cookies or redirect following."}</p>
-      <div className={filesOpen?"apiColumns":"flow"}>
-        {filesOpen && <aside className="auditPanel apiSide">
-          <strong>Project files · {files.length}</strong>
-          <input type="search" placeholder="Find a file" aria-label="Find a file" value={filter} onChange={e=>{setFilter(e.target.value);setVisibleFiles(100)}}/>
-          <div className="apiFiles">
-            {!files.length && <small>Connect a repository or folder in Source.</small>}
-            {matches.slice(0,visibleFiles).map(f=>
-              <button key={f.path} disabled={busy||f.sensitive} title={f.path} onClick={()=>openFile(f.path)}><FileText size={13}/>{f.path}</button>)}
-            {matches.length>visibleFiles && <button onClick={()=>setVisibleFiles(n=>n+100)}>Show more · {matches.length-visibleFiles} remaining</button>}
-            {files.length>0 && !matches.length && <small>No matching files</small>}
-          </div>
-          <div className="row gap">
-            <FolderOpen size={14} className="orange" />
-            <strong style={{ fontSize: 12 }}>Collections ({collections.length})</strong>
-          </div>
-          <div className="row wrap gap">
-            <label className="btn small secondary">Import<input type="file" accept=".json" hidden onChange={importFile}/></label>
-            <button className="btn small secondary" disabled={!collections.length} onClick={exportFile}>Export</button>
-          </div>
-          <small>Postman v2.1 templates · names, methods and paths only. Saved requests stay on this device.</small>
-          {collections.length === 0 ? (
-            <p className="hint" style={{ fontSize: 11, margin: 0 }}>Save requests to build reusable collections.</p>
-          ) : (
-            collections.map((c) => (
-              <div key={c.id} className="row spread gap">
-                <button type="button" className="textLink mono" style={{ fontSize: 11, textAlign: "left" }} onClick={() => loadItem(c)}>
-                  <span className="orange">{c.method}</span> {c.name.slice(0, 22)}
-                </button>
-                <button
-                  type="button"
-                  className="icon"
-                  style={{ padding: 2 }}
-                  onClick={() => {
-                    const next = collections.filter((x) => x.id !== c.id);
-                    setCollections(next);
-                    persist(STORE_COL, next);
-                  }}
-                >
-                  <Trash2 size={11} />
-                </button>
-              </div>
-            ))
-          )}
-
-          <div className="row gap" style={{ paddingTop: 10, borderTop: "1px solid var(--line)" }}>
-            <Clock size={14} className="orange" />
-            <strong>History ({history.length})</strong>
-            <button className="textLink" onClick={()=>{setHistory([]);persist(STORE_HIST,[])}}>Clear</button>
-          </div>
-          {history.length === 0 ? (
-            <p className="hint" style={{ fontSize: 11, margin: 0 }}>Recent HTTP calls appear here.</p>
-          ) : (
-            history.map((h) => (
-              <button
-                key={h.id}
-                type="button"
-                className="histItem mono" title={h.url}
-                disabled={busy} onClick={() => { setMethod(h.method); setUrl(h.url); resetRequest(); }}
-              >
-                <span className={h.status >= 400 || !h.status ? "orange" : "green"}>{h.status || "ERR"}</span>{" "}
-                <strong>{h.method}</strong>{" "}
-                <span className="dim">{h.url.replace(/^https?:\/\//, "").slice(0, 36)}</span><br/><small>{new Date(h.at).toLocaleString()} · {h.ms} ms</small>
-              </button>
-            ))
-          )}
-        </aside>}
-        <div className="flow" style={{minWidth:0}}>
-          {error && <div className="alert" role="alert">{error}</div>}
-          <form onSubmit={sendRequest} className="surface pad flow">
-            <div className="row gap requestBar">
-              <div className="methodPicker" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setMethodOpen(false)}} onKeyDown={e=>{if(e.key==="Escape")setMethodOpen(false)}}>
-                <button type="button" aria-expanded={methodOpen} title={descriptions[method]} className="btn secondary" onClick={()=>setMethodOpen(!methodOpen)}><b data-method={method}>{method}</b> ▾</button>
-                {methodOpen && <div>{METHODS.map(m=><button type="button" key={m} aria-pressed={m===method} onClick={()=>{setMethod(m);setMethodOpen(false)}}><b data-method={m}>{m}</b>{descriptions[m]}</button>)}</div>}
-              </div>
-              <input
-                value={url}
-                onChange={(e) => setUrl(e.target.value)}
-                placeholder="{{BASE_URL}}/api/health or https://..."
-                required
-                style={{flex:1,minWidth:0,fontFamily:"monospace",padding:12,borderRadius:9}} aria-label="Request URL"
-              />
-              {busy ? <button type="button" className="btn secondary" onClick={()=>current.current?.abort()}>Cancel</button> : <button type="submit" className="btn small">
-                <Play size={13} /> Send
-              </button>}
-            </div>
-            <div className="row spread wrap gap">
-              {mode==="browser" && <label>Timeout <select aria-label="Browser timeout" value={timeoutSeconds} onChange={e=>setTimeoutSeconds(Number(e.target.value))}>{[5,15,30,60].map(n=><option value={n} key={n}>{n}s</option>)}</select></label>}
-              <span className="mono dim" style={{ fontSize: 10 }}>
-                {url.includes("{{") ? resolvedUrl.split(/[?#]/)[0] : ""}
-              </span>
+    <div className={"labDesk" + (filesOpen ? " withFiles" : "")}>
+      {filesOpen && (
+        <Explorer {...{ files, apis, openFile, busy, pane, setPane, running }} load={loadItem}>
+          {pane === "Saved" && (
+            <>
               <div className="row gap">
-                <input
-                  value={saveName}
-                  onChange={(e) => setSaveName(e.target.value)}
-                  placeholder="Collection label…"
-                  style={{ width: 150, padding: "5px 8px", fontSize: 11 }}
-                />
-                <button type="button" className="btn small secondary" onClick={saveToCollection}>
-                  <Save size={12} /> Save
+                <FolderOpen size={14} className="orange" />
+                <strong style={{ fontSize: 12 }}>Collections ({collections.length})</strong>
+              </div>
+              <div className="row wrap gap">
+                <label className="btn small secondary">
+                  Import
+                  <input type="file" accept=".json" hidden onChange={importFile} />
+                </label>
+                <button className="btn small secondary" disabled={!collections.length} onClick={exportFile}>
+                  Export
                 </button>
               </div>
-            </div>
-
-            <div className="row gap wrap">
-              {[
-                ["params", `Query Params (${params.filter((p) => p.key).length})`],
-                ["headers", `Headers (${headers.filter((h) => h.key).length})`],
-                ["auth", "Auth"],
-                ["body", "Body"],
-                ["assert", `Assertions (${assertions.length})`],
-                ["env", `Env Vars (${envVars.length})`],
-              ].map(([id, label]) => (
-                <button
-                  key={id}
-                  type="button"
-                  className={"pillBtn " + (reqTab === id ? "active" : "")}
-                  onClick={() => setReqTab(id)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-
-            {reqTab === "params" && kvEditor(params, setParams, "param", "value")}
-            {reqTab === "headers" && kvEditor(headers, setHeaders, "Header-Name", "value")}
-            {reqTab === "auth" && (
-              <div className="flow">
-                <div className="row gap wrap">
-                  <KeyRound size={14} className="orange" />
-                  <select value={authType} onChange={(e) => setAuthType(e.target.value)} style={{ maxWidth: 160 }}>
-                    <option value="none">No Auth</option>
-                    <option value="bearer">Bearer Token</option>
-                    <option value="basic">Basic (user:pass)</option>
-                    <option value="apikey">API Key Header</option>
-                  </select>
-                  {authType === "apikey" && (
-                    <input value={authKeyName} onChange={(e) => setAuthKeyName(e.target.value)} placeholder="Header name" style={{ maxWidth: 160 }} />
-                  )}
-                  {authType !== "none" && (
-                    <input
-                      type="password"
-                      value={authToken}
-                      onChange={(e) => setAuthToken(e.target.value)}
-                      placeholder="Value (never saved to history/localStorage)"
-                    />
-                  )}
-                </div>
-              </div>
-            )}
-            {reqTab === "body" && (
-              <div className="flow">
-                <div className="row gap">
-                  {["json", "form", "raw"].map((bt) => (
-                    <button key={bt} type="button" className={"pillBtn " + (bodyType === bt ? "active" : "")} onClick={() => setBodyType(bt)}>
-                      {bt.toUpperCase()}
-                    </button>
+              <small>
+                Postman v2.1 templates · names, methods and paths only. Saved requests stay on this device.
+              </small>
+              {!!collections.length && (
+                <>
+                  <small>
+                    Runner · select up to 10 GET or HEAD requests from the same BASE_URL. Uses the current
+                    transport without Auth.
+                  </small>
+                  <div className="row gap">
+                    {running ? (
+                      <button className="btn small" onClick={() => current.current?.abort()}>
+                        Stop
+                      </button>
+                    ) : (
+                      <button className="btn small" disabled={busy || !queue.length} onClick={runSaved}>
+                        Run selected ({queue.length})
+                      </button>
+                    )}
+                  </div>
+                  {batch.map((item) => (
+                    <small key={item.id}>
+                      <b className={item.pass ? "labGood" : "labBad"}>{item.status}</b> {item.name} · {item.ms} ms
+                    </small>
                   ))}
-                </div>
-                <textarea rows={6} className="mono" value={bodyText} onChange={(e) => setBodyText(e.target.value)} />
-              </div>
-            )}
-            {reqTab === "assert" && (
-              <div className="flow" style={{ gap: 6 }}>
-                {assertions.map((a, idx) => (
-                  <div key={a.id} className="row gap">
-                    <select
-                      value={a.type}
-                      style={{ maxWidth: 200 }}
-                      onChange={(e) => setAssertions(assertions.map((x, i) => (i === idx ? { ...x, type: e.target.value } : x)))}
+                </>
+              )}
+              {collections.length === 0 ? (
+                <p className="hint" style={{ fontSize: 11, margin: 0 }}>
+                  Save requests to build reusable collections.
+                </p>
+              ) : (
+                collections.map((c) => (
+                  <div key={c.id} className="row spread gap">
+                    {["GET", "HEAD"].includes(c.method) && (
+                      <input
+                        type="checkbox"
+                        style={{ width: 15 }}
+                        aria-label={"Include " + c.name}
+                        checked={queue.includes(c.id)}
+                        disabled={running || (!queue.includes(c.id) && queue.length >= 10)}
+                        onChange={(e) =>
+                          setQueue(e.target.checked ? [...queue, c.id] : queue.filter((id) => id !== c.id))
+                        }
+                      />
+                    )}
+                    <button
+                      type="button"
+                      className="textLink mono"
+                      style={{ fontSize: 11, textAlign: "left" }}
+                      onClick={() => loadItem(c)}
                     >
-                      <option value="status_equals">Status equals</option>
-                      <option value="time_lt">Response time &lt; (ms)</option>
-                      <option value="body_contains">Body contains</option>
-                      <option value="json_exists">JSON path exists</option>
-                    </select>
-                    <input
-                      value={a.target}
-                      placeholder="Expected value / path"
-                      onChange={(e) => setAssertions(assertions.map((x, i) => (i === idx ? { ...x, target: e.target.value } : x)))}
-                    />
-                    <button type="button" className="icon" onClick={() => setAssertions(assertions.filter((_, i) => i !== idx))}>
-                      <Trash2 size={13} />
+                      <span className="orange">{c.method}</span> {c.name.slice(0, 22)}
+                    </button>
+                    <button
+                      type="button"
+                      className="icon"
+                      style={{ padding: 2 }}
+                      onClick={() => {
+                        setQueue(queue.filter((id) => id !== c.id));
+                        const next = collections.filter((x) => x.id !== c.id);
+                        setCollections(next);
+                        persist(STORE_COL, next);
+                      }}
+                    >
+                      <Trash2 size={11} />
                     </button>
                   </div>
-                ))}
+                ))
+              )}
+            </>
+          )}
+          {pane === "History" && (
+            <>
+              <div className="row gap" style={{ paddingTop: 10, borderTop: "1px solid var(--line)" }}>
+                <Clock size={14} className="orange" />
+                <strong>History ({history.length})</strong>
                 <button
-                  type="button"
-                  className="btn small secondary"
-                  style={{ width: "fit-content" }}
-                  onClick={() => setAssertions([...assertions, { id: crypto.randomUUID(), type: "body_contains", target: "" }])}
+                  className="textLink"
+                  onClick={() => {
+                    setHistory([]);
+                    persist(STORE_HIST, []);
+                  }}
                 >
-                  <Plus size={12} /> Add Assertion
+                  Clear
                 </button>
               </div>
+              {history.length === 0 ? (
+                <p className="hint" style={{ fontSize: 11, margin: 0 }}>
+                  Recent HTTP calls appear here.
+                </p>
+              ) : (
+                history.map((h) => (
+                  <button
+                    key={h.id}
+                    type="button"
+                    className="histItem mono"
+                    title={h.url}
+                    disabled={busy}
+                    onClick={() => loadItem(h)}
+                  >
+                    <span className={h.status >= 400 || !h.status ? "orange" : "green"}>{h.status || "ERR"}</span>{" "}
+                    <strong>{h.method}</strong>{" "}
+                    <span className="dim">{h.url.replace(/^https?:\/\//, "").slice(0, 36)}</span>
+                    <br />
+                    <small>
+                      {new Date(h.at).toLocaleString()} · {h.ms} ms
+                    </small>
+                  </button>
+                ))
+              )}
+            </>
+          )}
+        </Explorer>
+      )}
+      <div className="labMain">
+        <div className="labTools labTitle">
+          <button
+            disabled={running}
+            title="Toggle explorer"
+            aria-pressed={filesOpen}
+            onClick={() => setFilesOpen(!filesOpen)}
+          >
+            <PanelLeft size={15} />
+          </button>
+          <strong>{file ? file.path : "API Testing"}</strong>
+          <span className="labSpacer" />
+          {file ? (
+            <button onClick={() => setFile(null)}>
+              <X size={14} />
+              Back to request
+            </button>
+          ) : (
+            <>
+              <div className="labModes">
+                {[
+                  [
+                    "server",
+                    "WingOS",
+                    "Send from the WingOS server to a hosted API. Entered credentials pass through WingOS.",
+                  ],
+                  [
+                    "browser",
+                    "My browser",
+                    "Send directly from this device. Localhost is supported. The API must allow CORS.",
+                  ],
+                ].map(([id, title, help]) => (
+                  <button
+                    key={id}
+                    disabled={busy || running}
+                    title={help}
+                    aria-pressed={mode === id}
+                    onClick={() => setMode(id)}
+                  >
+                    {title}
+                  </button>
+                ))}
+              </div>
+              <button onClick={() => setShowSave(!showSave)} aria-pressed={showSave}>
+                <Save size={14} />
+                Save
+              </button>
+            </>
+          )}
+        </div>
+        {file ? (
+          <div className="labViewport">
+            <Code text={file.text} format={file.format} />
+          </div>
+        ) : (
+          <>
+            {showSave && (
+              <div className="labTools">
+                <input value={saveName} placeholder="Request name" onChange={(e) => setSaveName(e.target.value)} />
+                <button disabled={!url} onClick={saveToCollection}>
+                  Save to collection
+                </button>
+                <small>Stored on this device. Keep secrets in Auth.</small>
+              </div>
             )}
-            {reqTab === "env" && (
-              <div className="flow">
-                <p className="hint" style={{ margin: 0 }}>Use <code>{"{{VAR_NAME}}"}</code> in URL, params, headers, or body. Variables stay in memory until you leave this project.</p>
-                {kvEditor(
-                  envVars,
-                  setEnvVars,
-                  "VAR_NAME",
-                  "value",
+            <form onSubmit={sendRequest}>
+              <div className="labRequest">
+                <div
+                  className="methodPicker"
+                  onBlur={(e) => {
+                    if (!e.currentTarget.contains(e.relatedTarget)) setMethodOpen(false);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") setMethodOpen(false);
+                  }}
+                >
+                  <button
+                    type="button"
+                    aria-expanded={methodOpen}
+                    title={descriptions[method]}
+                    className="btn secondary"
+                    onClick={() => setMethodOpen(!methodOpen)}
+                  >
+                    <b data-method={method}>{method}</b> ▾
+                  </button>
+                  {methodOpen && (
+                    <div>
+                      {METHODS.map((m) => (
+                        <button
+                          type="button"
+                          key={m}
+                          aria-pressed={m === method}
+                          onClick={() => {
+                            setMethod(m);
+                            setMethodOpen(false);
+                          }}
+                        >
+                          <b data-method={m}>{m}</b>
+                          {descriptions[m]}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <input
+                  value={url}
+                  onChange={(e) => {
+                    setPathValues({});
+                    setUrl(e.target.value);
+                  }}
+                  placeholder="{{BASE_URL}}/api/health or https://..."
+                  required
+                  style={{ flex: 1, minWidth: 0, fontFamily: "monospace", padding: 12, borderRadius: 9 }}
+                  aria-label="Request URL"
+                />
+                {busy ? (
+                  <button
+                    key="cancel"
+                    type="button"
+                    className="btn secondary"
+                    onClick={(event) => {
+                      event.preventDefault();
+                      current.current?.abort();
+                    }}
+                  >
+                    Cancel
+                  </button>
+                ) : (
+                  <button key="submit" disabled={running} type="submit" className="btn small">
+                    <Play size={13} /> Send
+                  </button>
                 )}
               </div>
-            )}
-          </form>
-
-          <InlineReview key={history[0]?.id||"draft"} category="API" suggestion={reply ? "Explain HTTP "+reply.status+" and the assertion results. What should I check next?" : "How should I test this "+method+" request? Suggest useful assertions."}
-            evidence={{method:reply?.method||method,status:reply?.status,ms:reply?.ms,bytes:reply?.bytes,passed:assertResults.filter(a=>a.pass).length,checks:assertResults.length}}/>
-          {/* Response Viewer */}
-          {reply && (
-            <div className="surface pad flow">
-              <div className="row spread wrap gap">
-                <div className="row wrap gap mono">
-                  <span className={"statusPill " + (reply.status >= 200 && reply.status < 400 ? "ok" : "bad")}>
-                    HTTP {reply.status}
-                  </span>
-                  <span>{reply.ms} ms</span>
-                  <button type="button" className="btn secondary small" onClick={async()=>{try{await navigator.clipboard.writeText(reply.body||"");setCopied("Copied");}catch{setCopied("Copy unavailable");}}}>{copied||"Copy body"}</button>
-                  <span className="dim">{reply.omitted ? "Body omitted" : reply.limited ? "Preview truncated at 64 KiB" : reply.bytes + " B"}</span>
-                  <span className="dim">{reply.contentType}</span>
-                </div>
-                <div className="row wrap gap">
-                  {[["body", "Preview"], ["raw",reply.raw?"Base64":"Raw"], ["table","Table"], ["headers", "Headers"], ["assertions", `Assertions (${assertResults.filter((a) => a.pass).length}/${assertResults.length})`]].map(([id, label]) => (
-                    <button key={id} type="button" className={"pillBtn " + (resTab === id ? "active" : "")} onClick={() => setResTab(id)}>
-                      {label}
-                    </button>
-                  ))}
-                </div>
+              <div className="labTabs">
+                {[
+                  ["params", "Params", keys.length + params.filter((p) => p.key && p.enabled).length],
+                  ["auth", "Authorization", authType === "none" ? 0 : 1],
+                  ["headers", "Headers", headers.filter((h) => h.key && h.enabled).length],
+                  ["body", "Body", bodyText ? 1 : 0],
+                  ["assert", "Tests", assertions.length],
+                  ["scripts", "Scripts", script ? 1 : 0],
+                  ["env", "Variables", envVars.length],
+                  ["settings", "Settings", 0],
+                ].map(([id, label, count]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={expanded && reqTab === id}
+                    onClick={() => {
+                      setExpanded(reqTab !== id || !expanded);
+                      setReqTab(id);
+                    }}
+                  >
+                    {label}
+                    {!!count && <small>{count}</small>}
+                  </button>
+                ))}
               </div>
-              {resTab==="raw" && <pre className="response">{reply.raw||reply.body||"No body available"}</pre>}
-              {resTab==="table" && <DataTable body={reply.body}/>}
-              {resTab === "body" && (
-                <pre className="response" style={{ maxHeight: 360 }}>
-                  {(() => {
-                    try {
-                      return JSON.stringify(JSON.parse(reply.body || ""), null, 2);
-                    } catch {
-                      return reply.body || "(empty response)";
-                    }
-                  })()}
-                </pre>
-              )}
-              {resTab === "headers" && (
-                <pre className="response">{JSON.stringify(reply.headers || {}, null, 2)}</pre>
-              )}
-              {resTab === "assertions" && (
-                <div className="flow">
-                  {assertResults.map((ar, i) => (
-                    <div key={i} className="checkRow mono" style={{ fontSize: 12 }}>
-                      {ar.pass ? <CheckCircle2 size={14} className="green" /> : <XCircle size={14} className="orange" />}
-                      <strong>{ar.label}</strong>
-                      <span className="dim">observed: {ar.actual}</span>
+              {expanded && (
+                <div className="labEditor">
+                  {reqTab === "settings" && (
+                    <div className="labTools">
+                      <label>
+                        Timeout
+                        <select
+                          disabled={mode === "server"}
+                          value={mode === "server" ? 15 : timeoutSeconds}
+                          onChange={(e) => setTimeoutSeconds(Number(e.target.value))}
+                        >
+                          {[5, 15, 30, 60].map((n) => (
+                            <option value={n} key={n}>
+                              {n}s
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <small>
+                        {mode === "server"
+                          ? "Server transport · hosted APIs · redirects returned without following"
+                          : "Direct transport · CORS required · cookies and redirects disabled"}
+                      </small>
                     </div>
-                  ))}
+                  )}
+                  {reqTab === "scripts" && (
+                    <div className="flow">
+                      <small>
+                        Response checks · one instruction per line. These checks run locally after Send. JavaScript
+                        is disabled.
+                      </small>
+                      <textarea
+                        rows={4}
+                        aria-label="Response checks"
+                        maxLength={3000}
+                        placeholder={"status 200\nms_below 1500\nexists data.0.id\ncontains success"}
+                        value={script}
+                        onChange={(e) => setScript(e.target.value)}
+                      />
+                    </div>
+                  )}
+                  {reqTab === "params" &&
+                    keys.map((key) => (
+                      <label className="row gap" key={key}>
+                        {key}
+                        <input
+                          aria-label={"Path " + key}
+                          value={Object.hasOwn(pathValues, key) ? pathValues[key] : ""}
+                          placeholder="Path value"
+                          onChange={(e) => setPathValues({ ...pathValues, [key]: e.target.value })}
+                        />
+                      </label>
+                    ))}
+                  {reqTab === "params" && kvEditor(params, setParams, "param", "value")}
+                  {reqTab === "headers" && kvEditor(headers, setHeaders, "Header-Name", "value")}
+                  {reqTab === "auth" && (
+                    <div className="flow">
+                      <div className="row gap wrap">
+                        <KeyRound size={14} className="orange" />
+                        <select
+                          value={authType}
+                          onChange={(e) => setAuthType(e.target.value)}
+                          style={{ maxWidth: 160 }}
+                        >
+                          <option value="none">No Auth</option>
+                          <option value="bearer">Bearer Token</option>
+                          <option value="basic">Basic (user:pass)</option>
+                          <option value="apikey">API Key Header</option>
+                        </select>
+                        {authType === "apikey" && (
+                          <input
+                            value={authKeyName}
+                            onChange={(e) => setAuthKeyName(e.target.value)}
+                            placeholder="Header name"
+                            style={{ maxWidth: 160 }}
+                          />
+                        )}
+                        {authType !== "none" && (
+                          <input
+                            type="password"
+                            value={authToken}
+                            onChange={(e) => setAuthToken(e.target.value)}
+                            placeholder="Value (never saved to history/localStorage)"
+                          />
+                        )}
+                      </div>
+                    </div>
+                  )}
+                  {reqTab === "body" && (
+                    <div className="flow">
+                      <div className="row gap wrap">
+                        {Object.keys(bodyTypes).map((bt) => (
+                          <button
+                            key={bt}
+                            type="button"
+                            className={"pillBtn " + (bodyType === bt ? "active" : "")}
+                            onClick={() => setBodyType(bt)}
+                          >
+                            {bt.toUpperCase()}
+                          </button>
+                        ))}
+                      </div>
+                      <textarea
+                        aria-label="Request body"
+                        rows={6}
+                        className="mono"
+                        value={bodyText}
+                        onChange={(e) => setBodyText(e.target.value)}
+                      />
+                    </div>
+                  )}
+                  {reqTab === "assert" && (
+                    <div className="flow" style={{ gap: 6 }}>
+                      {assertions.map((a, idx) => (
+                        <div key={a.id} className="row gap">
+                          <select
+                            value={a.type}
+                            style={{ maxWidth: 200 }}
+                            onChange={(e) =>
+                              setAssertions(
+                                assertions.map((x, i) => (i === idx ? { ...x, type: e.target.value } : x)),
+                              )
+                            }
+                          >
+                            <option value="status_equals">Status equals</option>
+                            <option value="time_lt">Response time &lt; (ms)</option>
+                            <option value="body_contains">Body contains</option>
+                            <option value="json_exists">JSON path exists</option>
+                          </select>
+                          <input
+                            value={a.target}
+                            placeholder="Expected value / path"
+                            onChange={(e) =>
+                              setAssertions(
+                                assertions.map((x, i) => (i === idx ? { ...x, target: e.target.value } : x)),
+                              )
+                            }
+                          />
+                          <button
+                            type="button"
+                            className="icon"
+                            onClick={() => setAssertions(assertions.filter((_, i) => i !== idx))}
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
+                      ))}
+                      <button
+                        type="button"
+                        className="btn small secondary"
+                        style={{ width: "fit-content" }}
+                        onClick={() =>
+                          setAssertions([
+                            ...assertions,
+                            { id: crypto.randomUUID(), type: "body_contains", target: "" },
+                          ])
+                        }
+                      >
+                        <Plus size={12} /> Add Assertion
+                      </button>
+                    </div>
+                  )}
+                  {reqTab === "env" && (
+                    <div className="flow">
+                      <p className="hint" style={{ margin: 0 }}>
+                        Use <code>{"{{VAR_NAME}}"}</code> in URL, params, headers, or body. Variables stay in
+                        memory until you leave this project.
+                      </p>
+                      {kvEditor(envVars, setEnvVars, "VAR_NAME", "value")}
+                    </div>
+                  )}
                 </div>
               )}
-            </div>
-          )}
-
-
-        </div>
+            </form>
+            {reply ? (
+              <Response reply={reply} history={history} results={assertResults} notify={notify} />
+            ) : (
+              <div className="labBlank">
+                <strong>{busy ? "Waiting for response…" : "Response"}</strong>
+                <span>
+                  {busy ? "Cancel to stop waiting." : "Select an endpoint or enter a URL above, then press Send."}
+                </span>
+              </div>
+            )}
+            <footer className="labStatus">
+              <span>{mode === "browser" ? "Browser · CORS" : "WingOS server"}</span>
+              <span>{reply?.contentType || ""}</span>
+              <button
+                onClick={() => {
+                  setPane("History");
+                  setFilesOpen(true);
+                }}
+              >
+                <Clock size={13} />
+                {history.length} {history.length === 1 ? "request" : "requests"}
+              </button>
+            </footer>
+          </>
+        )}
       </div>
+      {review && (
+        <div className="labReview">
+          <InlineReview
+            category="API"
+            initiallyOpen
+            onClose={() => setReview(false)}
+            onPending={setReviewBusy}
+            onError={setError}
+            suggestion={
+              reply
+                ? "Explain HTTP " + reply.status + " and my test results. What should I check next?"
+                : "How should I test this " + method + " request?"
+            }
+            evidence={{
+              method: reply?.method || method,
+              status: reply?.status,
+              ms: reply?.ms,
+              bytes: reply?.bytes,
+              passed: assertResults.filter((a) => a.pass).length,
+              checks: assertResults.length,
+            }}
+          />
+        </div>
+      )}
+      <button
+        className="wingNextToggle no-print"
+        aria-expanded={review}
+        onClick={() => {
+          if (!reviewBusy) setReview(!review);
+        }}
+      >
+        ✧ AI review
+      </button>
+      {(busy || running || reading || reviewBusy || error || notice) && (
+        <div
+          role={error ? "alert" : "status"}
+          className={
+            "wingToast " +
+            (error ? "auditWarning" : busy || running || reading || reviewBusy ? "" : "auditSuccess")
+          }
+        >
+          {busy || running || reading || reviewBusy ? (
+            <Loader2 className="spin" size={16} />
+          ) : error ? (
+            <AlertCircle size={16} />
+          ) : (
+            <CheckCircle2 size={16} />
+          )}
+          <span>
+            {running
+              ? "Running collection · " + batch.length + "/" + queue.length
+              : reading
+                ? "Opening file…"
+                : busy
+                  ? "Sending " + method + "…"
+                  : reviewBusy
+                    ? "Reviewing response…"
+                    : error || notice}
+          </span>
+          {!(reading || running || busy || reviewBusy) && (
+            <button title="Dismiss" onClick={() => notify("")}>
+              <X size={14} />
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
-}
-
-function DataTable({body}) {
-  let value;
-  try {value=JSON.parse(body)} catch {return <small>Table needs complete JSON or BSON.</small>}
-  const rows=(Array.isArray(value)?value:[value]).slice(0,100).map(v=>v && typeof v==="object"?v:{value:v});
-  const keys=[...new Set(rows.flatMap(r=>Object.keys(r)))].slice(0,24);
-  if(!keys.length)return <small>No fields returned.</small>;
-  return <div style={{overflow:"auto",maxHeight:360}}><small>Up to 100 rows and 24 fields</small>
-    <table><thead><tr>{keys.map(k=><th key={k}>{k}</th>)}</tr></thead>
-    <tbody>{rows.map((r,i)=><tr key={i}>{keys.map(k=><td key={k}>{Object.hasOwn(r,k)?JSON.stringify(r[k]):"—"}</td>)}</tr>)}</tbody></table></div>
 }

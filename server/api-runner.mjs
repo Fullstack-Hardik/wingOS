@@ -69,7 +69,8 @@ export async function executeServerApiRequest({ url, method, headers = {}, body 
     const visible = Object.fromEntries(Object.entries(response.headers)
       .filter(([key]) => !/^(set-cookie2?|authorization|proxy-authorization)$/i.test(key))
       .map(([key, value]) => [key, String(value).slice(0, 400)]));
-    const omitted = !/text\/|bson|json|xml|javascript|svg/i.test(contentType) ||
+    const binary = contentType && !/text\/|json|xml|javascript|svg|yaml|markdown|urlencoded/i.test(contentType);
+    const omitted =
       (response.headers["content-encoding"] || "identity") !== "identity";
     let limited = false;
     const preview = Buffer.alloc(65536);
@@ -83,8 +84,8 @@ export async function executeServerApiRequest({ url, method, headers = {}, body 
     } finally { response.destroy(); }
     return { url: safe.href, method, status: response.statusCode, ms:Math.round(performance.now()-start), contentType,
       headers: visible, bytes: omitted ? null : used,
-      ...(/bson/i.test(contentType) && !omitted ? {encoding:"base64", body:preview.toString("base64",0,used)}
-        : {body:omitted ? "" : preview.toString("utf8",0,used)}), limited, omitted };
+      ...(binary && !omitted ? {encoding:"base64", body:preview.toString("base64",0,used)}
+        : {encoded:omitted ? "" : preview.toString("base64",0,used),body:omitted ? "" : preview.toString("utf8",0,used)}), limited, omitted };
   } catch {
     const timeout = deadline.aborted;
     throw Object.assign(Error(timeout ? "Target timed out." : "Target connection failed."), { status: timeout ? 504 : 502 });
