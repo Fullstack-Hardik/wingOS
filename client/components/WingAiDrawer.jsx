@@ -21,7 +21,7 @@ function restore(scope, section) {
 }
 const suggestions = {
   overview:"Summarize this project’s health, prioritize the most important measured issues, and recommend the next checks.",
-  devtools:"Review the latest browser capture. Explain failed network requests, console exceptions and likely source locations. Distinguish missing evidence.",
+  devtools:"Review the selected DevTools page. Separate HTTP samples from live Inspector events. Explain failed network requests, console exceptions and likely source locations. Distinguish missing evidence.",
   "api-testing":"Review the latest API response, failed assertions and candidate route. Explain the cause and how to verify a fix.",
   security:"Review the observed security headers, TLS and relevant source findings. Suggest safe fixes without weakening protections.",
   performance:"Explain the measured performance and SEO issues. Prioritize fixes with verification steps.",
@@ -88,7 +88,7 @@ export default function WingAiDrawer({open,onClose,project,scope,section,label,d
         projectKnowledge:{...knowledge,api:section==="api-testing"?details:undefined},
         includeSource:includeSource&&canReadSource,repoRevision:canReadSource?repoCode.commit:undefined,selectedSource,
         evidence:JSON.stringify({selectedFinding:safeFinding,
-          previous:messages.slice(-3).map(m=>({q:m.question.slice(0,200),a:m.answer.slice(0,300)}))}).slice(0,2000),
+          previous:messages.filter(m=>section!=="devtools"||m.revision===revision).slice(-3).map(m=>({q:m.question.slice(0,200),a:m.answer.slice(0,300)}))}).slice(0,2000),
       },"POST",request.signal);
       if(!result.output)throw Error("No answer returned.");
       const entry={question,answer:result.output,at:Date.now(),revision,model:result.model,sourceReads:result.sourceReads||[]};
@@ -119,7 +119,7 @@ export default function WingAiDrawer({open,onClose,project,scope,section,label,d
         <button type="button" className="btn small secondary" aria-pressed={autoSync} onClick={onToggleSync}>Auto sync {autoSync?"on":"off"}</button></div>
       <div className="projectAiContextGrid">
         <div><small>HTTP</small><b>{knowledge.http?.status||"Not measured"}</b><small title={labelTime(knowledge.http?.at)}>{knowledge.http?.at?new Date(knowledge.http.at).toLocaleTimeString():"Awaiting check"}</small></div>
-        <div><small>Browser</small><b>{knowledge.browser?knowledge.browser.requests+" requests":"Not captured"}</b><small>{knowledge.browser?.at?new Date(knowledge.browser.at).toLocaleTimeString():"Run capture"}</small></div>
+        <div><small>Browser</small><b>{knowledge.browser?knowledge.browser.requests+" requests":"Not captured"}</b><small>{knowledge.browser?.at?new Date(knowledge.browser.at).toLocaleTimeString():section==="devtools"?"Connect Inspector":"No live data"}</small></div>
         <div><small>Source</small><b>{knowledge.source?knowledge.source.filesRead+" / "+(knowledge.source.filesEligible??"?"):"Not indexed"}</b><small>{knowledge.source?.truncated?"Partial coverage":"Files read"}</small></div>
       </div>
       {refreshStatus.state==="unavailable" && <small role="status" className="orange">Refresh unavailable; last recorded evidence retained.</small>}

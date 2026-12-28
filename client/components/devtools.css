@@ -1,0 +1,33 @@
+.wingDT{min-width:0;overflow-wrap:anywhere}
+.wingDT .auditPanel{min-width:0;padding:16px}
+.wingDT .overviewActions h1,.wingDT .dtLine strong{margin-right:auto}
+.wingDT .dtLine,.wingDT nav{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.wingDT .dtLine{margin:8px 0 14px}
+.wingDT input,.wingDT select{background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:9px;color:var(--ink);font:12px var(--mono,monospace);min-width:0}
+.wingDT input{flex:1 1 150px}
+.wingDT iframe{display:block;width:100%;height:clamp(300px,48vh,660px);margin:12px auto;background:white;border:1px solid var(--line);border-radius:8px;resize:vertical}
+.wingDT nav{flex-wrap:nowrap;overflow:auto;border-bottom:1px solid var(--line);margin-bottom:16px}
+.wingDT nav button,.wingDT .dtTree button{padding:10px 6px;color:var(--dim);background:none;border:0;border-bottom:2px solid transparent;font-size:13px;cursor:pointer}
+.wingDT nav button[aria-pressed=true],.wingDT nav button:hover,.wingDT .dtTree button:hover,.wingDT .dtTree button[aria-current]{color:var(--copper);border-color:currentColor}
+.wingDT .techStatRow{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.wingDT .techMiniStat{cursor:pointer;text-align:left;color:var(--ink);min-width:0}
+.wingDT .tbCardTop{justify-content:flex-start;gap:10px}
+.wingDT .dtScroll,.wingDT .dtBars,.wingDT .dtTree{max-height:440px;overflow:auto}
+.wingDT table{width:100%;min-width:730px;border-collapse:collapse;text-align:left}
+.wingDT td,.wingDT th,.wingDT .dtEntry{font:12px/1.6 var(--mono,monospace);border-bottom:1px solid var(--line);padding:9px;text-align:left}
+.wingDT .dtEntry{display:block}
+.wingDT td:first-child{max-width:260px}
+.wingDT th:last-child{width:21%}
+.wingDT th{position:sticky;top:0;background:var(--bg);z-index:1}
+.wingDT summary{cursor:pointer;font-size:12px}
+.wingDT .dtSetup,.wingDT small,.wingDT p,.wingDT th{color:var(--dim)}
+.wingDT .dtSetup code{display:block;margin-top:10px;user-select:all}
+.wingDT .dtBars>div{display:grid;grid-template-columns:110px 1fr 66px;align-items:center;gap:12px;padding:6px 0;font-size:12px}
+.wingDT .dtBars,.wingDT .dtTree{margin:12px 0 22px}
+.wingDT i{display:block;background:color-mix(in srgb,var(--dim) 12%,transparent);height:7px;border-radius:5px;overflow:hidden}
+.wingDT i b{display:block;height:100%;min-width:2px;border-radius:inherit;background:var(--copper)}
+.wingDT tr:nth-child(even) i b,.wingDT .dtBars>div:nth-child(even) i b{background:#638be0}
+.wingDT .dtTree button{display:block;text-align:left;border-left:1px solid var(--line);padding:7px 12px}
+.wingDT .dtTree button:before{content:"└─ ";color:var(--dim)}
+.wingDT .dtGreen{color:#239868}.wingDT .dtRed{color:#e05050}.wingDT .dtAmber{color:#cf901d}
+@media(max-width:760px){.wingDT .techStatRow{grid-template-columns:repeat(2,minmax(0,1fr))}.wingDT .auditPanel{padding:10px}.wingDT .overviewActions{flex-wrap:wrap}.wingDT .dtLine{gap:7px}}

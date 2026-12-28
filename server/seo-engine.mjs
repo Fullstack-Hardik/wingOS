@@ -294,7 +294,7 @@ function extractFontsFromHtml($, pageUrl) {
   return [...fonts.values()];
 }
 
-function parseSinglePageContent(html, pageUrl, status) {
+export function parseSinglePageContent(html, pageUrl, status) {
   const $ = cheerio.load(html || "");
   const u = new URL(pageUrl);
   const title = $("title").first().text().trim();
@@ -332,18 +332,22 @@ function parseSinglePageContent(html, pageUrl, status) {
 
   const fonts = extractFontsFromHtml($, pageUrl);
 
-  const tagCounts = {
-    h1: headingCounts.h1,
-    h2: headingCounts.h2,
-    h3: headingCounts.h3,
-    p: $("p").length,
-    a: $("a[href]").length,
-    img: $("img").length,
-    form: $("form").length,
-    button: $("button").length,
-    video: $("video").length,
-    svg: $("svg").length,
-  };
+  const tagCounts = Object.create(null);
+  const elements = [], assets = [];
+  $("*").each((_, el) => {
+    const tag = el.tagName;
+    tagCounts[tag] = (tagCounts[tag] || 0) + 1;
+    if (elements.length < 200) elements.push({ tag, depth: Math.min($(el).parents().length, 18) });
+    if (assets.length >= 160 || !["script","link","img","audio","video","source"].includes(tag)) return;
+    if (tag === "link" && !/stylesheet|preload|icon|manifest/i.test($(el).attr("rel") || "")) return;
+    const raw = $(el).attr(tag === "link" ? "href" : "src");
+    if (!raw) return;
+    try {
+      const src = new URL(raw, pageUrl);
+      if (/^https?:$/.test(src.protocol) && !src.username && !src.password)
+        assets.push({ tag, url: (src.origin + src.pathname).slice(0, 900) });
+    } catch {}
+  });
 
   // Clone and strip non-content chrome to extract real body text preview
   const $body = cheerio.load(html || "");
@@ -380,17 +384,19 @@ function parseSinglePageContent(html, pageUrl, status) {
     wordCount,
     headingCounts,
     headings,
-    tagCounts,
+    tagCounts, elements, assets,
     fonts,
     images,
     excerpt: paragraphs,
-    discoveredLinks: [...internalLinks],
+    discoveredLinks: [...internalLinks].slice(0, 200),
   };
 }
 
-export async function analyzeSiteContent(rawUrl) {
+export async function analyzeSiteContent(rawUrl, { single = false } = {}) {
+  const start = performance.now();
   const safe = await validateOutboundUrl(rawUrl, { allowLoopback: local });
   const home = await safeFetchText(safe.href, 262144, 9000);
+  const documentMs = Math.round(performance.now() - start);
   if (home.status < 200 || home.status >= 300) {
     throw Error(`Target returned HTTP ${home.status}.`);
   }
@@ -401,7 +407,7 @@ export async function analyzeSiteContent(rawUrl) {
   const origin = new URL(home.url).origin;
   const homeParsed = parseSinglePageContent(home.text, home.url, home.status);
   const visited = new Set([home.url.replace(/\/+$/, "")]);
-  const toCrawl = homeParsed.discoveredLinks
+  const toCrawl = single ? [] : homeParsed.discoveredLinks
     .filter((l) => !visited.has(l.replace(/\/+$/, "")))
     .slice(0, 7);
 
@@ -441,7 +447,14 @@ export async function analyzeSiteContent(rawUrl) {
     origin,
     scannedAt: Date.now(),
     totalPages: pages.length,
-    pages: pages.map(({ discoveredLinks, ...rest }) => rest),
+    documentMs,
+    policy: {
+      frameOptions: home.headers.get("x-frame-options"),
+      ancestors: home.headers.get("content-security-policy")?.match(/(?:^|;)\s*frame-ancestors\s+([^;]+)/i)?.[1] || null,
+      hsts: !!home.headers.get("strict-transport-security"),
+      csp: !!home.headers.get("content-security-policy"),
+    },
+    pages,
     allFonts: [...fontMap.values()],
     allImages: [...imgMap.values()],
   };

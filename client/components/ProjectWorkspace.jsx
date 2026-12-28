@@ -60,7 +60,7 @@ import WingAiDrawer, { WingAiIcon } from "./WingAiDrawer";
 import ApiTestingWorkspace from "../features/api-testing/ApiTestingWorkspace";
 import SourceReview from "./SourceReview";
 import MetricInfo from "./MetricInfo";
-import { api, auditJob, analysisJob, pendingJob, trackJob } from "../lib/api.mjs";
+import { api, auditJob, pendingJob, trackJob } from "../lib/api.mjs";
 import { insights, eventRow, requestRow, readReport } from "../lib/inspect.mjs";
 import { computeAudits } from "../lib/outcomes.mjs";
 import { buildCentralFindings } from "../lib/findings.mjs";
@@ -68,7 +68,7 @@ import { buildCategorizedRecommendations, RECOMMENDATION_CATEGORIES } from "../l
 import { downloadProjectPdf } from "../lib/project-pdf.mjs";
 import { fromFolder } from "../lib/source.mjs";
 import { AuditMetrics, TechnologyInventory } from "./AuditDashboard";
-import WebPreviewPage from "./WebPreviewPage";
+import DevToolsPage from "./DevToolsPage";
 import { toNetworkRows } from "../lib/network-evidence.mjs";
 
 const CodeViewer = dynamic(() => import("./CodeViewer"), {
@@ -89,7 +89,7 @@ const SeverityChart = dynamic(() => import("./charts/AnalyticsCharts").then((m) 
 // Exact 9 primary workspace sections organized into collapsible sidebar groups
 export const PROJECT_SECTIONS = [
   { id: "overview", label: "Overview", icon: LayoutGrid, group: "Inspect" },
-  { id: "devtools", label: "WebPreview & DevTools", icon: TerminalSquare, group: "Inspect" },
+  { id: "devtools", label: "DevTools", icon: TerminalSquare, group: "Inspect" },
   { id: "api-testing", label: "API Testing", icon: Send, group: "Inspect" },
   { id: "performance", label: "Metrics & SEO", icon: Gauge, group: "Inspect" },
   { id: "security", label: "Security", icon: ShieldCheck, group: "Analyze" },
@@ -320,7 +320,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
     if (section !== "monitoring-sdk" || !monitorIntervalSec || !project.url || project.localOnly) return;
     let checking = false;
     const id = setInterval(() => {
-      if (document.hidden || checking || capturePending.current) return;
+      if (document.hidden || checking) return;
       checking = true;
       api(`projects/${project.id}/monitors/check`, {})
         .then((res) => { if (res.sample) setMonitors((prev) => [res.sample, ...prev].slice(0,60)); })
@@ -385,47 +385,8 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
 
   // Actions
   const logCapture = text=>setActivity(prev=>[{at:Date.now(),text:"Network · "+text},...prev].slice(0,20));
-  const capturePending = useRef(false);
-  const runLiveBrowserCapture = async ({ device = "desktop", throttle = "none", disableCache = false, preserve = false, targetUrl = project.url, capturePreview = true } = {}) => {
-    if (busy || capturePending.current) return;
-    capturePending.current = true;
-    try {
-      await runTask("Capturing live CDP telemetry", "Opening browser worker & capturing CDP data", async () => {
-        if (!sameProjectOrigin(project.url, targetUrl)) throw Error("Choose a page on the connected project origin.");
-        let result;
-        try {
-          result = await analysisJob("deep", targetUrl, {
-          projectId: project.localOnly ? undefined : project.id,
-          projectRoot: project.url,
-          capturePreview,
-          device,
-          throttle,
-          disableCache,
-          scroll:true,
-        });
-        } catch (failure) {
-          logCapture("Capture failed · "+device+" · "+throttle);
-          if (!/Chromium|Browser capture|browser worker|playwright|executable|browser launch/i.test(failure.message) || /busy/i.test(failure.message)) throw failure;
-          const scan = await analysisJob("network",targetUrl,{projectId:project.localOnly?undefined:project.id,projectRoot:project.url});
-          if(!preserve){setDeep(null);setEvents([])}
-          logCapture("HTTP fallback · "+device+" browser unavailable");
-          setNetworkScan(scan);
-          setError(failure.message+" Showing separate HTTP resource checks only.");
-          return;
-        }
-        if (!preserve) setNetworkScan(null);
-        const group="browser-"+result.observedAt;
-        const current=(result.network||[]).map(r=>({...r,id:group+":"+r.id,timingGroup:group}));
-        setDeep(prev=>({...result,network:preserve?[...(prev?.network||[]),...current].slice(-600):current}));
-        setEvents((prev) => (preserve ? [...prev, ...(result.console || [])].slice(-300) : result.console || []));
-        logCapture(device+" · "+throttle+" · "+current.length+" requests · "+(result.console?.length||0)+" console events"+(result.warning?" · partial":""));
-        setNotice(result.warning || `Captured ${result.network.length} requests and ${result.console.length} console events (${device}, ${throttle}).`);
-      });
-    } finally {
-      capturePending.current = false;
-    }
-  };
-
+  const [inspection, setInspection] = useState(null);
+  const inspecting = section === "devtools" || section === "web-preview";
   const [device, setDevice] = useState("desktop");
   const updateStage = stage => setLifecycle({ status: "RUNNING", stage });
   useEffect(() => {
@@ -535,7 +496,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
       {title:"HTTP total",val:value(fullMs),unit:fullMs!=null?"ms":"",sub:"Response + HTML download",target:"performance",tone:fullMs==null?"neutral":"neutral"},
       {title:"TLS certificate",val:sslInfo?sslInfo.applicable===false?"N/A":sslInfo.error?"Unavailable":sslInfo.valid?"Valid":"Review":"Not run",sub:sslInfo?.daysRemaining!=null?sslInfo.daysRemaining+" days remaining":"TLS certificate check",target:"security",tone:sslInfo?sslInfo.applicable===false?"neutral":sslInfo.valid?"good":"warn":"neutral"},
       {title:"Observed requests",val:devNetwork.length?String(devNetwork.length):"Not run",sub:deep?"Browser + HTTP/API/HAR evidence":"HTTP/API/HAR evidence",target:"devtools",tone:"neutral"},
-      {title:"Console errors",val:value(errCount,"Not captured"),sub:deep?"Browser capture":events.length?"Imported/manual log":"Import logs or optional capture",target:"devtools",tone:errCount==null?"neutral":errCount===0?"good":"bad"},
+      {title:"Console errors",val:value(errCount,"Not captured"),sub:deep?"Browser capture":events.length?"Imported/manual log":"Connect the Inspector in DevTools",target:"devtools",tone:errCount==null?"neutral":errCount===0?"good":"bad"},
       {title:"Accessibility issues",val:value(a11y,"Not measured"),sub:deep?.accessibility?.available?"axe-core rules":"Optional axe-core browser audit",target:"devtools",tone:a11y==null?"neutral":a11y===0?"good":"warn"},
     ];
   }, [monitors,page,deep,seo,sslInfo,devNetwork.length,events]);
@@ -670,28 +631,9 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
   const filteredReports = savedReports.filter((r) => (reportFilterCat === "All" || r.label.toLowerCase().includes(reportFilterCat.toLowerCase())) && (!reportSearch.trim() || r.label.toLowerCase().includes(reportSearch.trim().toLowerCase())));
   const allRecItems = useMemo(() => (recCat === "All" ? Object.entries(categorizedRecs).flatMap(([cat, items]) => items.map((it) => ({ ...it, bucket: cat }))) : (categorizedRecs[recCat] || []).map((it) => ({ ...it, bucket: recCat }))), [categorizedRecs, recCat]);
 
-  const reviewItems = useMemo(()=>{
-    const items=[...findings];
-    if(section==="devtools" && deep?.network?.length){
-      const rows=deep.network;
-      const failed=rows.filter(r=>r.failed || r.status>=400).length;
-      const measured=rows.filter(r=>Number.isFinite(r.durationMs));
-      const evidence=JSON.stringify({requests:rows.length,failed,partial:!!deep.partial,omitted:deep.dropped,
-        maxMs:measured.length?Math.max(...measured.map(r=>r.durationMs)):null,consoleEvents:deep.console?.length});
-      items.unshift({id:"capture-"+deep.observedAt,category:"Network",severity:"info",title:"Review captured requests",evidence,
-        repairPrompt:"Summarize these browser counts. Separate direct evidence from assumptions. Suggest one verification step without inventing URLs, timings or causes."});
-    }
-    if(["source-mindmap","security"].includes(section) && code.files){
-      const evidence=JSON.stringify({files:code.files,eligible:code.available,routes:code.routes?.length,
-        middleware:code.middleware?.slice(0,15).map(m=>m.name),imports:code.imports?.length,packages:code.packages?.slice(0,20).map(p=>p.name)});
-      items.unshift({id:"source-"+(code.commit||code.files),category:section==="security"?"Security":"Source code",severity:"info",title:"Explain this repository",evidence,
-        repairPrompt:"Explain the observed dependencies and middleware, their likely responsibilities and how to verify them. Do not infer execution order, security guarantees or unseen files."});
-    }
-    return items;
-  },[section,findings,deep,code]);
   const cmdActions = [
     ...(project.url ? [{ id: "full", label: "Run website analysis", icon: Gauge, run: runFullAudit }] : []),
-    ...(project.url ? [{ id: "cdp", label: "Capture Website DevTools (CDP)", icon: TerminalSquare, run: () => runLiveBrowserCapture() }] : []),
+    ...(project.url ? [{ id: "inspect", label: "Open DevTools", icon: TerminalSquare, run: () => setSection("devtools") }] : []),
     { id: "wing-ai", label: "Open Wing AI Repair Assistant", icon: WingAiIcon, run: () => {setAiDetails({});setWingAiOpen(true)} },
     { id: "pdf", label: "Export PDF Report", icon: FileDown, run: exportPdf },
   ];
@@ -772,7 +714,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
         <SlidingNavRail
           items={PROJECT_SECTIONS.map((item) => ({
             ...item,
-            badge: item.id === "devtools" ? consoleErrBadge : 0,
+            badge: item.id === "devtools" && inspecting ? inspection?.knowledge?.browser?.errors || 0 : 0,
           }))}
           activeId={section}
           onSelect={setSection}
@@ -945,19 +887,9 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
             </div>
           )}
 
-          {/* Browser workbench: one real capture feeds viewport + original DevTools panels. */}
-          {(section === "devtools" || section === "web-preview") && (
-            <WebPreviewPage key={scope} project={project} page={page} code={code}
-              captureBusy={Boolean(busy)} onCapture={runLiveBrowserCapture} onContentAudit={setContentAudit}
-              inspector={{
-                deep,page,sslInfo,network:devNetwork,events,busy:Boolean(busy),networkScan,
-                logs:activity.filter(a=>a.text?.startsWith("Network ·")),
-                onClearConsole:()=>{setEvents([]);setDeep(d=>d?{...d,console:[]}:d)},
-                onClearNetwork:()=>{logCapture("Cleared requests");setNetwork([]);setNetworkScan(null);setHiddenHttpEvidence(page?.observedAt||null);setDeep(d=>d?{...d,network:[]}:d)},
-                onImportHar:()=>harRef.current?.click(),
-                onAddManualConsole:txt=>setEvents(prev=>[...prev,...txt.split("\n").filter(s=>s.trim()).map(message=>({...eventRow({message,kind:/error|exception|failed/i.test(message)?"error":/warn/i.test(message)?"warn":"log"}),source:"manual",timestamp:Date.now()}))].slice(-300)),
-              }}/>
-          )}
+          {inspecting && <DevToolsPage key={scope} project={project} code={code}
+            onInspection={setInspection} onSource={openFileInEditor} />}
+
 
           {/* 3. API TESTING */}
           {section === "api-testing" && (
@@ -992,10 +924,10 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
                   <div className="auditPanelHead wrap gap">
                     <div>
                       <h3>Image &amp; Media Asset Summary</h3>
-                      <p>Counts and transfer details only. Open <strong>WebPreview</strong> to browse thumbnails, routes, and download assets.</p>
+                      <p>Counts and transfer details only. Open <strong>DevTools</strong> to inspect media and routes.</p>
                     </div>
                     <button type="button" className="btn small secondary" onClick={() => setSection("devtools")}>
-                      <MonitorSmartphone size={14} /> Open WebPreview
+                      <MonitorSmartphone size={14} /> Open DevTools
                     </button>
                   </div>
                   <div className="seoContentKpis">
@@ -1370,7 +1302,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
           const parsed = readReport(await f.text());
           setNetwork((n) => [...n, ...parsed.network.map((x) => ({ ...x, source: parsed.source }))].slice(-500));
           setEvents((ev) => [...ev, ...parsed.events].slice(-300));
-          setSection("devtools");
+          setSection("overview");
           logCapture("Imported HAR · "+parsed.network.length+" requests");
           setNotice(`Imported ${parsed.network.length} request records.`);
         });
@@ -1383,7 +1315,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
           onClose={() => setWingAiOpen(false)}
           project={project} scope={scope} section={section}
           label={PROJECT_SECTIONS.find(item=>item.id===section)?.label || section}
-          details={aiDetails} findings={findings} knowledge={knowledge}
+          details={aiDetails} findings={inspecting ? inspection?.findings || [] : findings} knowledge={inspecting ? inspection?.knowledge || {} : knowledge}
           refreshStatus={refreshStatus} autoSync={autoSync} onToggleSync={()=>setAutoSync(prev=>{try{localStorage.setItem("auto:"+scope,prev?"off":"on")}catch{}return !prev})}
           activeFile={activeFile} highlightLines={highlightLines}
           repoCode={code} linked={linked}

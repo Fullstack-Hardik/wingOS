@@ -884,7 +884,7 @@ const server = createServer(async (req, res) => {
     if (path === "seo/content-audit" && method === "POST") {
       if (!(await allow("seo-content", owner, 12))) return many();
       try {
-        return sendJson(res, await analyzeSiteContent(target(body?.url)));
+        return sendJson(res, await analyzeSiteContent(target(body?.url), { single: body?.single === true }));
       } catch (e) {
         return fail(e.message || "SEO content audit failed.", 400);
       }
