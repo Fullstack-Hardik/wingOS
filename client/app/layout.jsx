@@ -3,6 +3,8 @@ import "@fontsource-variable/geist-mono/index.css";
 import "@fontsource/instrument-serif/latin-italic.css";
 import "./globals.css";
 import "./workspace-controls.css";
+import "./ai-agent-response.css";
+import "./shell-polish.css";
 import { ThemeProvider } from "../components/ThemeProvider";
 
 export const dynamic = "force-dynamic";

@@ -39,6 +39,7 @@ import {
   Check,
 } from "lucide-react";
 import { Brand } from "../../components/Brand";
+import GithubCommitPill from "../../components/GithubCommitPill";
 import { useTheme } from "../../components/ThemeProvider";
 import CommandPalette from "../../components/CommandPalette";
 import { SlidingNavRail } from "../../components/ui/SlidingNavRail";
@@ -644,6 +645,7 @@ export default function WorkspaceHubPage() {
           ]}
         />
         <div className="row gap push">
+          <GithubCommitPill compact className="wideOnly" />
           {aiHealth && (
             <StatusDot
               state={

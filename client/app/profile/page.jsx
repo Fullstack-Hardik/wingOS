@@ -23,6 +23,7 @@ import {
   Globe,
 } from "lucide-react";
 import { Brand } from "../../components/Brand";
+import GithubCommitPill from "../../components/GithubCommitPill";
 import { useTheme } from "../../components/ThemeProvider";
 import {
   ActivityFeed,
@@ -94,6 +95,7 @@ export default function ProfilePage() {
           ]}
         />
         <div className="row gap push">
+          <GithubCommitPill compact className="wideOnly" />
           <button type="button" className="icon" onClick={toggleTheme} aria-label="Toggle theme">
             {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
           </button>

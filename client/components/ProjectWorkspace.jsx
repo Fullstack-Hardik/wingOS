@@ -57,6 +57,7 @@ import CommandPalette from "./CommandPalette";
 import DataTable from "./DataTable";
 import ProjectConnectionView from "./ProjectConnectionView";
 import WingAiDrawer, { WingAiIcon } from "./WingAiDrawer";
+import GithubCommitPill from "./GithubCommitPill";
 import ApiTestingWorkspace from "../features/api-testing/ApiTestingWorkspace";
 import SourceReview from "./SourceReview";
 import MetricInfo from "./MetricInfo";
@@ -693,7 +694,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
         </div>
         {section==="api-testing"&&<div id="labHeader"/>}
         <div className="row gap push">
-
+          <GithubCommitPill compact className="wideOnly" />
           <button type="button" className="cmdTrigger" onClick={() => setCmdOpen(true)} aria-label="Command palette">
             <Command size={13} /><kbd>⌘K</kbd>
           </button>

@@ -27,6 +27,7 @@ import {
   fetchGitHubBranches,
   fetchGitHubTreeAll,
   fetchGitHubFileContent,
+  getLatestCommit,
   askGroqDualAgent,
   askAiPlanner,
   askAiExecutor,
@@ -311,6 +312,12 @@ const server = createServer(async (req, res) => {
     return sendJson(res, { ...(await getBrowserEngineStatus()), workerQueue: getInspectionQueueStatus() });
   }
 
+  // Public latest GitHub commit metadata for top navbar badge
+  if (path === "meta/latest-commit" && method === "GET") {
+    const commit = await getLatestCommit();
+    return sendJson(res, commit, 200, { "Cache-Control": "public, max-age=120" });
+  }
+
   // Lightweight Authorized Monitoring SDK
   if (path === "sdk/wingos-sdk.js" && method === "GET") {
     const fresh = req.headers["if-none-match"] === sdkTag;
@@ -542,6 +549,16 @@ const server = createServer(async (req, res) => {
         const evidence = String(body?.evidence || "").slice(0, 2000);
         const targetRef = scrub(body?.target || "").slice(0, 300);
         const isShortQa = body?.mode === "short-qa";
+        const speedMode = ["fast", "balanced", "deep"].includes(body?.speedMode)
+          ? body.speedMode
+          : isShortQa
+            ? "fast"
+            : "balanced";
+        const modeModelMap = {
+          fast: "openai/gpt-oss-20b",
+          balanced: process.env.GROQ_WRITER_MODEL?.trim() || "qwen/qwen3.8-27b",
+          deep: process.env.GROQ_PLANNER_MODEL?.trim() || "openai/gpt-oss-120b",
+        };
         const sourceContext = body?.mode === "project-chat" ? [] : Array.isArray(body?.sourceContext) ? body.sourceContext.slice(0, 10) : [];
         if (body?.mode !== "project-chat" && body?.activeFile?.path && body?.activeFile?.content) {
           sourceContext.unshift({
@@ -556,7 +573,7 @@ const server = createServer(async (req, res) => {
             summary: JSON.stringify(body.repoContext).slice(0, 4500),
           });
         }
-        const cacheKey = createHash("sha256").update(JSON.stringify([owner, body])).digest("hex");
+        const cacheKey = createHash("sha256").update(JSON.stringify([owner, body, speedMode])).digest("hex");
         const cached = repairCache.get(cacheKey);
         if (cached && Date.now() - cached.generatedAt < 300000) return sendJson(res, { ...cached, cached: true });
         const knowledge = boundedKnowledge(body?.projectKnowledge);
@@ -577,22 +594,32 @@ const server = createServer(async (req, res) => {
             sourceContext.splice(knowledge ? 1 : 0, 0, ...sourceReads.map(file => ({type:"verified-repository-excerpt", ...file})));
           }
         }
-        // Skip internal planner for quick inline repository/file Q&A for faster, shorter replies
+        const reqT0 = performance.now();
         const workspaceReview = body?.mode === "workspace-review" || body?.mode === "project-chat";
-        const internalPlan = workspaceReview ? {plan:"Review current checkpoints. Separate missing evidence from failures."} : category==="API" ? {plan:"Use the supplied HTTP measurements and check results."} : isShortQa
-          ? { plan: "Answer concisely in 3-6 short lines using only the provided repository summary and open file code. Reply in the same language as the question." }
+        const runPlanner = speedMode === "deep" && !isShortQa;
+        const internalPlan = !runPlanner
+          ? workspaceReview
+            ? { plan: "Review current checkpoints. Separate missing evidence from failures.", model: "", durationMs: 0 }
+            : category === "API"
+              ? { plan: "Use the supplied HTTP measurements and check results.", model: "", durationMs: 0 }
+              : isShortQa
+                ? { plan: "Answer concisely in 3-6 short lines using only the provided repository summary and open file code. Reply in the same language as the question.", model: "", durationMs: 0 }
+                : { plan: "Fast direct review using supplied evidence only.", model: "", durationMs: 0 }
           : await askAiPlanner({
               project: body?.project || { name: "WingOS Project" },
               telemetrySummary: { category, targetRef, evidence },
               findings: [],
               missingInfo: [],
-            }).catch(() => ({ plan: "" }));
-        // Actionable executor response returned to user
+              modelOverride: "openai/gpt-oss-120b",
+            }).catch(() => ({ plan: "", model: "", durationMs: 0 }));
+
         const exec = await askAiExecutor({
-          workspaceReview, apiReview:category==="API",
+          workspaceReview,
+          apiReview: category === "API",
           project: body?.project || { name: "WingOS Project" },
           plan: internalPlan.plan || "",
           sourceContext,
+          modelOverride: modeModelMap[speedMode],
           findings: isShortQa
             ? []
             : [
@@ -605,13 +632,53 @@ const server = createServer(async (req, res) => {
               ],
           question: promptText || `Fix this ${category} issue at ${targetRef}. Return concrete changes and acceptance tests.`,
         });
+        const totalDurationMs = Math.round(performance.now() - reqT0);
+
+        const trace = [];
+        if (internalPlan.plan && runPlanner) {
+          trace.push({
+            id: "plan",
+            type: "reasoning",
+            sentences: internalPlan.plan.split(/\n+/).map((s) => s.trim()).filter(Boolean).slice(0, 6),
+            durationSeconds: Math.max(0.2, Math.round((internalPlan.durationMs || 400) / 100) / 10),
+          });
+        }
+        trace.push({
+          id: "ctx",
+          type: "tool",
+          toolName: body?.activeFile?.path ? "read_file" : "search",
+          primary: body?.activeFile?.path ? "Read" : "Inspect",
+          args: body?.activeFile?.path
+            ? { path: String(body.activeFile.path).slice(0, 120) }
+            : { pattern: `${category} evidence` },
+          secondary: targetRef || `${category} telemetry`,
+          details: [
+            { text: `Category: ${category} · Mode: ${speedMode}`, tone: "ctx" },
+            { text: `Evidence size: ${evidence.length} chars${sourceContext.length ? ` · ${sourceContext.length} source ctx` : ""}`, tone: "muted" },
+          ],
+        });
+        trace.push({
+          id: "exec",
+          type: "tool",
+          toolName: "agent",
+          primary: "Generate",
+          secondary: `${exec.model}${exec.fallbackUsed ? " (fallback)" : ""} · ${exec.durationMs || totalDurationMs}ms`,
+          status: "completed",
+        });
+
         const answer = {
           category,
           output: exec.answer,
           model: exec.model,
-          fallbackUsed: exec.fallbackUsed,
           knowledgeRevision: knowledge?.revision || null,
           sourceReads: sourceReads.map(({path,ref,startLine,endLine}) => ({path,ref,startLine,endLine})),
+          plannerModel: internalPlan.model || "",
+          speedMode,
+          durationMs: totalDurationMs,
+          plannerDurationMs: internalPlan.durationMs || 0,
+          executorDurationMs: exec.durationMs || totalDurationMs,
+          fallbackUsed: Boolean(exec.fallbackUsed || internalPlan.fallbackUsed),
+          trace,
           generatedAt: Date.now(),
         };
         if (repairCache.size >= 64) repairCache.delete(repairCache.keys().next().value);

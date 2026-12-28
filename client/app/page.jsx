@@ -17,6 +17,7 @@ import {
   Moon,
 } from "lucide-react";
 import { Brand, Backdrop } from "../components/Brand";
+import GithubCommitPill from "../components/GithubCommitPill";
 import { useTheme } from "../components/ThemeProvider";
 import { Spotlight } from "../components/Spotlight";
 import {
@@ -112,6 +113,7 @@ export default function HomePage() {
           <a onClick={() => setMenu(false)} href="/browser">Browser</a>
         </nav>
         <div className="row actions">
+          <GithubCommitPill compact className="wide" />
           <button
             type="button"
             className="icon"

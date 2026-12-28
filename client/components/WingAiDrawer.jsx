@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { X, Copy, Plus, Send, Loader2, History, FileCode2, RefreshCw, Sparkles, ChevronDown, ChevronRight } from "lucide-react";
-import SafeMarkdown from "../features/api-testing/SafeMarkdown";
+import { X, Copy, Check, Plus, Send, History, FileCode2, RefreshCw, Sparkles, ChevronDown, ChevronRight } from "lucide-react";
+import { AgentWorkflow, AiSpeedToggle, Markdown, PixelDotsLoader } from "./ui/ai-agent-response";
 import { api } from "../lib/api.mjs";
 
 export function WingAiIcon({ size = 18 }) {
@@ -35,6 +35,8 @@ export default function WingAiDrawer({open,onClose,project,scope,section,label,d
   const [threads,setThreads]=useState(()=>restore(scope,section));
   const [threadId,setThreadId]=useState(()=>threads[0]?.id);
   const [draft,setDraft]=useState("");
+  const [speedMode,setSpeedMode]=useState("fast");
+  const [copiedIdx,setCopiedIdx]=useState(-1);
   const [historyOpen,setHistoryOpen]=useState(false);
   const [findingsOpen,setFindingsOpen]=useState(true);
   const [includeSource,setIncludeSource]=useState(false);
@@ -81,7 +83,9 @@ export default function WingAiDrawer({open,onClose,project,scope,section,label,d
       sourcePath(activeFile?.path) ? {file:activeFile.path,line:highlightLines[0]||1} : null;
     try {
       const result=await api("ai/repair",{
-        mode:"project-chat",category:section==="api-testing"?"API":label||"Project",
+        mode:"project-chat",
+        speedMode,
+        category:section==="api-testing"?"API":label||"Project",
         title:chosen?.title||"Project review",prompt:question,
         project:{name:project.name,envType:project.envType},
         projectId:project.localOnly?undefined:project.id,
@@ -91,21 +95,39 @@ export default function WingAiDrawer({open,onClose,project,scope,section,label,d
           previous:messages.filter(m=>section!=="devtools"||m.revision===revision).slice(-3).map(m=>({q:m.question.slice(0,200),a:m.answer.slice(0,300)}))}).slice(0,2000),
       },"POST",request.signal);
       if(!result.output)throw Error("No answer returned.");
-      const entry={question,answer:result.output,at:Date.now(),revision,model:result.model,sourceReads:result.sourceReads||[]};
+      const entry={
+        question,
+        answer:result.output,
+        trace:result.trace||[],
+        durationMs:result.durationMs||0,
+        speedMode:result.speedMode||speedMode,
+        at:Date.now(),
+        revision,
+        model:result.model,
+        sourceReads:result.sourceReads||[],
+      };
       save(threads.map(t=>t.id===active.id?{...t,title:t.messages.length?t.title:question.slice(0,68),at:Date.now(),messages:[...t.messages,entry].slice(-20)}:t));
       setDraft("");setSelectedFinding(null);
     } catch(e){if(!request.signal.aborted)setError(e.message||"AI review failed.")}
     finally {controller.current=null;if(!request.signal.aborted)setPending(false)}
   }
-  async function copy(value){try{await navigator.clipboard.writeText(value)}catch{setError("Clipboard unavailable.")}}
+  async function copy(value, idx=-1){
+    try{
+      await navigator.clipboard.writeText(value);
+      setCopiedIdx(idx);
+      setTimeout(()=>setCopiedIdx(-1),1400);
+    }catch{setError("Clipboard unavailable.")}
+  }
   if(!open)return null;
   return <dialog className="projectAiDialog" ref={dialog} onClose={onClose} onClick={e=>{if(e.target===dialog.current && e.clientX<dialog.current.getBoundingClientRect().left)onClose()}} aria-label="Wing AI project assistant">
     <header className="projectAiHeader">
-      <span className="projectAiMark"><WingAiIcon size={22}/></span>
+      <span className="projectAiMark"><WingAiIcon size={20}/></span>
       <div><strong>Wing AI</strong><p>{project.name} · {label||section}</p></div>
-      <button type="button" className="icon push" title="Chat history" aria-label="Chat history" aria-expanded={historyOpen} onClick={()=>setHistoryOpen(v=>!v)}><History size={17}/></button>
-      <button type="button" className="icon" title="New chat" aria-label="New chat" disabled={pending} onClick={startNew}><Plus size={18}/></button>
-      <button type="button" className="icon" aria-label="Close Wing AI" onClick={onClose}><X size={18}/></button>
+      <span className="push" />
+      <AiSpeedToggle value={speedMode} onChange={setSpeedMode} disabled={pending} />
+      <button type="button" className="icon" title="Chat history" aria-label="Chat history" aria-expanded={historyOpen} onClick={()=>setHistoryOpen(v=>!v)}><History size={16}/></button>
+      <button type="button" className="icon" title="New chat" aria-label="New chat" disabled={pending} onClick={startNew}><Plus size={17}/></button>
+      <button type="button" className="icon" aria-label="Close Wing AI" onClick={onClose}><X size={17}/></button>
     </header>
     {historyOpen && <section className="projectAiHistory" aria-label="Project chat history">
       <div className="row spread"><strong>Chat history</strong><small>Saved on this browser</small></div>
@@ -133,13 +155,31 @@ export default function WingAiDrawer({open,onClose,project,scope,section,label,d
       {messages.map((m,i)=><section className="projectAiMessage" key={i}>
         <div className="projectAiQuestion">{m.question}</div>
         <div className="projectAiAnswer">
-          <div className="row spread gap"><strong>Wing AI</strong><small>{m.revision&&m.revision!==knowledge.revision?"Earlier evidence":"Recorded analysis"} · {labelTime(m.at)}</small></div>
-          <SafeMarkdown text={m.answer}/>
+          <div className="row spread gap">
+            <strong>Wing AI</strong>
+            <small>{m.revision&&m.revision!==knowledge.revision?"Earlier evidence":"Recorded analysis"} · {labelTime(m.at)}</small>
+          </div>
+          {m.trace?.length ? (
+            <AgentWorkflow
+              phases={[{ trace: m.trace, message: m.answer }]}
+              stream={i === messages.length - 1 && !pending}
+              defaultExpanded={false}
+            />
+          ) : (
+            <Markdown text={m.answer} />
+          )}
           {!!m.sourceReads?.length && <details className="projectAiSource"><summary>{m.sourceReads.length} source excerpts read</summary>{m.sourceReads.map((r,n)=><button key={n} type="button" className="textLink" disabled={r.ref!==repoCode?.commit} onClick={()=>onOpenSource?.(r.path,r.startLine)} title={r.ref===repoCode?.commit?"Open source at this line":"Repository revision has changed"}><FileCode2 size={13}/> {r.path}:{r.startLine}–{r.endLine}</button>)}</details>}
-          <button type="button" className="icon" aria-label="Copy answer" onClick={()=>copy(m.answer)}><Copy size={15}/></button>
+          <div className="quickMsgFoot">
+            <span className="mono dim">
+              {m.model || "Wing AI"}{m.durationMs ? ` · ${m.durationMs}ms` : ""}{m.speedMode ? ` · ${m.speedMode}` : ""}
+            </span>
+            <button type="button" className="iconBtnSm" aria-label="Copy answer" onClick={()=>copy(m.answer,i)}>
+              {copiedIdx===i?<Check size={12}/>:<Copy size={12}/>} {copiedIdx===i?"Copied":"Copy"}
+            </button>
+          </div>
         </div>
       </section>)}
-      {pending && <div role="status" className="row gap"><Loader2 size={17} className="spin"/> Reviewing project evidence…</div>}
+      {pending && <div role="status" className="quickPendingRow"><PixelDotsLoader/> Reviewing project evidence ({speedMode} mode)…</div>}
       {error && <p role="alert" className="alert">{error}</p>}
     </div>
     <form className="projectAiComposer" onSubmit={send}>

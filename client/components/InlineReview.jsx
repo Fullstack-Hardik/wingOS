@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { Loader2, ArrowUpRight, Pencil } from "lucide-react";
-import SafeMarkdown from "../features/api-testing/SafeMarkdown";
+import { AgentWorkflow, Markdown } from "./ui/ai-agent-response";
 import { api } from "../lib/api.mjs";
 
 export default function InlineReview({
@@ -16,6 +16,8 @@ export default function InlineReview({
   const [question, setQuestion] = useState(suggestion || "");
   const [open, setOpen] = useState(initiallyOpen);
   const [answer, setAnswer] = useState("");
+  const [trace, setTrace] = useState([]);
+  const [meta, setMeta] = useState(null);
   const [pending, setPending] = useState(false);
   const request = useRef(null);
   useEffect(() => () => request.current?.abort(), []);
@@ -58,11 +60,14 @@ export default function InlineReview({
     onPending?.(true);
     onError?.("");
     setAnswer("");
+    setTrace([]);
+    setMeta(null);
     try {
       request.current = new AbortController();
       const result = await api(
         "ai/repair",
         {
+          speedMode: "fast",
           category,
           title: category + " review",
           prompt: category === "API" ? trimmed.slice(0, 900) : trimmed,
@@ -72,6 +77,8 @@ export default function InlineReview({
         request.current.signal,
       );
       setAnswer(result.output || "No review returned.");
+      setTrace(result.trace || []);
+      setMeta({ model: result.model, durationMs: result.durationMs });
     } catch (e) {
       if (request.current?.signal.aborted) return;
       onError?.(e.message);
@@ -162,7 +169,16 @@ export default function InlineReview({
 
           {answer && (
             <div role="status" className="wingAiCardAnswer">
-              {category === "API" ? <SafeMarkdown text={answer} /> : answer}
+              {trace.length ? (
+                <AgentWorkflow phases={[{ trace, message: answer }]} defaultExpanded={false} />
+              ) : (
+                <Markdown text={answer} />
+              )}
+              {meta?.model && (
+                <div className="mono dim" style={{ fontSize: 10, marginTop: 6 }}>
+                  {meta.model}{meta.durationMs ? ` · ${meta.durationMs}ms` : ""}
+                </div>
+              )}
             </div>
           )}
         </div>

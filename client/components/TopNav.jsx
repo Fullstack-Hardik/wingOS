@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import Assistant from "./Assistant";
 import { Brand } from "./Brand";
+import GithubCommitPill from "./GithubCommitPill";
 import { api } from "../lib/api.mjs";
 import { useTheme } from "./ThemeProvider";
 
@@ -40,6 +41,7 @@ export function TopNav({ active = "", user = null, right = null, onOpenCommand =
           <Assistant />
         </div>
         <div className="topNavRight">
+          <GithubCommitPill compact className="wideOnly" />
           {onOpenCommand && (
             <button
               type="button"
