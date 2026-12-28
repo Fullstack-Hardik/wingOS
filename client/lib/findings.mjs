@@ -2,6 +2,7 @@
 // Strictly uses observed telemetry. Never invents files, line numbers, metrics, or field data.
 
 import { matchRoute } from "./inspect.mjs";
+import { evidenceKey, sameProjectOrigin, latestNetworkEvidence, latestConsoleEvidence } from "./project-knowledge.mjs";
 
 const SEVERITY_ORDER = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
 
@@ -72,33 +73,25 @@ export function buildCentralFindings({ project, page, deep, seo, network = [], e
   };
 
   // 1. Deep Inspector CDP Network & Console findings
-  const netRows = deep?.network?.length
-    ? deep.network.map((r) => ({
-        url: r.url,
-        method: r.method,
-        status: r.status,
-        ms: r.durationMs,
-        failed: r.failed,
-        corsError: r.corsError,
-        failureReason: r.failureReason,
-      }))
-    : network.map((r) => ({
-        url: r.path,
-        method: r.method,
-        status: r.status,
-        ms: r.ms,
-        failed: !r.status || r.status >= 400,
-        corsError: r.status === 0,
-        failureReason: r.status === 0 ? "Unreadable / CORS / Network error" : "",
-      }));
-
-  const failingNet = netRows.filter((r) => r.failed || r.status >= 400 || r.status === 0);
+  // Retain historical captures in Network; recommendations use the latest observation
+  // for each method, resource and evidence source. A successful retest supersedes an old failure.
+  const rawRows = latestNetworkEvidence(network.length ? network : (deep?.network || []),deep);
+  const byRequest = new Map();
+  for (const r of rawRows) {
+    const url = r.url || r.path || "";
+    const method = r.method || "GET", source = r.evidenceSource || r.source || "Browser capture";
+    if (!url) continue;
+    byRequest.set([source,method,url].join("|"), { url, method, source, status:r.status, ms:r.durationMs ?? r.ms,
+      failed:r.failed === true, corsError:r.corsError === true, failureReason:r.failureReason || "" });
+  }
+  const netRows = [...byRequest.values()];
+  const failingNet = netRows.filter(r => r.failed || r.status >= 400);
   for (const r of failingNet.slice(0, 12)) {
-    const ref = findCandidateSource(code, r.method, r.url);
+    const ref = sameProjectOrigin(project?.url, r.url) ? findCandidateSource(code, r.method, r.url) : null;
     const is5xx = r.status >= 500;
     const isCors = r.corsError || r.status === 0;
     push({
-      id: `net-${r.method}-${r.status}-${findings.length}`,
+      id: "net-"+evidenceKey([r.source,r.method,r.url]),
       title: isCors
         ? `Blocked or unreadable request (${r.method})`
         : `HTTP ${r.status} on ${r.method} ${r.url.slice(0, 72)}`,
@@ -116,7 +109,7 @@ export function buildCentralFindings({ project, page, deep, seo, network = [], e
         : is5xx
           ? "Backend API crash ya server error aa raha hai; users ka yeh feature kaam nahi karega."
           : "Client request galat path, missing login, ya invalid payload ki wajah se reject hui.",
-      rootCause: is5xx || r.status >= 400 ? `Confirmed HTTP ${r.status} response from target.` : null,
+      rootCause: null, // A measured HTTP error is a symptom, not a proven root cause.
       possibleRootCause: isCors
         ? "Missing Access-Control-Allow-Origin, invalid preflight OPTIONS response, or server offline."
         : is5xx
@@ -151,7 +144,7 @@ export function buildCentralFindings({ project, page, deep, seo, network = [], e
       technicalExplanation: "One or more HTTP responses exceeded 1 second end-to-end.",
       simpleExplanation: "Kuch API requests slow load ho rahi hain, jisse page lagging feel hota hai.",
       possibleRootCause: "Unindexed database queries, N+1 lookups, cold starts, or large uncompressed payloads.",
-      sourceRef: findCandidateSource(code, worst.method, worst.url),
+      sourceRef: sameProjectOrigin(project?.url, worst.url) ? findCandidateSource(code, worst.method, worst.url) : null,
       suggestedFix: "Inspect database query execution plans (EXPLAIN), add compound indexes, enable compression, and cache static reads.",
       expectedBenefit: "Faster response times and noticeably snappier UI interactions.",
       confidence: "Confirmed",
@@ -159,7 +152,7 @@ export function buildCentralFindings({ project, page, deep, seo, network = [], e
   }
 
   // 3. Console / Runtime JS errors
-  const allConsole = deep?.console?.length ? deep.console : events;
+  const allConsole = latestConsoleEvidence(events,deep);
   const runtimeErrors = allConsole.filter((c) => ["error", "exception", "rejection"].includes(c.kind));
   if (runtimeErrors.length) {
     const first = runtimeErrors[0];

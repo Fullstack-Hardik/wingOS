@@ -26,9 +26,12 @@ test("Chromium captures real requests and a console error", {skip: process.env.W
   server.listen(0,"127.0.0.1");
   await once(server,"listening");
   t.after(()=>server.close());
-  const result = await runDeepWebsiteInspection("http://127.0.0.1:"+server.address().port,{scroll:true,device:"mobile",throttle:"fast4g",disableCache:true});
+  const result = await runDeepWebsiteInspection("http://127.0.0.1:"+server.address().port,{scroll:true,device:"mobile",throttle:"fast4g",disableCache:true,capturePreview:true});
   assert.equal(result.captureOptions?.throttle,"fast4g");
   assert.ok(!result.partial, result.warning);
+  assert.match(result.preview?.dataUrl || "", /^data:image\/jpeg;base64,/);
+  assert.equal(result.preview.width,390);
+  assert.equal(result.preview.height,844);
   for (const [path,type,status] of [["/lazy.svg","Images",200],["/clip.wav","Media",200],["/site.webmanifest","Manifest",200],["/","Document",200],["/client.js","JavaScript",200],["/screen.css","CSS",200],["/data","Fetch/XHR",200],["/missing","Fetch/XHR",404]]) {
     assert.ok(result.network.some(r=>new URL(r.url).pathname===path && r.resourceType===type && r.status===status),path);
   }

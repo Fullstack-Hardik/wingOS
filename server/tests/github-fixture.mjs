@@ -19,7 +19,8 @@ globalThis.fetch = async (input, init) => {
         { full_name: "owner/demo", private: false, default_branch: "main" },
         { full_name: "private/demo", private: true },
       ]);
-    if (url.pathname.endsWith("/git/trees/HEAD"))
+    if (url.pathname.includes("/commits/")) return Response.json({ sha: "c".repeat(40) });
+    if (url.pathname.includes("/git/trees/"))
       return Response.json({
         sha: "a".repeat(40),
         tree: [

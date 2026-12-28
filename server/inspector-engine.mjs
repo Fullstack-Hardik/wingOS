@@ -118,6 +118,7 @@ export function getInspectionQueueStatus() {
  */
 export async function runDeepWebsiteInspection(rawUrl, options = {}) {
   const { onStage = null } = options || {};
+  const viewport = options.device === "mobile" ? { width: 390, height: 844 } : options.device === "tablet" ? { width: 768, height: 1024 } : options.device === "laptop" ? { width: 1024, height: 768 } : { width: 1440, height: 900 };
   const safeUrl = await validateOutboundUrl(rawUrl, { allowLoopback: local });
   if (activeInspections >= MAX_CONCURRENT_INSPECTIONS) {
     throw Error("Browser worker is busy. Wait for the current inspection to finish and retry.");
@@ -159,7 +160,7 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
     browser = launched.browser;
     stage = "context";
     context = await browser.newContext({
-      viewport: options.device === "mobile" ? { width: 390, height: 844 } : { width: 1440, height: 900 },
+      viewport,
       isMobile: options.device === "mobile", hasTouch: options.device === "mobile",
       ignoreHTTPSErrors: false,
       serviceWorkers: "block",
@@ -514,6 +515,13 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
     await Promise.allSettled(responseBodyPromises);
     onStage?.("Collecting console messages");
 
+    // Image and DevTools evidence originate in this same isolated browser session.
+    // A viewport image is bounded, optional, and never contains a logged-in local browser session.
+    let preview = null;
+    if (options.capturePreview) {
+      const image = await page.screenshot({ type: "jpeg", quality: 52, timeout: 3500, animations: "disabled" }).catch(() => null);
+      if (image && image.length <= 500000) preview = { dataUrl: "data:image/jpeg;base64," + image.toString("base64"), width: viewport.width, height: viewport.height, capturedAt: Date.now() };
+    }
     stage = "snapshot";
     // Collect JS/CSS unused byte estimates from CDP coverage.
     const jsCoverage = await cdp.send("Profiler.takePreciseCoverage").catch(() => ({ result: [] }));
@@ -781,15 +789,21 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
       }
     }
 
-    // Mobile responsive check (390x844)
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.waitForTimeout(250);
-    const mobileCheck = await page.evaluate(() => ({
-      width: window.innerWidth,
-      scrollWidth: document.documentElement.scrollWidth,
-      horizontalOverflow: document.documentElement.scrollWidth > window.innerWidth + 2,
-      hasViewportMeta: Boolean(document.querySelector('meta[name="viewport"]')),
-    }));
+    // Preserve the primary capture viewport in the workbench. A second resize could
+    // trigger new requests and incorrectly mix mobile and desktop network evidence.
+    let mobileCheck = null;
+    if (options.device === "mobile" || !options.capturePreview) {
+      if (options.device !== "mobile") {
+        await page.setViewportSize({ width: 390, height: 844 });
+        await page.waitForTimeout(250);
+      }
+      mobileCheck = await page.evaluate(() => ({
+        width: window.innerWidth,
+        scrollWidth: document.documentElement.scrollWidth,
+        horizontalOverflow: document.documentElement.scrollWidth > window.innerWidth + 2,
+        hasViewportMeta: Boolean(document.querySelector('meta[name="viewport"]')),
+      }));
+    }
 
     // Cookies metadata only (no raw cookie values!)
     const rawCookies = await context.cookies().catch(() => []);
@@ -814,6 +828,7 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
     return {
       mode: launched.mode,
       measurementType: "laboratory",
+      preview,
       observedAt: Date.now(),
       captureOptions: { device: options.device || "desktop", throttle: options.throttle || "none", disableCache: Boolean(options.disableCache) },
       durationMs: Date.now() - startedAt,
@@ -823,7 +838,8 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
       title: domAndPerf.title,
       redirects,
       responsive: {
-        desktop: { width: 1440, horizontalOverflow: domAndPerf.desktopOverflow },
+        desktop: viewport.width === 1440 ? { width: 1440, horizontalOverflow: domAndPerf.desktopOverflow } : null,
+        capturedViewport: { ...viewport, horizontalOverflow: domAndPerf.desktopOverflow },
         mobile: mobileCheck,
       },
       dom: {
@@ -914,7 +930,7 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
     console.warn("[capture]", stage, reason);
     if (networkList.length) {
       return { mode:"partial-cdp", partial:true, warning:reason, observedAt:Date.now(),
-        url:safeUrl.href, durationMs:Date.now()-startedAt, network:snapshot(), dropped, console:consoleEvents };
+        url:safeUrl.href, captureOptions:{ device:options.device || "desktop", throttle:options.throttle || "none", disableCache:Boolean(options.disableCache) }, durationMs:Date.now()-startedAt, network:snapshot(), dropped, console:consoleEvents };
     }
     throw Error(reason);
   } finally {

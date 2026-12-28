@@ -97,14 +97,14 @@ export async function auditJob(kind, options, onStage) {
 export function pendingJob(project) {
   try {
     const item = JSON.parse(sessionStorage.getItem("wing-job:" + project.id));
-    if (item?.url === project.url && Date.now() - item.started < 210000) return item;
+    if ((item?.projectRoot || item?.url) === project.url && Date.now() - item.started < 210000) return item;
   } catch {}
 }
 
 export async function trackJob(id, kind, options, onStage) {
   const key = "wing-job:" + options.projectId;
   try {
-    if (options.projectId) sessionStorage.setItem(key, JSON.stringify({id, kind, url: options.url, started: Date.now()}));
+    if (options.projectId) sessionStorage.setItem(key, JSON.stringify({id, kind, url: options.url, projectRoot: options.projectRoot || options.url, started: Date.now()}));
   } catch {}
   try {
     return await pollJob(id, onStage);

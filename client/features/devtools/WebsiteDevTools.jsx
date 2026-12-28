@@ -56,6 +56,7 @@ export default function WebsiteDevTools({
   onAddManualConsole,
   onImportHar,
   onOpenSource,
+  embedded = false,
 }) {
   const [tab, setTab] = useState("network");
   const [device, setDevice] = useState("desktop");
@@ -90,7 +91,7 @@ export default function WebsiteDevTools({
           ); })}
         </div>
 
-        {tab !== "network" && <div className="row gap wrap">
+        {!embedded && tab !== "network" && <div className="row gap wrap">
           <select value={device} onChange={(e) => setDevice(e.target.value)} aria-label="Device profile" style={{ width: 112, padding: "4px 7px", fontSize: 11.5 }}>
             <option value="desktop">Desktop</option>
             <option value="mobile">Mobile</option>
@@ -172,6 +173,7 @@ export default function WebsiteDevTools({
             canCapture={Boolean(project.url)}
             onCapture={onCapture}
             scan={networkScan}
+            embedded={embedded}
             onClear={onClearNetwork}
             onImportHar={onImportHar}
           />

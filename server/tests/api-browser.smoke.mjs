@@ -34,6 +34,7 @@ let service = createServer((req, res) => {
             { id: "other", name: "Other", url: base + "/" },
           ],
         },
+        "/api/github/revision": { repo: "user/sample", commit: revision },
         "/api/github/tree": { repo: "user/sample", commit: revision, files: [{ path: "server.js", size: 10 }] },
         "/api/github/repo": {
           repo: "user/sample",
@@ -88,11 +89,11 @@ try {
     assert.ok(box.x>=0 && box.x+box.width<=width);
     await p.locator(".basicDetails").getByText("Close").click();
     await p.locator(".wingNextToggle").click();
-    const q=p.getByLabel("Editable review prompt");
-    assert.equal((await q.inputValue()).split("\n").length,11);
-    await click("Ask Wing AI");
-    await p.locator(".quickPanel td").first().waitFor();
-    console.log("panel",await p.locator(".quickPanel").boundingBox());
+    const q=p.getByLabel("Ask Wing AI");
+    await q.fill("Review this project");
+    await p.getByLabel("Send question").click();
+    await p.locator(".projectAiDialog td").first().waitFor();
+    console.log("panel",await p.locator(".projectAiDialog").boundingBox());
     await p.getByLabel("New chat",{exact:true}).click();
     await p.keyboard.press("Escape");
   }
@@ -123,12 +124,12 @@ try {
   await p.locator(".recharts-line").waitFor();
   console.log("graph ok");
   await p.locator(".labDesk .wingNextToggle").click();
-  await p.getByLabel("Editable review prompt").fill("Explain result");
-  await click("Ask Wing AI");
-  await p.locator(".labReview td").first().waitFor();
-  assert.ok((await p.locator(".labReview").boundingBox()).height >= 830);
+  await p.getByLabel("Ask Wing AI").fill("Explain result");
+  await p.getByLabel("Send question").click();
+  await p.locator(".projectAiDialog td").first().waitFor();
+  assert.ok((await p.locator(".projectAiDialog").boundingBox()).height >= 830);
   await p.mouse.click(50, 70);
-  await p.locator(".labReview").waitFor({ state: "hidden" });
+  await p.locator(".projectAiDialog").waitFor({ state: "hidden" });
   console.log("AI UI ok");
   await send("/blocked");
   await click("Browser could not read the local response");

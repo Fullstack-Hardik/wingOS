@@ -1,4 +1,5 @@
 import helmet from "helmet";
+import { boundedKnowledge, chooseSourceCandidates, sourceExcerpt } from "./ai-project-context.mjs";
 import { executeServerApiRequest, withSlot } from "./api-runner.mjs";
 import { readReport } from "./lighthouse-reports.mjs";
 import { createServer } from "node:http";
@@ -22,6 +23,7 @@ import {
   callRapidApiPostman,
   repoSlug,
   fetchGitHubRepoRoutes,
+  fetchGitHubRevision,
   fetchGitHubBranches,
   fetchGitHubTreeAll,
   fetchGitHubFileContent,
@@ -540,15 +542,15 @@ const server = createServer(async (req, res) => {
         const evidence = String(body?.evidence || "").slice(0, 2000);
         const targetRef = scrub(body?.target || "").slice(0, 300);
         const isShortQa = body?.mode === "short-qa";
-        const sourceContext = Array.isArray(body?.sourceContext) ? body.sourceContext.slice(0, 10) : [];
-        if (body?.activeFile?.path && body?.activeFile?.content) {
+        const sourceContext = body?.mode === "project-chat" ? [] : Array.isArray(body?.sourceContext) ? body.sourceContext.slice(0, 10) : [];
+        if (body?.mode !== "project-chat" && body?.activeFile?.path && body?.activeFile?.content) {
           sourceContext.unshift({
             type: "open-file",
             path: String(body.activeFile.path).slice(0, 240),
             snippet: String(body.activeFile.content).slice(0, 6000),
           });
         }
-        if (body?.repoContext) {
+        if (body?.mode !== "project-chat" && body?.repoContext) {
           sourceContext.push({
             type: "repo-summary",
             summary: JSON.stringify(body.repoContext).slice(0, 4500),
@@ -557,8 +559,26 @@ const server = createServer(async (req, res) => {
         const cacheKey = createHash("sha256").update(JSON.stringify([owner, body])).digest("hex");
         const cached = repairCache.get(cacheKey);
         if (cached && Date.now() - cached.generatedAt < 300000) return sendJson(res, { ...cached, cached: true });
+        const knowledge = boundedKnowledge(body?.projectKnowledge);
+        let sourceReads = [];
+        if (knowledge) sourceContext.unshift({ type: "current-project-evidence", summary: knowledge });
+        if (body?.includeSource === true && /^[a-f0-9-]{36}$/.test(String(body?.projectId || "")) && /^[a-f0-9]{40}$/i.test(String(body?.repoRevision || ""))) {
+          // Resolve the owned project, never trust a caller-supplied repository slug.
+          const owned = await db.projects.get(owner, body.projectId);
+          if (owned?.repo) {
+            const revision = body.repoRevision;
+            const token = await githubToken();
+            const candidates = chooseSourceCandidates(body.projectKnowledge, body.selectedSource, promptText);
+            const files = await Promise.allSettled(candidates.map(async candidate => {
+              const file = await fetchGitHubFileContent(owned.repo, candidate.file, revision, token);
+              return sourceExcerpt(file, candidate.line);
+            }));
+            sourceReads = files.flatMap(result => result.status === "fulfilled" && result.value ? [result.value] : []);
+            sourceContext.splice(knowledge ? 1 : 0, 0, ...sourceReads.map(file => ({type:"verified-repository-excerpt", ...file})));
+          }
+        }
         // Skip internal planner for quick inline repository/file Q&A for faster, shorter replies
-        const workspaceReview = body?.mode === "workspace-review";
+        const workspaceReview = body?.mode === "workspace-review" || body?.mode === "project-chat";
         const internalPlan = workspaceReview ? {plan:"Review current checkpoints. Separate missing evidence from failures."} : category==="API" ? {plan:"Use the supplied HTTP measurements and check results."} : isShortQa
           ? { plan: "Answer concisely in 3-6 short lines using only the provided repository summary and open file code. Reply in the same language as the question." }
           : await askAiPlanner({
@@ -590,6 +610,8 @@ const server = createServer(async (req, res) => {
           output: exec.answer,
           model: exec.model,
           fallbackUsed: exec.fallbackUsed,
+          knowledgeRevision: knowledge?.revision || null,
+          sourceReads: sourceReads.map(({path,ref,startLine,endLine}) => ({path,ref,startLine,endLine})),
           generatedAt: Date.now(),
         };
         if (repairCache.size >= 64) repairCache.delete(repairCache.keys().next().value);
@@ -916,6 +938,11 @@ const server = createServer(async (req, res) => {
         return fail(e.message || "Could not list repository branches.", 400);
       }
     }
+    if (path === "github/revision" && method === "POST") {
+      if (!(await allow("github-meta", owner, 25))) return many();
+      try { return sendJson(res, await fetchGitHubRevision(body?.repo, body?.ref || "HEAD", await githubToken())); }
+      catch (e) { return fail(e.message || "Could not check repository revision.", 400); }
+    }
     if (path === "github/tree" && method === "POST") {
       if (!(await allow("github-meta", owner, 25))) return many();
       try {
@@ -1044,7 +1071,7 @@ const server = createServer(async (req, res) => {
       const id = randomUUID(); const job = { owner, created: Date.now(), state: "running" };
       inspectionJobs.set(id, job);
       setTimeout(()=>inspectionJobs.delete(id),600000).unref();
-      const options = { scroll: body?.scroll===true, device: body?.device === "mobile" ? "mobile" : "desktop", throttle: ["none","fast4g","slow4g","offline"].includes(body?.throttle) ? body.throttle : "none", disableCache: body?.disableCache === true };
+      const options = { scroll: body?.scroll===true, capturePreview: kind === "deep" && body?.capturePreview === true, device: ["desktop","laptop","tablet","mobile"].includes(body?.device) ? body.device : "desktop", throttle: ["none","fast4g","slow4g","offline"].includes(body?.throttle) ? body.throttle : "none", disableCache: body?.disableCache === true };
       Promise.resolve().then(() => kind === "network" ? scanNetwork(url) : kind === "deep" ? runDeepWebsiteInspection(url, options) : kind === "seo" ? runDeepSeoAnalysis(url) : runLighthouseAudit(url, { owner, formFactor: options.device })).then(result => { job.result = result; job.state = "done"; }).catch(e => { job.error = kind === "lighthouse" ? "Lighthouse failed to measure this page." : scrub(String(e.message || "Analysis failed")).slice(0,250); job.state = "failed"; console.error("[analysis]", kind, e.name); });
       return sendJson(res, { id, state: "running" }, 202);
     }

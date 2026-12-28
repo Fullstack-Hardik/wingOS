@@ -1,5 +1,6 @@
 "use client";
 import QuickReview from "./QuickReview";
+import { buildProjectKnowledge, sameProjectOrigin } from "../lib/project-knowledge.mjs";
 import {scopeFor} from "./ProjectActivity";
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import dynamic from "next/dynamic";
@@ -56,7 +57,6 @@ import CommandPalette from "./CommandPalette";
 import DataTable from "./DataTable";
 import ProjectConnectionView from "./ProjectConnectionView";
 import WingAiDrawer, { WingAiIcon } from "./WingAiDrawer";
-import WebsiteDevTools from "../features/devtools/WebsiteDevTools";
 import ApiTestingWorkspace from "../features/api-testing/ApiTestingWorkspace";
 import SourceReview from "./SourceReview";
 import MetricInfo from "./MetricInfo";
@@ -89,10 +89,9 @@ const SeverityChart = dynamic(() => import("./charts/AnalyticsCharts").then((m) 
 // Exact 9 primary workspace sections organized into collapsible sidebar groups
 export const PROJECT_SECTIONS = [
   { id: "overview", label: "Overview", icon: LayoutGrid, group: "Inspect" },
-  { id: "devtools", label: "Website DevTools", icon: TerminalSquare, group: "Inspect" },
+  { id: "devtools", label: "WebPreview & DevTools", icon: TerminalSquare, group: "Inspect" },
   { id: "api-testing", label: "API Testing", icon: Send, group: "Inspect" },
   { id: "performance", label: "Metrics & SEO", icon: Gauge, group: "Inspect" },
-  { id: "web-preview", label: "WebPreview", icon: MonitorSmartphone, group: "Inspect" },
   { id: "security", label: "Security", icon: ShieldCheck, group: "Analyze" },
   { id: "traffic-testing", label: "Traffic Testing", icon: Users, group: "Analyze" },
   { id: "monitoring-sdk", label: "Monitoring SDK", icon: PlugZap, group: "Analyze" },
@@ -153,9 +152,11 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
   const [cmdOpen, setCmdOpen] = useState(false);
   const toastStart = useRef(null);
   const [wingAiOpen, setWingAiOpen] = useState(false);
+  const [aiDetails, setAiDetails] = useState({});
+  const [contentAudit, setContentAudit] = useState(initial?.contentAudit || null);
   // Real observed telemetry state (zero fake/random defaults!)
   const [page, setPage] = useState(initial?.page || null);
-  const [deep, setDeep] = useState(initial?.page?.url === project.url || initial?.deep?.url === project.url ? initial?.deep || null : null);
+  const [deep, setDeep] = useState(sameProjectOrigin(project.url, initial?.deep?.url) ? initial?.deep || null : null);
   const [seo, setSeo] = useState(initial?.seo || null);
   const [lhAudit, setLhAudit] = useState(initial?.lhAudit || null);
   const [sslInfo, setSslInfo] = useState(initial?.sslInfo || null);
@@ -207,8 +208,8 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
       sessionStorage.setItem(
         `wingos_v4_${scope}`,
         JSON.stringify({
-          target: project.url, page, activity, checkStates,
-          deep: deep && { ...deep, network: deep.network?.slice(-500), console: deep.console?.slice(-80) },
+          target: project.url, page, activity, checkStates, contentAudit,
+          deep: deep && { ...deep, preview: undefined, network: deep.network?.slice(-500), console: deep.console?.slice(-80) },
           seo,
           sslInfo,
           lhAudit: lhAudit ? { ...lhAudit, categories: lhAudit.categories } : null,
@@ -218,7 +219,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
         }),
       );
     } catch {}
-  }, [project.id, project.localOnly, scope, activeBranch, repoInput, localFileObjs, activity, page, deep, seo, sslInfo, lhAudit, network, events, code, checkStates, networkScan, hiddenHttpEvidence]);
+  }, [project.id, project.localOnly, scope, activeBranch, repoInput, localFileObjs, activity, page, deep, seo, sslInfo, lhAudit, network, events, code, checkStates, networkScan, hiddenHttpEvidence, contentAudit]);
 
   const loadReports = useCallback(async () => {
     if (project.localOnly) return;
@@ -275,27 +276,33 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
   useEffect(()=>{
     setSyncing(false);setSyncError("");setSyncTime(0);
     if(!linked)return;
-    let running=false;
+    let running=false, treeLoaded=false, lastAttempt=0;
     const controller=new AbortController();
     const {signal}=controller;
     try{setSyncTime(Number(localStorage.getItem(syncKey))||0)}catch{}
     async function sync(force=false){
-      if(running||signal.aborted||(!force&&document.hidden))return;
-      running=true;setSyncing(true);
+      if(running||signal.aborted||(!force&&(document.hidden||Date.now()-lastAttempt<90000)))return;
+      lastAttempt=Date.now();running=true;setSyncing(true);
       try{
-        const tree=await api("github/tree",{repo:project.repo,ref:activeBranch},"POST",signal);
+        const revision=await api("github/revision",{repo:project.repo,ref:activeBranch},"POST",signal);
         if(signal.aborted)return;
-        if(!tree.commit)throw Error("GitHub did not return a revision.");
-        const changed=tree.commit!==scanned.current?.commit || scanned.current?.repo!==tree.repo;
-        if(force||changed){
-          const scan=await api("github/repo",{repo:project.repo,ref:tree.commit},"POST",signal);
+        if(!revision.commit)throw Error("GitHub did not return a revision.");
+        const changed=revision.commit!==scanned.current?.commit || scanned.current?.repo!==revision.repo;
+        if(force || changed || !treeLoaded){
+          const tree=await api("github/tree",{repo:project.repo,ref:revision.commit},"POST",signal);
           if(signal.aborted)return;
-          if(scan.commit!==tree.commit)throw Error("Revision changed. Sync again.");
+          if(tree.commit!==revision.commit)throw Error("Revision changed. Sync again.");
+          setTreeFiles(tree.files || []);treeLoaded=true;
+        }
+        if(force||changed){
+          const scan=await api("github/repo",{repo:project.repo,ref:revision.commit},"POST",signal);
+          if(signal.aborted)return;
+          if(scan.commit!==revision.commit)throw Error("Revision changed. Sync again.");
           setCode(scan);scanned.current=scan;
           setActiveFile(null);setOpenTabs([]);
           setActivity(prev=>[{at:Date.now(),text:"Repository synced · "+activeBranch+" · "+scan.routes.length+" routes"},...prev].slice(0,20));
         }
-        setTreeFiles(tree.files);setSyncError("");
+        setSyncError("");
         const now=Date.now();setSyncTime(now);
         try{localStorage.setItem(syncKey,String(now))}catch{}
       }catch(e){if(!signal.aborted)setSyncError(e.message||"GitHub unavailable")}
@@ -343,19 +350,54 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
     [busy],
   );
 
+  // Refresh inexpensive HTTP/metadata evidence on mount, visible-tab return and a bounded interval.
+  // Browser/lighthouse/SEO scans are explicit actions, not repeated automatically.
+  const currentBusy = useRef(busy);
+  const currentPage = useRef(page);
+  currentBusy.current = busy; currentPage.current = page;
+  const [refreshStatus, setRefreshStatus] = useState({ state: "idle", at: initial?.page?.observedAt || null });
+  useEffect(() => {
+    if (!project.url || !autoSync) return;
+    const controller = new AbortController();
+    let running = false, lastAttempt = 0;
+    async function refresh() {
+      const now = Date.now();
+      if (running || document.hidden || currentBusy.current || controller.signal.aborted || now-lastAttempt < 120000 ||
+          now-(currentPage.current?.observedAt || 0) < 120000) return;
+      running = true; lastAttempt = now;
+      setRefreshStatus(prev => ({ ...prev, state:"refreshing" }));
+      try {
+        const result = await api("analyze/url", {url:project.url}, "POST", controller.signal);
+        if (controller.signal.aborted) return;
+        if (!Number.isFinite(result.status) || !result.observedAt) throw Error("No current HTTP measurement returned.");
+        setPage(prev => (prev?.observedAt || 0) > result.observedAt ? prev : result);
+        setRefreshStatus({state:"current",at:result.observedAt});
+      } catch (e) {
+        if (!controller.signal.aborted) setRefreshStatus(prev=>({...prev,state:"unavailable",error:e.message}));
+      } finally { running=false; }
+    }
+    refresh();
+    const timer=setInterval(refresh,180000);
+    const visible=()=>{if(!document.hidden)refresh()};
+    document.addEventListener("visibilitychange",visible);
+    return ()=>{controller.abort();clearInterval(timer);document.removeEventListener("visibilitychange",visible)};
+  }, [project.url, autoSync]);
+
   // Actions
   const logCapture = text=>setActivity(prev=>[{at:Date.now(),text:"Network · "+text},...prev].slice(0,20));
   const capturePending = useRef(false);
-  const runLiveBrowserCapture = async ({ device = "desktop", throttle = "none", disableCache = false, preserve = false } = {}) => {
+  const runLiveBrowserCapture = async ({ device = "desktop", throttle = "none", disableCache = false, preserve = false, targetUrl = project.url, capturePreview = true } = {}) => {
     if (busy || capturePending.current) return;
     capturePending.current = true;
     try {
       await runTask("Capturing live CDP telemetry", "Opening browser worker & capturing CDP data", async () => {
-        if (!project.url) throw Error("Add a URL to this project first.");
+        if (!sameProjectOrigin(project.url, targetUrl)) throw Error("Choose a page on the connected project origin.");
         let result;
         try {
-          result = await analysisJob("deep", project.url, {
+          result = await analysisJob("deep", targetUrl, {
           projectId: project.localOnly ? undefined : project.id,
+          projectRoot: project.url,
+          capturePreview,
           device,
           throttle,
           disableCache,
@@ -364,7 +406,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
         } catch (failure) {
           logCapture("Capture failed · "+device+" · "+throttle);
           if (!/Chromium|Browser capture|browser worker|playwright|executable|browser launch/i.test(failure.message) || /busy/i.test(failure.message)) throw failure;
-          const scan = await analysisJob("network",project.url,{projectId:project.localOnly?undefined:project.id});
+          const scan = await analysisJob("network",targetUrl,{projectId:project.localOnly?undefined:project.id,projectRoot:project.url});
           if(!preserve){setDeep(null);setEvents([])}
           logCapture("HTTP fallback · "+device+" browser unavailable");
           setNetworkScan(scan);
@@ -420,7 +462,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
     const job = pendingJob(project);
     if (!job) return;
     runTask("Resuming analysis", "Checking saved progress", async () => {
-      const result = await trackJob(job.id, job.kind, {projectId: project.id, url: project.url}, updateStage);
+      const result = await trackJob(job.id, job.kind, {projectId: project.id, url: job.url, projectRoot: project.url}, updateStage);
       if (job.kind === "full") applyFull(result);
       else if (job.kind === "deep") {
         setDeep(result);
@@ -472,9 +514,10 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
   const { summary } = useMemo(() => insights(network, events, code), [network, events, code]);
   const audits = useMemo(() => computeAudits(page, network, events), [page, network, events]);
   const findings = useMemo(
-    () => buildCentralFindings({ project, page, deep, seo, network, events, code }),
-    [project, page, deep, seo, network, events, code],
+    () => buildCentralFindings({ project, page, deep, seo, network:devNetwork, events, code }),
+    [project, page, deep, seo, devNetwork, events, code],
   );
+  const knowledge = useMemo(() => buildProjectKnowledge({project,page,deep,seo,sslInfo,lighthouse:lhAudit,network:devNetwork,events,code,findings,monitors,content:contentAudit}), [project,page,deep,seo,sslInfo,lhAudit,devNetwork,events,code,findings,monitors,contentAudit]);
   const categorizedRecs = useMemo(
     () => buildCategorizedRecommendations({ findings, lighthouse: lhAudit }),
     [findings, lhAudit],
@@ -540,11 +583,11 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
       const slug = repoInput.trim() || project.repo;
       if (!slug) { setFileError("Connect a GitHub repo or scan a local folder first."); return; }
       setFileBusy(true);
-      try { setActiveFile(await api("github/file", { repo: slug, path: filePath, ref: activeBranch })); }
+      try { setActiveFile(await api("github/file", { repo: slug, path: filePath, ref: code.repo===slug && code.commit ? code.commit : activeBranch })); }
       catch (e) { setFileError(e.message); }
       finally { setFileBusy(false); }
     },
-    [localContents, localFileObjs, repoInput, project.repo, activeBranch],
+    [localContents, localFileObjs, repoInput, project.repo, activeBranch, code.repo, code.commit],
   );
 
   async function handleFolderScan(e) {
@@ -649,7 +692,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
   const cmdActions = [
     ...(project.url ? [{ id: "full", label: "Run website analysis", icon: Gauge, run: runFullAudit }] : []),
     ...(project.url ? [{ id: "cdp", label: "Capture Website DevTools (CDP)", icon: TerminalSquare, run: () => runLiveBrowserCapture() }] : []),
-    { id: "wing-ai", label: "Open Wing AI Repair Assistant", icon: WingAiIcon, run: () => setWingAiOpen(true) },
+    { id: "wing-ai", label: "Open Wing AI Repair Assistant", icon: WingAiIcon, run: () => {setAiDetails({});setWingAiOpen(true)} },
     { id: "pdf", label: "Export PDF Report", icon: FileDown, run: exportPdf },
   ];
 
@@ -663,24 +706,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
     };
   }
   const renderReview = (details = {}) => (
-    <QuickReview key={scope + section} scope={scope} section={section} details={details}
-      label={PROJECT_SECTIONS.find(item => item.id === section)?.label || section}
-      onAdvanced={() => setWingAiOpen(true)}
-      data={{
-        http: page?.status, headers: page?.status ? audits.security?.checks || [] : [],
-        tls: sslInfo?.error || sslInfo?.applicable === false ? undefined : sslInfo?.valid,
-        requests: devNetwork.length, failures: devNetwork.filter(r=>r.failed || r.status>=400).length,
-        unknown: devNetwork.filter(r=>!r.status).length,
-        apiStatus: network.findLast(r=>r.source==="API Testing")?.status,
-        seo: seo?.issues?.length, seoScore: seo?.score, scores: lhAudit?.scores,
-        lcpMs: lhAudit?.metrics?.lcpMs, cls: lhAudit?.metrics?.cls,
-        seoIssues: seo?.issues?.slice(0,6).map(i=>i.id),
-        failedAudits: Object.values(lhAudit?.categories || {}).flatMap(c=>
-          c.audits?.filter(a=>a.status==="failed").map(a=>a.id) || []).slice(0,6),
-        files: explorerFiles.length, routes: code.routes?.length, reports: savedReports.length,
-        samples: monitors.length, latestMonitorStatus: monitors[0]?.httpStatus,
-        issues: reviewItems.slice(0,4).map(f=>f.category+" / "+f.severity)
-      }}/>
+    <QuickReview onOpen={() => {setAiDetails(details);setWingAiOpen(true)}}/>
   );
 
   return (
@@ -919,32 +945,18 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
             </div>
           )}
 
-          {/* 2. WEBSITE DEVTOOLS (Elements, Console, Network, Sources, Performance, Application, Security) */}
-          {section === "devtools" && (
-            <WebsiteDevTools
-              project={project}
-              deep={deep}
-              page={page}
-              sslInfo={sslInfo}
-              network={devNetwork}
-              logs={activity.filter(a=>a.text?.startsWith("Network ·"))}
-              events={events}
-              busy={Boolean(busy)}
-              onCapture={runLiveBrowserCapture}
-              onClearConsole={() => setEvents([])}
-              onClearNetwork={() => { logCapture("Cleared requests");setNetwork([]); setNetworkScan(null); setHiddenHttpEvidence(page?.observedAt || null); setDeep((d) => (d ? { ...d, network: [] } : d)); }}
-              networkScan={networkScan}
-              onImportHar={() => harRef.current?.click()}
-              onAddManualConsole={(txt) => {
-                const lines = txt.split("\n").filter((s) => s.trim()).map((message) => ({
-                  ...eventRow({ message, kind: /error|exception|failed/i.test(message) ? "error" : /warn/i.test(message) ? "warn" : "log" }),
-                  level: /error|exception|failed/i.test(message) ? "error" : /warn/i.test(message) ? "warn" : "info",
-                  source: "manual",
-                  timestamp: Date.now(),
-                }));
-                setEvents((prev) => [...prev, ...lines].slice(-300));
-              }}
-            />
+          {/* Browser workbench: one real capture feeds viewport + original DevTools panels. */}
+          {(section === "devtools" || section === "web-preview") && (
+            <WebPreviewPage key={scope} project={project} page={page} code={code}
+              captureBusy={Boolean(busy)} onCapture={runLiveBrowserCapture} onContentAudit={setContentAudit}
+              inspector={{
+                deep,page,sslInfo,network:devNetwork,events,busy:Boolean(busy),networkScan,
+                logs:activity.filter(a=>a.text?.startsWith("Network ·")),
+                onClearConsole:()=>{setEvents([]);setDeep(d=>d?{...d,console:[]}:d)},
+                onClearNetwork:()=>{logCapture("Cleared requests");setNetwork([]);setNetworkScan(null);setHiddenHttpEvidence(page?.observedAt||null);setDeep(d=>d?{...d,network:[]}:d)},
+                onImportHar:()=>harRef.current?.click(),
+                onAddManualConsole:txt=>setEvents(prev=>[...prev,...txt.split("\n").filter(s=>s.trim()).map(message=>({...eventRow({message,kind:/error|exception|failed/i.test(message)?"error":/warn/i.test(message)?"warn":"log"}),source:"manual",timestamp:Date.now()}))].slice(-300)),
+              }}/>
           )}
 
           {/* 3. API TESTING */}
@@ -959,7 +971,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
                 const file=localFileObjs.find(f=>(f.webkitRelativePath||f.name).replace(/^[^/]+\//,"")===path);
                 if(file)return file.text();
                 if(localContents[path]!=null)return localContents[path];
-                const result=await api("github/file",{repo:repoInput||project.repo,path,ref:activeBranch});
+                const result=await api("github/file",{repo:repoInput||project.repo,path,ref:code.repo===(repoInput||project.repo)&&code.commit?code.commit:activeBranch});
                 return result.content;
               }}
               onRecordNetwork={(r) => setNetwork((n) => [...n, {...requestRow(r),mimeType:r.mimeType,bytes:r.bytes,source:"API Testing"}].slice(-500))}
@@ -982,7 +994,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
                       <h3>Image &amp; Media Asset Summary</h3>
                       <p>Counts and transfer details only. Open <strong>WebPreview</strong> to browse thumbnails, routes, and download assets.</p>
                     </div>
-                    <button type="button" className="btn small secondary" onClick={() => setSection("web-preview")}>
+                    <button type="button" className="btn small secondary" onClick={() => setSection("devtools")}>
                       <MonitorSmartphone size={14} /> Open WebPreview
                     </button>
                   </div>
@@ -1010,9 +1022,6 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
           })()}
 
           {/* 5. SECURITY */}
-          {section === "web-preview" && (
-            <WebPreviewPage project={project} page={page} code={code} />
-          )}
 
           {section === "security" && (() => {
             const secChecks = audits.security?.checks || [];
@@ -1372,11 +1381,13 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
         <WingAiDrawer
           open
           onClose={() => setWingAiOpen(false)}
-          project={project}
-          findings={reviewItems}
-          activeFile={activeFile}
-          repoCode={code}
-          repoFiles={explorerFiles}
+          project={project} scope={scope} section={section}
+          label={PROJECT_SECTIONS.find(item=>item.id===section)?.label || section}
+          details={aiDetails} findings={findings} knowledge={knowledge}
+          refreshStatus={refreshStatus} autoSync={autoSync} onToggleSync={()=>setAutoSync(prev=>{try{localStorage.setItem("auto:"+scope,prev?"off":"on")}catch{}return !prev})}
+          activeFile={activeFile} highlightLines={highlightLines}
+          repoCode={code} linked={linked}
+          onOpenSource={(path,line)=>{setWingAiOpen(false);openFileInEditor(path,line)}}
         />
       )}
       <CommandPalette open={cmdOpen} onOpenChange={setCmdOpen} modules={PROJECT_SECTIONS.map((s) => ({ id: s.id, title: s.label, icon: s.icon }))} actions={cmdActions} onSelectModule={setSection} />

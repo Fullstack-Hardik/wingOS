@@ -17,26 +17,34 @@ import {
   ExternalLink,
   Sparkles,
   RefreshCw,
+  TerminalSquare,
   Code2,
   Globe,
 } from "lucide-react";
 import { api } from "../lib/api.mjs";
+import { sameProjectOrigin } from "../lib/project-knowledge.mjs";
+import WebsiteDevTools from "../features/devtools/WebsiteDevTools";
 
 const VIEWPORTS = [
   { id: "desktop", label: "Desktop", width: "100%", icon: Monitor },
   { id: "laptop", label: "Laptop", width: "1024px", icon: Laptop },
   { id: "tablet", label: "Tablet", width: "768px", icon: Tablet },
   { id: "mobile", label: "Mobile", width: "390px", icon: Smartphone },
-  { id: "compact", label: "Small", width: "360px", icon: Smartphone },
 ];
 
-export default function WebPreviewPage({ project, page = null, code = null }) {
+export default function WebPreviewPage({ project, page = null, code = null, inspector, captureBusy, onCapture, onContentAudit }) {
   const [data, setData] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [expanded, setExpanded] = useState({});
-  const [activeUrl, setActiveUrl] = useState(project?.url || "");
-  const [viewport, setViewport] = useState("desktop");
+  const [activeUrl, setActiveUrl] = useState(inspector?.deep?.url && sameProjectOrigin(project?.url,inspector.deep.url) ? inspector.deep.url : project?.url || "");
+  const [viewport, setViewport] = useState(inspector?.deep?.captureOptions?.device || "desktop");
+  const [throttle, setThrottle] = useState(inspector?.deep?.captureOptions?.throttle || "none");
+  const [disableCache, setDisableCache] = useState(Boolean(inspector?.deep?.captureOptions?.disableCache));
+  const [preserve, setPreserve] = useState(false);
+  const [inventoryOpen, setInventoryOpen] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(true);
+  const [address, setAddress] = useState(activeUrl);
   const [aiSummary, setAiSummary] = useState("");
   const [aiBusy, setAiBusy] = useState(false);
 
@@ -59,9 +67,11 @@ export default function WebPreviewPage({ project, page = null, code = null }) {
     try {
       const res = await api("seo/content-audit", { url: project.url });
       setData(res);
+      setInventoryOpen(true);
+      onContentAudit?.({ at: Date.now(), totalPages: res.totalPages, fonts: res.allFonts?.length || 0, images: res.allImages?.length || 0, paths: (res.pages || []).slice(0, 30).map(p => p.path) });
       if (res.pages?.length) {
         setExpanded({ [res.pages[0].path]: true });
-        setActiveUrl(res.pages[0].url);
+        selectAddress(res.pages[0].url);
       }
     } catch (e) {
       setError(e.message || "Could not scan site pages.");
@@ -107,94 +117,83 @@ export default function WebPreviewPage({ project, page = null, code = null }) {
   }
 
   const totalH1 = (data?.pages || []).reduce((n, p) => n + (p.headingCounts?.h1 || 0), 0);
-  const currentVp = VIEWPORTS.find((v) => v.id === viewport) || VIEWPORTS[0];
   const previewSrc = activeUrl || project?.url || "";
+  const capture = inspector?.deep;
+  const preview = capture?.preview;
+  const samePage = (()=>{try{return new URL(capture?.url).href===new URL(previewSrc).href}catch{return false}})();
+  const matches = samePage && capture?.captureOptions?.device === viewport && capture?.captureOptions?.throttle === throttle && Boolean(capture?.captureOptions?.disableCache) === disableCache;
+  const image = matches && typeof preview?.dataUrl === "string" && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(preview.dataUrl) ? preview : null;
+  function selectAddress(url) {
+    try {
+      const value = new URL(url, project.url);
+      if (!sameProjectOrigin(project.url, value.href)) throw Error("Choose a route on the connected project origin.");
+      if (value.search) throw Error("Use API Testing for URLs with query parameters.");
+      value.hash = "";
+      setActiveUrl(value.href);
+      setAddress(value.href);
+      setError("");
+      return value.href;
+    } catch (e) { setError(e.message); return null; }
+  }
+  function runCapture(options = {}, url = previewSrc) {
+    if (!sameProjectOrigin(project.url, url)) return;
+    setError("");
+    onCapture?.({ device: viewport, throttle, disableCache, preserve, ...options, targetUrl: url, capturePreview: true });
+  }
+  function navigate(e) {
+    e.preventDefault();
+    const url = selectAddress(address);
+    if (url) runCapture({}, url);
+  }
 
   return (
-    <div className="flow wpPage">
-      {/* Header */}
+    <div className="flow wpPage browserWorkbench">
       <div className="row spread wrap gap">
         <div>
-          <h1>WebPreview</h1>
-          <p className="hint" style={{ marginTop: 2 }}>
-            Test responsiveness across devices, inspect every route, headings, tags, technologies, fonts, content, and images.
-          </p>
+          <h1>WebPreview &amp; DevTools</h1>
+          <p className="hint">Inspect a real isolated browser capture. Network, Console, Elements and the viewport use the same session.</p>
         </div>
         <div className="row gap wrap">
-          {data && (
-            <button type="button" className="btn small secondary" disabled={aiBusy} onClick={summarizeWithAi}>
-              {aiBusy ? <Loader2 size={14} className="spin" /> : <Sparkles size={14} />}
-              {aiBusy ? "Summarizing…" : "AI Summary"}
-            </button>
-          )}
-          <button type="button" className="btn small" disabled={busy || !project?.url} onClick={scanSite}>
-            {busy ? <Loader2 size={14} className="spin" /> : data ? <RefreshCw size={14} /> : <MonitorSmartphone size={14} />}
-            {busy ? "Scanning routes…" : data ? "Rescan site" : "Scan all routes"}
-          </button>
+          <button type="button" className="btn small secondary" onClick={() => setPreviewOpen(v => !v)} aria-expanded={previewOpen}><MonitorSmartphone size={14}/>{previewOpen ? "Hide preview" : "Show preview"}</button>
+          <button type="button" className="btn small secondary" onClick={() => setInventoryOpen(v => !v)} aria-expanded={inventoryOpen}><Layers size={14}/>Site inventory</button>
         </div>
       </div>
-
       {error && <div className="alert" role="alert">{error}</div>}
-
-      {aiSummary && (
-        <section className="wingAiCard seoAiSummary">
-          <div className="wingAiCardHead">
-            <span className="wingAiCardEyebrow">Wing AI · WebPreview Summary</span>
+      <section className="auditPanel wpViewportCard">
+        <form className="wpViewportBar" onSubmit={navigate}>
+          <label className="browserAddress"><Globe size={15}/><input aria-label="Project page URL" value={address} onChange={e => setAddress(e.target.value)} placeholder="Project page or /route" disabled={!project?.url || captureBusy}/></label>
+          <button type="submit" className="btn small" disabled={!project?.url || captureBusy}>
+            {captureBusy ? <Loader2 size={14} className="spin"/> : <RefreshCw size={14}/>} {captureBusy ? "Capturing…" : "Open & capture"}
+          </button>
+          {previewSrc && <a href={previewSrc} target="_blank" rel="noreferrer noopener" className="btn small secondary">Open live <ExternalLink size={12}/></a>}
+        </form>
+        <div className="wpViewportBar browserOptions">
+          <div className="wpDevicePills" role="group" aria-label="Capture device">
+            {VIEWPORTS.map(({id,label,icon:Icon}) => <button key={id} type="button" disabled={captureBusy} aria-pressed={viewport===id} onClick={()=>setViewport(id)} title={label}><Icon size={14}/><span>{label}</span></button>)}
           </div>
-          <div className="wingAiCardAnswer">{aiSummary}</div>
-        </section>
-      )}
-
-      {/* Live Responsive Website Preview Frame */}
-      {previewSrc && (
-        <section className="auditPanel wpViewportCard">
-          <div className="wpViewportBar">
-            <div className="row gap wrap" style={{ minWidth: 0 }}>
-              <Globe size={15} className="orange" />
-              <span className="mono wpUrlText" title={previewSrc}>{previewSrc}</span>
-            </div>
-            <div className="row gap wrap">
-              <div className="wpDevicePills" role="tablist" aria-label="Device viewport">
-                {VIEWPORTS.map(({ id, label, icon: Icon }) => (
-                  <button
-                    key={id}
-                    type="button"
-                    aria-pressed={viewport === id}
-                    onClick={() => setViewport(id)}
-                    title={`${label} viewport`}
-                  >
-                    <Icon size={13} />
-                    <span>{label}</span>
-                  </button>
-                ))}
-              </div>
-              <a
-                href={previewSrc}
-                target="_blank"
-                rel="noreferrer"
-                className="btn small secondary"
-              >
-                Open live <ExternalLink size={12} />
-              </a>
-            </div>
-          </div>
-          <div className="wpStage">
-            <iframe
-              key={previewSrc}
-              title="Responsive website preview"
-              src={previewSrc}
-              sandbox="allow-scripts allow-same-origin allow-forms"
-              referrerPolicy="no-referrer"
-              className="wpFrame"
-              style={{ width: currentVp.width }}
-            />
-          </div>
-          <small className="dim" style={{ padding: "6px 14px", display: "block" }}>
-            Some sites block embedding via X-Frame-Options or CSP — use <strong>Open live</strong> if the frame stays blank.
-          </small>
-        </section>
-      )}
-
+          <label>Connection <select value={throttle} disabled={captureBusy} onChange={e=>setThrottle(e.target.value)}><option value="none">Unthrottled</option><option value="fast4g">Fast 4G</option><option value="slow4g">Slow 4G</option></select></label>
+          <label className="miniCheck"><input type="checkbox" checked={disableCache} disabled={captureBusy} onChange={e=>setDisableCache(e.target.checked)}/>Disable cache</label>
+          <label className="miniCheck"><input type="checkbox" checked={preserve} disabled={captureBusy} onChange={e=>setPreserve(e.target.checked)}/>Keep previous</label>
+          <button type="button" className="btn small secondary" disabled={captureBusy || !previewSrc} onClick={()=>runCapture()}><RefreshCw size={14}/>Reload capture</button>
+        </div>
+        {previewOpen && <div className="browserCaptureStage">
+          {image ? <img src={image.dataUrl} alt={"Captured website viewport, "+viewport} width={image.width} height={image.height} className={"browserCaptureImage "+viewport}/> : <div className="browserCaptureEmpty"><MonitorSmartphone size={34}/><strong>{captureBusy ? "Opening isolated browser…" : "No viewport captured for these settings"}</strong><small>{capture?.partial ? "Partial browser evidence is available below." : "Open & capture to render the selected project page."}</small></div>}
+        </div>}
+        <div className="browserCaptureMeta">
+          <span><TerminalSquare size={13}/> {capture ? "Last capture: "+(capture.finalUrl || capture.url) : "Browser capture pending"}</span>
+          <span>{capture?.observedAt ? new Date(capture.observedAt).toLocaleString()+" · "+(capture.captureOptions?.device || "unknown device") : "No browser evidence yet"}</span>
+        </div>
+        <p className="browserCaptureNote">Read-only viewport snapshot from the capture worker, not an iframe or your signed-in browser. Changes to device or address require a new capture.</p>
+      </section>
+      <section className="browserDevDock">
+        <WebsiteDevTools {...inspector} project={project} embedded onCapture={() => runCapture()}/>
+      </section>
+      {inventoryOpen && <section className="flow browserInventory">
+        <div className="row spread wrap gap"><div><h2>Site inventory</h2><p className="hint">Scan public pages, headings, fonts, images and source-declared packages.</p></div><div className="row gap">
+          {data && <button type="button" className="btn small secondary" disabled={aiBusy} onClick={summarizeWithAi}>{aiBusy ? <Loader2 size={14} className="spin"/> : <Sparkles size={14}/>} AI summary</button>}
+          <button type="button" className="btn small" disabled={busy || !project?.url} onClick={scanSite}>{busy ? <Loader2 size={14} className="spin"/> : <RefreshCw size={14}/>} {busy ? "Scanning…" : data ? "Rescan site" : "Scan site"}</button>
+        </div></div>
+        {aiSummary && <div className="wingAiCard"><div className="wingAiCardAnswer">{aiSummary}</div></div>}
       {/* Bento KPI Strip (Overview/Homepage design language) */}
       <div className="seoContentKpis wpKpiGrid">
         <div className="tbCard tint-blue labOvCard">
@@ -289,7 +288,7 @@ export default function WebPreviewPage({ project, page = null, code = null }) {
                   aria-expanded={isOpen}
                   onClick={() => {
                     setExpanded((prev) => ({ ...prev, [p.path]: !prev[p.path] }));
-                    setActiveUrl(p.url);
+                    selectAddress(p.url);
                   }}
                 >
                   <span className="row gap" style={{ minWidth: 0 }}>
@@ -313,9 +312,9 @@ export default function WebPreviewPage({ project, page = null, code = null }) {
                       <button
                         type="button"
                         className="btn small secondary"
-                        onClick={() => setActiveUrl(p.url)}
+                        onClick={() => { const url=selectAddress(p.url); if(url) runCapture({},url); }}
                       >
-                        <MonitorSmartphone size={13} /> Preview in viewport
+                        <MonitorSmartphone size={13} /> Capture page
                       </button>
                     </div>
                     {p.description && (
@@ -389,6 +388,7 @@ export default function WebPreviewPage({ project, page = null, code = null }) {
           })}
         </section>
       )}
+      </section>}
     </div>
   );
 }

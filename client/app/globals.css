@@ -8010,3 +8010,56 @@ summary {
     display: none;
   }
 }
+
+/* Unified WingOS browser workbench and project intelligence chat */
+.browserWorkbench .browserAddress{flex:1;display:flex;align-items:center;min-width:180px;gap:9px;background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:0 10px;color:var(--dim)}
+.browserWorkbench .browserAddress input{flex:1;min-width:0;background:transparent;border:0;padding:9px 0;font:12px var(--mono,monospace);color:var(--ink)}
+.browserWorkbench .browserOptions{justify-content:flex-start;gap:14px}
+.browserOptions label{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--dim)}
+.browserOptions select{width:auto;max-width:150px;padding:5px 8px}
+.browserCaptureStage{display:flex;justify-content:center;align-items:center;background:#15171b;min-height:220px;max-height:480px;overflow:auto;padding:18px}
+.browserCaptureImage{display:block;width:auto;height:auto;max-width:100%;max-height:440px;object-fit:contain;border:1px solid #45464a;border-radius:5px;background:white}
+.browserCaptureImage.mobile{max-height:420px}.browserCaptureImage.tablet{max-height:420px}
+.browserCaptureEmpty{display:grid;justify-items:center;gap:10px;text-align:center;padding:30px;color:#b4bac5}
+.browserCaptureEmpty strong{color:#f2f3f6}.browserCaptureEmpty small{max-width:400px}
+.browserCaptureMeta{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;padding:8px 14px;border-top:1px solid var(--line);font-size:11px;color:var(--dim)}
+.browserCaptureMeta span{display:flex;align-items:center;gap:6px;overflow-wrap:anywhere;min-width:0}
+.browserCaptureNote{font-size:11px;color:var(--dim);margin:0;padding:0 14px 10px}
+.browserDevDock{min-width:0;border-radius:9px;border:1px solid var(--line);background:var(--bg);padding:10px;overflow:hidden}
+.browserDevDock .wnPanel{min-width:0}.browserInventory{padding-top:8px}
+.projectAiDialog{position:fixed;inset:0 0 0 auto;margin:0;width:min(100%,540px);height:100dvh;max-height:100dvh;max-width:100%;border:0;border-left:1px solid var(--line);background:var(--bg);color:var(--ink);padding:0;overflow:hidden;box-shadow:-20px 0 65px #0004}
+.projectAiDialog[open]{display:flex;flex-direction:column}
+.projectAiDialog::backdrop{background:#0006}
+.projectAiHeader{display:flex;align-items:center;gap:12px;padding:15px 17px;border-bottom:1px solid var(--line);background:var(--sidebar)}
+.projectAiHeader strong{font-size:16px}.projectAiHeader p{font-size:11px;color:var(--dim);margin:2px 0 0;overflow-wrap:anywhere}
+.projectAiMark{display:grid;place-items:center;width:37px;height:37px;border-radius:10px;background:color-mix(in srgb,var(--copper) 16%,var(--bg));color:var(--copper);flex:none}
+.projectAiContext{padding:12px 15px;border-bottom:1px solid var(--line);flex-shrink:0;display:grid;gap:10px;max-height:38vh;overflow:auto}
+.projectAiContext strong{display:flex;align-items:center;gap:6px;font-size:12px}
+.projectAiContextGrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.projectAiContextGrid>div{padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--tile);display:grid;gap:3px;min-width:0}
+.projectAiContextGrid small{font-size:10px;color:var(--dim);overflow-wrap:anywhere}.projectAiContextGrid b{font-size:12px;overflow-wrap:anywhere}
+.projectAiFindToggle{display:flex;align-items:center;gap:5px;color:var(--ink);font-weight:600;font-size:12px;text-align:left}
+.projectAiFindToggle span{margin-left:auto;color:var(--dim);font-variant-numeric:tabular-nums}
+.projectAiFindings{display:grid;gap:4px;max-height:142px;overflow:auto}
+.projectAiFindings>button{display:flex;align-items:center;gap:8px;text-align:left;padding:7px;border:1px solid var(--line);border-radius:6px;color:var(--ink);background:var(--tile)}
+.projectAiFindings>button.active{border-color:var(--copper)}.projectAiFindings>button>span:nth-child(2){flex:1;font-size:11px;overflow-wrap:anywhere}
+.projectAiFindings small{display:block;color:var(--dim);font-size:10px;margin-top:3px}
+.projectAiThread{flex:1;min-height:0;overflow:auto;padding:16px;display:flex;flex-direction:column;gap:15px}
+.projectAiWelcome{margin:auto 0;text-align:center;padding:20px 12px;display:grid;justify-items:center;gap:9px;color:var(--dim)}
+.projectAiWelcome h2{font-size:19px;color:var(--ink);margin:0}.projectAiWelcome p{max-width:380px;font-size:13px;line-height:1.6}
+.projectAiWelcome svg{color:var(--copper)}.projectAiMessage{display:grid;gap:10px}
+.projectAiQuestion{justify-self:end;max-width:92%;background:var(--tile);padding:10px 13px;border:1px solid var(--line);border-radius:12px 12px 2px 12px;font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere}
+.projectAiAnswer{min-width:0;font-size:13px;line-height:1.6;overflow-wrap:anywhere}.projectAiAnswer>div:first-child small{font-size:10px;color:var(--dim)}
+.projectAiAnswer .labDocument{margin:8px 0;overflow:auto;max-width:100%}.projectAiSource{font-size:11px;border:1px solid var(--line);border-radius:7px;padding:7px}
+.projectAiSource button{display:flex;align-items:center;gap:4px;text-align:left;overflow-wrap:anywhere;margin-top:6px}
+.projectAiComposer{border-top:1px solid var(--line);padding:10px 15px 15px;background:var(--sidebar);display:grid;gap:8px}
+.projectAiInclude{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:11px;color:var(--ink)}.projectAiInclude small{color:var(--dim);font-size:10px}
+.projectAiInput{border:1px solid var(--line);background:var(--bg);border-radius:13px;overflow:hidden;padding:9px}
+.projectAiInput:focus-within{border-color:var(--copper)}
+.projectAiInput textarea{display:block;width:100%;box-sizing:border-box;resize:vertical;max-height:150px;min-height:62px;border:0;background:transparent;padding:3px;color:var(--ink);font:inherit;font-size:13px;outline:0}
+.projectAiInput small{font-size:10px;color:var(--dim)}.projectAiInput .btn{border-radius:8px}
+.projectAiHistory{padding:12px 15px;border-bottom:1px solid var(--line);max-height:30vh;overflow:auto;background:var(--sidebar);display:grid;gap:6px}
+.projectAiHistoryRow{display:flex;align-items:center;gap:5px}.projectAiHistoryRow>button:first-child{flex:1;min-width:0;text-align:left;padding:8px;border:1px solid var(--line);border-radius:7px;color:var(--ink)}
+.projectAiHistoryRow>button:first-child[aria-pressed=true]{border-color:var(--copper)}
+.projectAiHistoryRow strong,.projectAiHistoryRow small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}.projectAiHistoryRow small{color:var(--dim);font-size:10px}
+@media(max-width:620px){.browserCaptureStage{max-height:370px;padding:8px}.browserCaptureImage{max-height:345px}.projectAiDialog{border-left:0}.projectAiContext{max-height:35vh}.projectAiHeader{padding:11px}.projectAiThread{padding:11px}.projectAiComposer{padding:8px 10px 12px}}
