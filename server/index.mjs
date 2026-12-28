@@ -314,8 +314,14 @@ const server = createServer(async (req, res) => {
 
   // Public latest GitHub commit metadata for top navbar badge
   if (path === "meta/latest-commit" && method === "GET") {
-    const commit = await getLatestCommit();
-    return sendJson(res, commit, 200, { "Cache-Control": "public, max-age=120" });
+    try {
+      const repoParam = reqUrl.searchParams.get("repo") || "";
+      const refParam = reqUrl.searchParams.get("ref") || "";
+      const commit = await getLatestCommit(repoParam, null, refParam);
+      return sendJson(res, commit, 200, { "Cache-Control": "public, max-age=60" });
+    } catch (e) {
+      return fail(e.message || "Invalid repository.", 400);
+    }
   }
 
   // Lightweight Authorized Monitoring SDK
@@ -743,6 +749,18 @@ const server = createServer(async (req, res) => {
         const result = await auth.api.getAccessToken({headers:webHeaders,body:{accountId:linked.id}});
         return result?.accessToken;
       } catch { return null; }
+    }
+    if (method === "GET" && path === "github/latest-commit") {
+      if (!(await allow("repos", owner, 30))) return many();
+      try {
+        const repoParam = reqUrl.searchParams.get("repo") || "";
+        const refParam = reqUrl.searchParams.get("ref") || "";
+        const token = await githubToken();
+        const commit = await getLatestCommit(repoParam, token, refParam);
+        return sendJson(res, commit, 200, { "Cache-Control": "private, max-age=60" });
+      } catch (e) {
+        return fail(e.message || "Could not fetch latest commit.", 400);
+      }
     }
     if (method === "GET" && path === "github/repos") {
       if (!(await allow("repos",owner,20))) return many();

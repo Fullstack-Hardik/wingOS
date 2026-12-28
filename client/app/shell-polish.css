@@ -1,16 +1,21 @@
 /* ============================================================================
- * WingOS Shell Polish — Thin, Sharp Navbar & Sidebar + GitHub Commit Pill
- * Aesthetic: Family / Help Scout / Notion / Raycast (clean hairlines, calm density)
+ * WingOS Design System & Shell Polish
+ * - Fresh, thin Workspace & Home Navbars (Family / Help Scout / Notion / Raycast)
+ * - Identical collapsible sidebar on EVERY page (including API Testing!)
+ * - Unified Project GitHub Commit + Synced + Auto On/Off pill
+ * - Button-matched Wing AI Chat Drawer (clean, auto-scroll, hidden scrollbar)
+ * - Proper Open Graph / Twitter Cards, Monitoring SDK guide & Pulse charts
+ * - Cohesive Overview, Security & Repository Packages polish
  * ============================================================================ */
 
-/* 1. Thin, refined workspace & hub top navbar */
+/* 1. Fresh Thin Workspace Navbar */
 .workHeader {
   height: 46px !important;
   min-height: 46px !important;
   padding: 0 12px !important;
   gap: 8px !important;
-  background: color-mix(in srgb, var(--sidebar) 90%, transparent) !important;
-  border-bottom: 1px solid color-mix(in srgb, var(--line) 85%, transparent) !important;
+  background: color-mix(in srgb, var(--sidebar) 92%, transparent) !important;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 88%, transparent) !important;
   backdrop-filter: blur(18px) saturate(140%) !important;
   -webkit-backdrop-filter: blur(18px) saturate(140%) !important;
   position: sticky;
@@ -27,23 +32,23 @@
   height: 24px !important;
 }
 .workHeader .icon {
-  width: 29px;
-  height: 29px;
+  width: 28px;
+  height: 28px;
   border-radius: 7px;
   color: var(--dim);
   transition: background 120ms ease, color 120ms ease;
 }
 .workHeader .icon:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--elevated) 85%, transparent);
+  background: color-mix(in srgb, var(--elevated) 90%, transparent);
   color: var(--ink);
 }
 .workHeader .cmdTrigger {
-  height: 28px;
+  height: 27px;
   padding: 0 8px;
   gap: 6px;
   border-radius: 7px;
-  font-size: 11.5px;
-  background: color-mix(in srgb, var(--bg) 75%, transparent);
+  font-size: 11px;
+  background: color-mix(in srgb, var(--bg) 78%, transparent);
   border: 1px solid color-mix(in srgb, var(--line) 90%, transparent);
   color: var(--dim);
 }
@@ -63,7 +68,7 @@
 .topNavRight .userChip {
   padding: 2px 8px 2px 2px;
   gap: 6px;
-  height: 29px;
+  height: 28px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--tile) 85%, transparent);
   border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
@@ -89,66 +94,114 @@
 }
 .workHeader .profileLink:hover {
   border-color: var(--line);
-  background: color-mix(in srgb, var(--tile) 80%, transparent);
+  background: color-mix(in srgb, var(--tile) 85%, transparent);
   color: var(--ink);
 }
 
-/* Shared TopNav (Tools / Browser / YouTube / etc.) */
+/* Shared TopNav (Browser / YouTube / Tools) */
 .topNav {
-  background: color-mix(in srgb, var(--sidebar) 90%, transparent) !important;
-  border-bottom: 1px solid color-mix(in srgb, var(--line) 85%, transparent) !important;
+  background: color-mix(in srgb, var(--sidebar) 92%, transparent) !important;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 88%, transparent) !important;
   backdrop-filter: blur(18px) saturate(140%) !important;
 }
 .topNavInner {
   height: 50px !important;
   gap: 14px !important;
 }
-.topNav .brand {
-  font-size: 18px;
-}
-.topNav .wing {
-  width: 28px;
-  height: 28px;
-}
+.topNav .brand { font-size: 17px; }
+.topNav .wing { width: 26px; height: 26px; }
 .branchNav a {
   padding: 5px 10px !important;
   font-size: 12.5px !important;
   border-radius: 7px !important;
 }
 
-/* Landing navbar */
+/* Fresh Home / Landing Navbar */
 .landing .nav {
-  height: 60px;
+  position: sticky;
+  top: 10px;
+  z-index: 40;
+  height: 52px;
+  padding: 0 14px;
+  margin-top: 10px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--sidebar) 76%, transparent);
+  border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+  backdrop-filter: blur(18px) saturate(150%);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.28);
+}
+.landing .nav .brand {
+  font-size: 17px;
+  gap: 6px;
+}
+.landing .nav .wing {
+  width: 26px;
+  height: 26px;
+}
+.landing .nav nav {
+  gap: 4px;
+  margin-left: 14px;
+}
+.landing .nav nav a {
+  padding: 5px 11px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--dim);
+  transition: background 140ms ease, color 140ms ease;
+}
+.landing .nav nav a:hover,
+.landing .nav nav a:first-child {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--elevated) 70%, transparent);
+}
+.landing .actions {
+  gap: 8px;
+}
+:root[data-theme="light"] .landing .nav {
+  background: rgba(255, 255, 255, 0.86);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
 }
 
-/* 2. GitHub Latest Commit Pill (top navbar) */
-.ghCommitPill {
+/* 2. Unified Project GitHub Commit + Sync + Auto On/Off Pill */
+.ghCommitPill,
+.ghCommitBar {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 26px;
-  max-width: 280px;
-  padding: 0 9px;
+  height: 27px;
   border-radius: 999px;
   font-size: 11px;
   line-height: 1;
   color: var(--dim);
-  background: color-mix(in srgb, var(--bg) 70%, transparent);
-  border: 1px solid color-mix(in srgb, var(--line) 90%, transparent);
-  text-decoration: none;
+  background: color-mix(in srgb, var(--bg) 78%, transparent);
+  border: 1px solid color-mix(in srgb, var(--line) 92%, transparent);
   white-space: nowrap;
   flex-shrink: 0;
   transition: border-color 140ms ease, color 140ms ease, background 140ms ease;
 }
-.ghCommitPill:hover {
-  color: var(--ink);
-  border-color: color-mix(in srgb, var(--copper) 55%, var(--line));
-  background: color-mix(in srgb, var(--elevated) 75%, transparent);
+.ghCommitPill {
+  gap: 6px;
+  max-width: 260px;
+  padding: 0 9px;
+  text-decoration: none;
 }
-.ghCommitPill.is-compact {
-  max-width: 150px;
-  padding: 0 8px;
+.ghCommitPill:hover,
+.ghCommitBar:hover {
+  border-color: color-mix(in srgb, var(--copper) 50%, var(--line));
 }
+.ghCommitBar {
+  padding: 0 4px 0 9px;
+  gap: 7px;
+}
+.ghCommitLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--dim);
+  text-decoration: none;
+}
+.ghCommitLink:hover { color: var(--ink); }
 .ghCommitDot {
   width: 5px;
   height: 5px;
@@ -168,7 +221,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  min-width: 0;
+  max-width: 140px;
   color: var(--dim);
 }
 .ghCommitAge {
@@ -177,31 +230,82 @@
   color: var(--muted);
   flex-shrink: 0;
 }
-:root[data-theme="light"] .ghCommitPill {
-  background: rgba(255, 255, 255, 0.85);
+.ghCommitSep {
+  width: 1px;
+  height: 14px;
+  background: color-mix(in srgb, var(--line) 90%, transparent);
+  flex-shrink: 0;
+}
+.ghCommitSync {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.ghSyncBtn {
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--dim);
+}
+.ghSyncBtn:hover:not(:disabled) {
+  background: var(--elevated);
+  color: var(--ink);
+}
+.ghSyncText {
+  font-size: 10.5px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+}
+.ghSyncText.is-err { color: #fb7185; }
+.ghAutoBtn {
+  height: 19px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 560;
+  background: var(--elevated);
+  color: var(--dim);
+  border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+.ghAutoBtn.is-on {
+  color: #34d399;
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(16, 185, 129, 0.35);
+}
+:root[data-theme="light"] .ghCommitPill,
+:root[data-theme="light"] .ghCommitBar {
+  background: rgba(255, 255, 255, 0.9);
 }
 
-/* 3. Thin, refined Notion / Raycast collapsible sidebar */
-.wsBody {
+/* 3. Identical Thin Sidebar on EVERY page (including API Testing!) */
+.wsBody,
+.flatWorkspace .wsBody.apiLeftRail,
+.flatWorkspace.labShell .wsBody.apiLeftRail {
+  display: grid !important;
   grid-template-columns: 192px minmax(0, 1fr) !important;
   transition: grid-template-columns 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-.wsShell.is-collapsed .wsBody {
+.wsShell.is-collapsed .wsBody,
+.wsShell.is-collapsed .wsBody.apiLeftRail {
   grid-template-columns: 50px minmax(0, 1fr) !important;
 }
-.wsSidebar.sxpRail {
+.wsSidebar.sxpRail,
+.flatWorkspace .wsBody.apiLeftRail > .wsSidebar.sxpRail {
   top: 46px !important;
   height: calc(100dvh - 46px) !important;
   padding: 10px 7px !important;
   background: color-mix(in srgb, var(--sidebar) 96%, var(--bg)) !important;
-  box-shadow: inset -1px 0 0 color-mix(in srgb, var(--line) 85%, transparent) !important;
+  border-left: 0 !important;
+  box-shadow: inset -1px 0 0 color-mix(in srgb, var(--line) 88%, transparent) !important;
+  scrollbar-width: none !important;
 }
-.sxpRailNav {
-  gap: 2px !important;
-}
-.sxpGroup {
-  gap: 1.5px !important;
-}
+.wsSidebar.sxpRail::-webkit-scrollbar { display: none !important; }
+.sxpRailNav { gap: 2px !important; }
+.sxpGroup { gap: 1.5px !important; }
 .sxpGroup + .sxpGroup {
   margin-top: 8px !important;
   padding-top: 8px !important;
@@ -215,14 +319,19 @@
   color: var(--muted) !important;
 }
 .wsSidebar.sxpRail .wsNavItem.sxpRailItem,
-.flatWorkspace .wsSidebar.sxpRail .wsNavItem.sxpRailItem {
+.flatWorkspace .wsSidebar.sxpRail .wsNavItem.sxpRailItem,
+.flatWorkspace .wsBody.apiLeftRail .wsNavItem.sxpRailItem {
   min-height: 33px !important;
   padding: 0 9px !important;
   gap: 9px !important;
   border-radius: 8px !important;
   font-size: 12.5px !important;
   font-weight: 490 !important;
+  justify-content: flex-start !important;
   color: var(--dim) !important;
+}
+.wsShell:not(.is-collapsed) .wsBody.apiLeftRail .wsNavLabel {
+  display: inline !important;
 }
 .wsSidebar.sxpRail .wsNavItem.sxpRailItem svg {
   width: 15px !important;
@@ -232,70 +341,675 @@
   color: var(--ink) !important;
   font-weight: 580 !important;
 }
-.sxpNavPill {
+.sxpNavPill,
+.flatWorkspace .wsBody.apiLeftRail .sxpNavPill {
   border-radius: 8px !important;
   background: color-mix(in srgb, var(--elevated) 92%, transparent) !important;
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--line) 90%, var(--ink) 10%) !important;
 }
-.sxpNavPill::before {
+.sxpNavPill::before,
+.flatWorkspace .wsBody.apiLeftRail .sxpNavPill::before {
+  left: 0 !important;
+  right: auto !important;
   top: 22% !important;
   bottom: 22% !important;
   width: 2.5px !important;
+  border-radius: 0 3px 3px 0 !important;
   background: var(--copper) !important;
 }
-.wsShell.is-collapsed .wsSidebar.sxpRail {
-  padding: 10px 6px !important;
-}
-.wsShell.is-collapsed .sxpGroupLabel {
-  display: none !important;
-}
+.wsShell.is-collapsed .wsSidebar.sxpRail { padding: 10px 6px !important; }
+.wsShell.is-collapsed .sxpGroupLabel { display: none !important; }
 .wsShell.is-collapsed .wsSidebar.sxpRail .wsNavItem.sxpRailItem {
   min-height: 34px !important;
   padding: 0 !important;
   justify-content: center !important;
 }
 
-/* 4. Cleaner page guides, AI drawer & message cards */
-.auditPageGuide {
-  padding: 9px 13px !important;
-  border-radius: 9px !important;
+/* 4. Button-matched Wing AI Chat Drawer (clean, auto-scroll, hidden scrollbar) */
+dialog.wingAiChatShell {
+  position: fixed;
+  inset: 10px 10px 10px auto;
+  margin: 0;
+  width: min(450px, calc(100vw - 20px));
+  max-width: calc(100vw - 20px);
+  height: calc(100dvh - 20px);
+  max-height: calc(100dvh - 20px);
+  padding: 0;
+  border-radius: 18px;
+  border: 1px solid transparent;
+  background:
+    radial-gradient(ellipse at 32% 0%, rgba(255, 255, 255, 0.08), transparent 58%) padding-box,
+    linear-gradient(180deg, #27272b 0%, #17181c 100%) padding-box,
+    radial-gradient(ellipse at 30% 0%, rgba(255, 255, 255, 0.52), rgba(249, 115, 22, 0.35) 38%, rgba(255, 255, 255, 0.14) 75%) border-box;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.09),
+    0 24px 64px rgba(0, 0, 0, 0.62);
+  color: var(--ink);
+  overflow: hidden;
+  animation: wingAiDrawerIn 210ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+dialog.wingAiChatShell[open] {
+  display: flex;
+  flex-direction: column;
+}
+dialog.wingAiChatShell::backdrop {
+  background: rgba(8, 9, 12, 0.5);
+  backdrop-filter: blur(4px);
+}
+@keyframes wingAiDrawerIn {
+  from { opacity: 0; transform: translateX(18px) scale(0.985); }
+  to { opacity: 1; transform: translateX(0) scale(1); }
+}
+:root[data-theme="light"] dialog.wingAiChatShell {
+  background:
+    linear-gradient(180deg, #ffffff 0%, #f7f7f8 100%) padding-box,
+    linear-gradient(135deg, rgba(249, 115, 22, 0.45), rgba(15, 23, 42, 0.14)) border-box;
+  box-shadow: 0 22px 54px rgba(15, 23, 42, 0.18);
+}
+
+.wingAiNoScroll {
+  scrollbar-width: none !important;
+  -ms-overflow-style: none !important;
+}
+.wingAiNoScroll::-webkit-scrollbar {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+
+.wingAiChatHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 11px 13px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  flex: none;
+}
+:root[data-theme="light"] .wingAiChatHead {
+  border-bottom-color: rgba(15, 23, 42, 0.09);
+}
+.wingAiChatBrand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+.wingAiGlowIcon {
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  background:
+    radial-gradient(ellipse at 35% 0%, rgba(255, 255, 255, 0.25), transparent 70%),
+    linear-gradient(#373739, #252527);
+  border: 1px solid rgba(249, 115, 22, 0.42);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 0 14px rgba(249, 115, 22, 0.16);
+  flex-shrink: 0;
+}
+.wingAiBrandText {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+  min-width: 0;
+}
+.wingAiBrandText strong { font-size: 13px; font-weight: 620; }
+.wingAiBrandText small { font-size: 10.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wingAiHeadActions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.wingAiIconBtn {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--dim);
+  transition: background 120ms ease, color 120ms ease;
+}
+.wingAiIconBtn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--ink);
+}
+
+/* Minimal Context Gated Strip */
+.wingAiGateBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 12px;
+  background: rgba(255, 255, 255, 0.025);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  flex: none;
+}
+:root[data-theme="light"] .wingAiGateBar {
+  background: rgba(15, 23, 42, 0.025);
+  border-bottom-color: rgba(15, 23, 42, 0.07);
+}
+.wingAiGateToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--dim);
+}
+.wingAiGateToggle:hover { color: var(--ink); }
+.wingAiGateToggle svg.is-rot { transform: rotate(180deg); }
+.wingAiGateDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #22c55e;
+  box-shadow: 0 0 0 2px rgba(34, 197, 94, 0.2);
+  flex-shrink: 0;
+}
+.wingAiGateDot[data-state="sync"] { background: var(--copper); }
+.wingAiGateLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wingAiGateSync {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 560;
+  color: var(--dim);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  flex-shrink: 0;
+}
+.wingAiGateSync[aria-pressed="true"] {
+  color: #34d399;
+  border-color: rgba(16, 185, 129, 0.32);
+  background: rgba(16, 185, 129, 0.1);
+}
+
+.wingAiGatePanel {
+  max-height: 170px;
+  overflow-y: auto;
+  padding: 8px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  background: rgba(0, 0, 0, 0.18);
+  flex: none;
+}
+.wingAiFindingChip,
+.wingAiHistBtn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 8px;
+  font-size: 11.5px;
+  text-align: left;
+  color: var(--ink);
+  transition: background 120ms ease;
+}
+.wingAiFindingChip:hover,
+.wingAiHistBtn:hover,
+.wingAiFindingChip.is-active,
+.wingAiHistBtn.is-active {
+  background: rgba(255, 255, 255, 0.07);
+}
+.wingAiFindingTitle {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wingAiHistItem { display: flex; align-items: center; gap: 4px; }
+.wingAiHistBtn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wingAiHistBtn small { color: var(--muted); font-size: 10px; flex-shrink: 0; }
+.wingAiEmptyHint { margin: 0; font-size: 11.5px; color: var(--muted); padding: 4px; }
+
+/* Spotless Auto-Scrolling Chat Feed */
+.wingAiChatFeed {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.wingAiWelcome {
+  margin: auto 0;
+  padding: 20px 14px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+.wingAiWelcomeOrb {
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  background:
+    radial-gradient(ellipse at 35% 0%, rgba(255, 255, 255, 0.2), transparent 65%),
+    linear-gradient(145deg, #3a3a3f, #222227);
+  border: 1px solid rgba(249, 115, 22, 0.4);
+  box-shadow: 0 0 28px rgba(249, 115, 22, 0.16);
+}
+.wingAiWelcome h2 {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+.wingAiWelcome p {
+  font-size: 12.5px;
+  max-width: 290px;
+  color: var(--dim);
+  line-height: 1.5;
+}
+.wingAiStarterBtn {
+  margin-top: 4px;
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 560;
+  color: var(--ink);
+  background:
+    radial-gradient(ellipse at 38% 0%, rgba(255, 255, 255, 0.14), transparent 70%) padding-box,
+    linear-gradient(#323236, #232326) padding-box,
+    radial-gradient(ellipse at 38% 0%, rgba(255, 255, 255, 0.6), rgba(249, 115, 22, 0.35) 55%, rgba(255, 255, 255, 0.12)) border-box;
+  border: 1px solid transparent;
+  transition: filter 140ms ease;
+}
+.wingAiStarterBtn:hover { filter: brightness(1.16); }
+
+.wingAiTurn {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.wingAiUserMsg {
+  align-self: flex-end;
+  max-width: 84%;
+  padding: 8px 12px;
+  border-radius: 14px 14px 4px 14px;
+  background:
+    radial-gradient(ellipse at 38% 0%, rgba(255, 255, 255, 0.11), transparent 70%) padding-box,
+    linear-gradient(#343439, #242428) padding-box,
+    rgba(255, 255, 255, 0.14) border-box;
+  border: 1px solid transparent;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: #f8fafc;
+}
+:root[data-theme="light"] .wingAiUserMsg {
+  background: #18181b;
+  color: #fafafa;
+}
+.wingAiBotMsg {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 2px 2px 0;
+}
+.wingAiSources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 2px;
+}
+.wingAiSourceTag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--copper);
+  background: rgba(249, 115, 22, 0.1);
+  border: 1px solid rgba(249, 115, 22, 0.25);
+}
+.wingAiMsgMeta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+.wingAiCopyBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: inherit;
+  font-size: 10.5px;
+  color: var(--dim);
+  padding: 2px 6px;
+  border-radius: 5px;
+}
+.wingAiCopyBtn:hover {
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--ink);
+}
+.wingAiThinkingRow {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 11px;
+  border-radius: 10px;
+  font-size: 12px;
+  color: var(--dim);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  align-self: flex-start;
+}
+.wingAiErrBox {
+  margin: 0;
+  padding: 8px 11px;
+  border-radius: 9px;
+  font-size: 12px;
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.12);
+  border: 1px solid rgba(239, 68, 68, 0.3);
+}
+
+/* Button-matched Floating Composer */
+.wingAiComposerBox {
+  padding: 10px 12px 12px;
+  flex: none;
+}
+.wingAiComposerInner {
+  border-radius: 14px;
+  padding: 8px 10px 7px;
+  background:
+    radial-gradient(ellipse at 35% 0%, rgba(255, 255, 255, 0.08), transparent 65%) padding-box,
+    linear-gradient(#26262a, #1d1d21) padding-box,
+    radial-gradient(ellipse at 35% 0%, rgba(255, 255, 255, 0.45), rgba(249, 115, 22, 0.28) 48%, rgba(255, 255, 255, 0.12)) border-box;
+  border: 1px solid transparent;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+:root[data-theme="light"] .wingAiComposerInner {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.14);
+}
+.wingAiComposerInner textarea {
+  width: 100%;
+  resize: none;
+  border: 0 !important;
+  background: transparent !important;
+  padding: 2px !important;
   font-size: 12.5px !important;
-  line-height: 1.5 !important;
+  line-height: 1.45;
+  color: var(--ink);
+  outline: none !important;
+  box-shadow: none !important;
+}
+.wingAiComposerFoot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+}
+.wingAiSourceCheck {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--dim);
+  margin: 0 !important;
+  cursor: pointer;
+}
+.wingAiSourceCheck input { width: auto !important; margin: 0 !important; accent-color: var(--copper); }
+.wingAiSendBtn {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 560;
+  color: #fafafa;
+  background:
+    radial-gradient(ellipse at 38% 0%, rgba(255, 255, 255, 0.22), transparent 70%) padding-box,
+    linear-gradient(#3f3f44, #28282c) padding-box,
+    radial-gradient(ellipse at 38% 0%, #fff, rgba(249, 115, 22, 0.45) 55%, rgba(255, 255, 255, 0.18)) border-box;
+  border: 1px solid transparent;
+  transition: filter 140ms ease;
+}
+.wingAiSendBtn:hover:not(:disabled) { filter: brightness(1.18); }
+
+/* 5. Open Graph & Twitter Cards (clean, aligned, readable with proper line breaks) */
+.socialCardsGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 6px;
+}
+.socialCard {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 15px 16px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--line) 90%, transparent);
+  background: color-mix(in srgb, var(--tile) 90%, transparent);
+}
+.socialCard.is-og { border-top: 2px solid #8b5cf6; }
+.socialCard.is-tw { border-top: 2px solid #38bdf8; }
+.socialCardHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+}
+.socialCardHead h4 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.socialCardHead p {
+  margin: 3px 0 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--dim);
+}
+.socialScorePill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+.socialScorePill.is-ok { background: rgba(34, 197, 94, 0.14); color: #34d399; }
+.socialScorePill.is-warn { background: rgba(245, 158, 11, 0.14); color: #fbbf24; }
+.socialTagList {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.socialTagRow {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bg) 68%, transparent);
+  border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+  line-height: 1.45;
+}
+.socialTagKey {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--muted);
+  text-transform: lowercase;
+}
+.socialTagVal {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 560;
+  word-break: break-word;
+}
+.socialTagVal.is-ok { color: #34d399; }
+.socialTagVal.is-miss { color: #fb923c; }
+.socialDot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+/* 6. Monitoring SDK Guide + Distinct Heartbeat Pulse & Charts */
+.sdkGuideStrip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.sdkGuideCard {
+  display: flex;
+  gap: 10px;
+  padding: 12px 13px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--tile) 88%, transparent);
+  border: 1px solid color-mix(in srgb, var(--line) 88%, transparent);
+}
+.sdkStepNum {
+  width: 22px;
+  height: 22px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--copper);
+  background: rgba(249, 115, 22, 0.14);
+  flex-shrink: 0;
+}
+.sdkGuideCard strong {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+  margin-bottom: 2px;
+}
+.sdkGuideCard p {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--dim);
+}
+.sdkStatStrip > div {
+  padding: 10px 14px;
+}
+.sdkChartsWrap {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.sdkPulseCard,
+.sdkChartCard {
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--tile) 90%, transparent);
+  border: 1px solid color-mix(in srgb, var(--line) 88%, transparent);
+}
+.sdkPulseHead,
+.sdkChartHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.sdkPulseHead h4,
+.sdkChartHead h4 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.sdkPulseHead p {
+  margin: 2px 0 0;
+  font-size: 11.5px;
+  color: var(--dim);
+}
+.sdkPulseMeta {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--dim);
+}
+.sdkPulseStrip {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 28px;
+}
+.sdkPulseBar {
+  flex: 1;
+  min-width: 4px;
+  height: 100%;
+  border-radius: 3px;
+  transition: transform 120ms ease;
+}
+.sdkPulseBar:hover { transform: scaleY(1.12); }
+.sdkPulseBar.is-ok { background: linear-gradient(180deg, #34d399, #10b981); }
+.sdkPulseBar.is-fail { background: linear-gradient(180deg, #fb7185, #e11d48); }
+
+/* 7. General Page Guide & Spacing Harmony */
+.auditPageGuide {
+  padding: 8px 12px !important;
+  border-radius: 8px !important;
+  font-size: 12px !important;
+  line-height: 1.45 !important;
   color: var(--dim) !important;
   background: color-mix(in srgb, var(--tile) 85%, transparent) !important;
   border: 1px solid color-mix(in srgb, var(--line) 85%, transparent) !important;
   border-left: 2.5px solid var(--copper) !important;
 }
-.quickPanel > header {
-  gap: 8px;
-  padding: 10px 14px !important;
-  flex-wrap: nowrap;
+.wsContent {
+  padding: 16px clamp(14px, 2vw, 24px) 44px !important;
 }
-.quickPanel > header strong {
-  font-size: 13px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.techBento .auditPanelHead {
+  align-items: center;
+  padding-bottom: 10px;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
 }
-.quickMsgCard {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px !important;
-  border-radius: 10px !important;
-  border: 1px solid color-mix(in srgb, var(--line) 90%, transparent) !important;
-  background: color-mix(in srgb, var(--bg) 55%, var(--tile)) !important;
+.techBlockHead {
+  margin-bottom: 8px;
 }
-.quickUserBubble {
-  align-self: flex-end;
-  max-width: 88%;
-  padding: 6px 11px;
-  border-radius: 12px 12px 3px 12px;
-  background: var(--elevated);
-  border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
-  font-size: 12.5px;
-  color: var(--ink);
-  line-height: 1.45;
+.techPkgChip {
+  border-radius: 7px !important;
+  border-color: color-mix(in srgb, var(--line) 85%, transparent) !important;
 }
 .quickMsgFoot {
   display: flex;
@@ -317,16 +1031,19 @@
   background: color-mix(in srgb, var(--elevated) 55%, transparent);
   border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
 }
-.wsContent {
-  padding: 16px clamp(14px, 2vw, 24px) 44px !important;
-}
 
 @media (max-width: 960px) {
   .ghCommitMsg { display: none; }
-  .ghCommitPill { max-width: 140px; }
+  .socialCardsGrid,
+  .sdkGuideStrip { grid-template-columns: 1fr; }
 }
 @media (max-width: 720px) {
-  .ghCommitAge { display: none; }
-  .ghCommitPill { max-width: 98px; padding: 0 7px; }
-  .wsBody { grid-template-columns: 1fr !important; }
+  .ghCommitAge,
+  .ghSyncText { display: none; }
+  .wsBody,
+  .flatWorkspace .wsBody.apiLeftRail,
+  .flatWorkspace.labShell .wsBody.apiLeftRail {
+    grid-template-columns: 1fr !important;
+  }
+  .socialTagList { grid-template-columns: 1fr; }
 }

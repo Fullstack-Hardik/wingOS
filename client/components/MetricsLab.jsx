@@ -484,20 +484,46 @@ export default function MetricsLab({ audit, device, setDevice, disabled, busy, r
             </div>
           </div>
           {seo.social && (
-            <div className="seoCardGrid">
-              {Object.entries(seo.social).map(([name, tags]) => (
-                <div key={name} className="tbCard tint-violet seoMetaCard">
-                  <span className="seoMetaLabel">{name === "og" ? "Open Graph" : "Twitter Card"}</span>
-                  <div className="flow" style={{ gap: 4, width: "100%", marginTop: 4 }}>
-                    {Object.entries(tags || {}).map(([k, v]) => (
-                      <div key={k} className="row spread gap mono" style={{ fontSize: 11.5 }}>
-                        <span className="dim">{k}</span>
-                        <span className={v ? "green" : "orange"}>{String(v)}</span>
+            <div className="socialCardsGrid">
+              {Object.entries(seo.social).map(([name, tags]) => {
+                const entries = Object.entries(tags || {});
+                const presentCount = entries.filter(([, v]) => Boolean(v)).length;
+                const isOg = name === "og";
+                return (
+                  <article key={name} className={`socialCard ${isOg ? "is-og" : "is-tw"}`}>
+                    <header className="socialCardHead">
+                      <div>
+                        <h4>{isOg ? "Open Graph (og:*)" : "Twitter / X Card"}</h4>
+                        <p>
+                          {isOg
+                            ? "Controls rich link previews on Slack, WhatsApp, Discord & LinkedIn."
+                            : "Controls card layout and metadata when shared on X / Twitter."}
+                        </p>
                       </div>
-                    ))}
-                  </div>
-                </div>
-              ))}
+                      <span className={`socialScorePill ${presentCount === entries.length && entries.length ? "is-ok" : "is-warn"}`}>
+                        {presentCount}/{entries.length} set
+                      </span>
+                    </header>
+                    <div className="socialTagList">
+                      {entries.map(([k, v]) => {
+                        const isBool = typeof v === "boolean";
+                        const ok = Boolean(v);
+                        const label = isBool ? (ok ? "Present" : "Missing") : String(v || "Missing");
+                        return (
+                          <div key={k} className="socialTagRow">
+                            <span className="socialTagKey">{k}</span>
+                            <br />
+                            <span className={`socialTagVal ${ok ? "is-ok" : "is-miss"}`}>
+                              <span className="socialDot" aria-hidden="true" />
+                              {label}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </article>
+                );
+              })}
             </div>
           )}
         </section>

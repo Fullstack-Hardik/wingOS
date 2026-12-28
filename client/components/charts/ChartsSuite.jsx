@@ -272,11 +272,11 @@ export function MonitorHistoryCharts({ samples = [] }) {
         .reverse()
         .map((s) => ({
           time: new Date(s.created).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-          availability: s.httpStatus >= 200 && s.httpStatus < 400 ? 100 : 0,
+          status: s.httpStatus ?? 0,
+          ok: s.httpStatus >= 200 && s.httpStatus < 400 ? 1 : 0,
           ttfbMs: ["http-audit", "availability-check", "deep-inspector", "full-audit"].includes(s.source) ? s.ttfbMs : null,
-          lcpMs: s.lcpMs,
-          seoScore: s.seoScore,
-          errors: s.source === "deep-inspector" ? s.errorCount ?? null : null,
+          lcpMs: s.lcpMs ?? null,
+          errors: s.source === "deep-inspector" ? s.errorCount ?? 0 : 0,
         })),
     [samples],
   );
@@ -284,65 +284,89 @@ export function MonitorHistoryCharts({ samples = [] }) {
   if (!ordered.length) {
     return (
       <div className="chartEmpty">
-        No historical monitoring data recorded yet. Run an Availability Check, Website Inspector, or SEO Check to start storing real historical series.
+        No historical monitoring data recorded yet. Click <strong>Check Now</strong> or connect your SDK to populate live uptime &amp; latency charts.
       </div>
     );
   }
 
-  const seoSeries = ordered.filter((r) => typeof r.seoScore === "number");
+  const okCount = ordered.filter((d) => d.ok).length;
+  const ttfbVals = ordered.map((d) => d.ttfbMs).filter((v) => typeof v === "number" && v >= 0);
+  const avgTtfb = ttfbVals.length ? Math.round(ttfbVals.reduce((a, b) => a + b, 0) / ttfbVals.length) : null;
+  const maxTtfb = ttfbVals.length ? Math.max(...ttfbVals) : null;
 
   return (
-    <div className="twoColCharts">
-      <div className="surface pad flow">
-        <h4>Observed HTTP availability &amp; captured console errors</h4>
-        <div style={{ width: "100%", height: 220 }}>
-          <ResponsiveContainer width="100%" height="100%">
-            <AreaChart data={ordered}>
-              <CartesianGrid strokeDasharray="3 3" stroke="var(--line)" />
-              <XAxis dataKey="time" tick={{ fill: "var(--dim)", fontSize: 10 }} />
-              <YAxis tick={{ fill: "var(--dim)", fontSize: 10 }} />
-              <Tooltip contentStyle={{ background: "var(--tile)", border: "1px solid var(--line)", color: "var(--ink)" }} />
-              <Legend />
-              <Area type="stepAfter" dataKey="availability" name="HTTP success (100 = yes)" stroke="#34d399" fill="rgba(52,211,153,0.18)" />
-              <Line type="monotone" dataKey="errors" name="Browser console errors" stroke="#ef4444" />
-            </AreaChart>
-          </ResponsiveContainer>
+    <div className="sdkChartsWrap">
+      <div className="sdkPulseCard">
+        <div className="sdkPulseHead">
+          <div>
+            <h4>Heartbeat Pulse</h4>
+            <p>Each bar represents one recorded availability sample ({okCount}/{ordered.length} healthy).</p>
+          </div>
+          <span className="sdkPulseMeta">
+            {avgTtfb != null ? `Avg ${avgTtfb} ms` : "Latency pending"}
+            {maxTtfb != null ? ` · Peak ${maxTtfb} ms` : ""}
+          </span>
+        </div>
+        <div className="sdkPulseStrip" role="img" aria-label="Availability pulse strip">
+          {ordered.slice(-48).map((d, i) => (
+            <span
+              key={i}
+              className={`sdkPulseBar ${d.ok ? "is-ok" : "is-fail"}`}
+              title={`${d.time} · HTTP ${d.status || "err"}${d.ttfbMs != null ? ` · ${d.ttfbMs} ms` : ""}`}
+            />
+          ))}
         </div>
       </div>
 
-      <div className="surface pad flow">
-        <h4>Performance History (TTFB &amp; LCP ms)</h4>
-        <div style={{ width: "100%", height: 220 }}>
-          <ResponsiveContainer width="100%" height="100%">
-            <LineChart data={ordered}>
-              <CartesianGrid strokeDasharray="3 3" stroke="var(--line)" />
-              <XAxis dataKey="time" tick={{ fill: "var(--dim)", fontSize: 10 }} />
-              <YAxis unit=" ms" tick={{ fill: "var(--dim)", fontSize: 10 }} />
-              <Tooltip contentStyle={{ background: "var(--tile)", border: "1px solid var(--line)", color: "var(--ink)" }} />
-              <Legend />
-              <Line type="monotone" dataKey="ttfbMs" name="TTFB (ms)" stroke="#60a5fa" />
-              <Line type="monotone" dataKey="lcpMs" name="LCP (ms)" stroke="#f08c5e" />
-            </LineChart>
-          </ResponsiveContainer>
-        </div>
-      </div>
-
-      {seoSeries.length > 0 && (
-        <div className="surface pad flow">
-          <h4>SEO Score History</h4>
-          <div style={{ width: "100%", height: 220 }}>
+      <div className="twoColCharts">
+        <div className="sdkChartCard">
+          <div className="sdkChartHead">
+            <h4>Response Latency (ms)</h4>
+            <span className="tbBadge">TTFB &amp; LCP</span>
+          </div>
+          <div style={{ width: "100%", height: 210 }}>
             <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={seoSeries}>
-                <CartesianGrid strokeDasharray="3 3" stroke="var(--line)" />
-                <XAxis dataKey="time" tick={{ fill: "var(--dim)", fontSize: 10 }} />
-                <YAxis domain={[0, 100]} unit="%" tick={{ fill: "var(--dim)", fontSize: 10 }} />
-                <Tooltip contentStyle={{ background: "var(--tile)", border: "1px solid var(--line)", color: "var(--ink)" }} />
-                <Line type="monotone" dataKey="seoScore" name="SEO Score (%)" stroke="#34d399" />
-              </LineChart>
+              <AreaChart data={ordered} margin={{ top: 8, right: 12, left: -8, bottom: 0 }}>
+                <defs>
+                  <linearGradient id="sdkTtfbGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#f97316" stopOpacity={0.32} />
+                    <stop offset="95%" stopColor="#f97316" stopOpacity={0.02} />
+                  </linearGradient>
+                  <linearGradient id="sdkLcpGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#60a5fa" stopOpacity={0.22} />
+                    <stop offset="95%" stopColor="#60a5fa" stopOpacity={0.01} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 4" stroke="var(--line)" vertical={false} />
+                <XAxis dataKey="time" tick={{ fill: "var(--muted)", fontSize: 10 }} axisLine={false} tickLine={false} />
+                <YAxis unit="ms" tick={{ fill: "var(--muted)", fontSize: 10 }} axisLine={false} tickLine={false} />
+                <Tooltip contentStyle={{ background: "var(--sidebar)", border: "1px solid var(--line)", borderRadius: 8, fontSize: 12 }} />
+                <Area type="monotone" dataKey="ttfbMs" name="TTFB" stroke="#f97316" strokeWidth={2} fill="url(#sdkTtfbGrad)" connectNulls />
+                <Area type="monotone" dataKey="lcpMs" name="LCP" stroke="#60a5fa" strokeWidth={1.6} fill="url(#sdkLcpGrad)" connectNulls />
+              </AreaChart>
             </ResponsiveContainer>
           </div>
         </div>
-      )}
+
+        <div className="sdkChartCard">
+          <div className="sdkChartHead">
+            <h4>Status &amp; Error Events</h4>
+            <span className="tbBadge">Check outcomes</span>
+          </div>
+          <div style={{ width: "100%", height: 210 }}>
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={ordered.slice(-24)} margin={{ top: 8, right: 12, left: -12, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 4" stroke="var(--line)" vertical={false} />
+                <XAxis dataKey="time" tick={{ fill: "var(--muted)", fontSize: 10 }} axisLine={false} tickLine={false} />
+                <YAxis allowDecimals={false} tick={{ fill: "var(--muted)", fontSize: 10 }} axisLine={false} tickLine={false} />
+                <Tooltip contentStyle={{ background: "var(--sidebar)", border: "1px solid var(--line)", borderRadius: 8, fontSize: 12 }} />
+                <Bar dataKey="ok" name="Healthy (1 = ok)" fill="#22c55e" radius={[4, 4, 0, 0]} maxBarSize={18} />
+                <Bar dataKey="errors" name="Console errors" fill="#ef4444" radius={[4, 4, 0, 0]} maxBarSize={18} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }

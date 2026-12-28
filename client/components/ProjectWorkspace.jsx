@@ -664,13 +664,8 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
           <Box size={13} className="orange" />
           <strong style={{ whiteSpace: "nowrap", fontSize: 13 }}>{project.name}</strong>
           <span className={"envBadge " + (project.envType || "local")}>{project.envType || "local"}</span>
-          {/^https?:\/\//i.test(project.url||"") && <a className="icon" href={project.url} title="Open website in browser" aria-label="Open website in browser" target="_blank" rel="noopener noreferrer"><Globe size={15}/></a>}
-          <button className="icon" title="Project information" aria-expanded={showInfo} onClick={()=>setShowInfo(!showInfo)}><Info size={15}/></button>
-          {linked&&<div className="projectSync">
-            <button className="icon" disabled={syncing} onClick={()=>syncNow.current?.()} aria-label="Sync repository" title={syncError||"Refresh files and routes now"}><RefreshCw size={14} className={syncing?"spin":""}/></button>
-            <small title={syncError|| (syncTime?new Date(syncTime).toLocaleString():"")}>{syncing?"Syncing…":syncError?"Sync failed":syncTime?"Synced "+new Date(syncTime).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"}):"Not synced"}</small>
-            <button className="syncAuto" aria-pressed={autoSync} title="Check GitHub every two minutes while visible" onClick={()=>{try{localStorage.setItem("auto:"+scope,autoSync?"off":"on")}catch{}setAutoSync(v=>!v)}}>Auto {autoSync?"on":"off"}</button>
-          </div>}
+          {/^https?:\/\//i.test(project.url||"") && <a className="icon" href={project.url} title="Open website in browser" aria-label="Open website in browser" target="_blank" rel="noopener noreferrer"><Globe size={14}/></a>}
+          <button className="icon" title="Project information" aria-expanded={showInfo} onClick={()=>setShowInfo(!showInfo)}><Info size={14}/></button>
           {showInfo && (
             <div className="auditPanel projectPopup basicDetails" role="dialog" aria-label="Project details">
               <div className="row spread gap">
@@ -694,7 +689,54 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
         </div>
         {section==="api-testing"&&<div id="labHeader"/>}
         <div className="row gap push">
-          <GithubCommitPill compact className="wideOnly" />
+          {linked ? (
+            <GithubCommitPill
+              repo={project.repo}
+              refName={activeBranch}
+              commitSha={code?.repo === project.repo ? code?.commit : ""}
+              compact
+              className="wideOnly"
+            >
+              <button
+                type="button"
+                className="ghSyncBtn"
+                disabled={syncing}
+                onClick={() => syncNow.current?.()}
+                aria-label="Sync repository"
+                title={syncError || "Refresh files and routes now"}
+              >
+                <RefreshCw size={11} className={syncing ? "spin" : ""} />
+              </button>
+              <span
+                className={`ghSyncText ${syncError ? "is-err" : ""}`}
+                title={syncError || (syncTime ? `Last synced ${new Date(syncTime).toLocaleString()}` : "")}
+              >
+                {syncing
+                  ? "Syncing…"
+                  : syncError
+                    ? "Sync failed"
+                    : syncTime
+                      ? `Synced ${new Date(syncTime).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
+                      : "Not synced"}
+              </span>
+              <button
+                type="button"
+                className={`ghAutoBtn ${autoSync ? "is-on" : ""}`}
+                aria-pressed={autoSync}
+                title="Auto-check GitHub every 2 minutes while tab is visible"
+                onClick={() => {
+                  try {
+                    localStorage.setItem("auto:" + scope, autoSync ? "off" : "on");
+                  } catch {}
+                  setAutoSync((v) => !v);
+                }}
+              >
+                Auto {autoSync ? "on" : "off"}
+              </button>
+            </GithubCommitPill>
+          ) : (
+            <GithubCommitPill compact className="wideOnly" />
+          )}
           <button type="button" className="cmdTrigger" onClick={() => setCmdOpen(true)} aria-label="Command palette">
             <Command size={13} /><kbd>⌘K</kbd>
           </button>
@@ -711,7 +753,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
         </div>
       </header>
 
-      <div className={section === "api-testing" ? "wsBody apiLeftRail" : "wsBody"}>
+      <div className="wsBody">
         <SlidingNavRail
           items={PROJECT_SECTIONS.map((item) => ({
             ...item,
@@ -1161,8 +1203,8 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
             <div className="flow">
               <div className="flatBar">
                 <div>
-                  <h1>Monitoring SDK <MetricInfo label="Monitoring SDK">The software development kit sends heartbeats and app events. Check now separately measures the public URL.</MetricInfo></h1>
-                  <p className="dim" style={{ fontSize: 12.5 }}>Authenticated runtime telemetry, live uptime checks, SSL expiry, and history</p>
+                  <h1>Monitoring SDK <MetricInfo label="Monitoring SDK">Send live heartbeats and runtime errors from your backend or frontend using your project key. Public uptime checks run independently via Check Now.</MetricInfo></h1>
+                  <p className="dim" style={{ fontSize: 12.5 }}>Connect your app in 3 steps to stream real uptime, latency, and runtime error signals.</p>
                 </div>
                 <div className="row gap wrap">
                   <button className="btn small secondary" onClick={()=>setSection("source-mindmap")}>Load repository</button>
@@ -1179,11 +1221,34 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
                   )}
                 </div>
               </div>
-              <div className="statStrip mono">
-                <div><small>Successful observed checks</small><strong>{uptimePct != null ? `${uptimePct}%` : "—"}</strong></div>
-                <div><small>Last Status</small><strong>{monitors[0]?.httpStatus ?? "—"}</strong></div>
+              <div className="sdkGuideStrip">
+                <div className="sdkGuideCard">
+                  <span className="sdkStepNum">1</span>
+                  <div>
+                    <strong>Check Now (No SDK needed)</strong>
+                    <p>Pings your public URL to measure HTTP status &amp; TTFB latency right away.</p>
+                  </div>
+                </div>
+                <div className="sdkGuideCard">
+                  <span className="sdkStepNum">2</span>
+                  <div>
+                    <strong>Generate Project Key</strong>
+                    <p>Create an isolated <code>X-WingOS-Key</code> and paste the setup prompt into your app.</p>
+                  </div>
+                </div>
+                <div className="sdkGuideCard">
+                  <span className="sdkStepNum">3</span>
+                  <div>
+                    <strong>Live Heartbeats &amp; Errors</strong>
+                    <p>Your app sends heartbeats &amp; error events to <code>/api/ingest/*</code> automatically.</p>
+                  </div>
+                </div>
+              </div>
+              <div className="statStrip mono sdkStatStrip">
+                <div><small>Uptime Ratio</small><strong className={uptimePct != null && uptimePct >= 95 ? "green" : ""}>{uptimePct != null ? `${uptimePct}%` : "—"}</strong></div>
+                <div><small>Last HTTP</small><strong>{monitors[0]?.httpStatus ?? "—"}</strong></div>
                 <div><small>Last Latency</small><strong>{monitors[0]?.ttfbMs != null ? `${monitors[0].ttfbMs} ms` : "—"}</strong></div>
-                <div><small>Failures</small><strong>{monitors.filter((m) => !m.available).length}</strong></div>
+                <div><small>Failed Checks</small><strong className={monitors.filter((m) => !m.available).length ? "orange" : ""}>{monitors.filter((m) => !m.available).length}</strong></div>
               </div>
               <MonitorHistoryCharts samples={monitors} />
               <ProjectConnectionView project={project} />

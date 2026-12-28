@@ -11,45 +11,63 @@ import { recordProviderCall } from "./modules/health/api-health.mjs";
 const env = process.env;
 const execFileAsync = promisify(execFile);
 
-let latestCommitCache = { until: 0, data: null };
+const latestCommitCache = new Map();
 
 /**
- * Returns the latest commit metadata for WingOS (local git first, GitHub API fallback).
- * Cached for 5 minutes and completely safe when offline or unauthenticated.
+ * Returns the latest commit metadata.
+ * - Without `repo` (or for default WingOS repo): checks local git first, then GitHub API.
+ * - With an imported `repo`: fetches that specific repository's latest commit from GitHub API
+ *   (uses the user's OAuth token when provided for private repos). Cached per repo for 2 minutes.
  */
-export async function getLatestCommit(repo = "Fullstack-Hardik/wingOS") {
-  if (latestCommitCache.data && latestCommitCache.until > Date.now()) {
-    return latestCommitCache.data;
+export async function getLatestCommit(repo = "", token = null, ref = "") {
+  const defaultRepo = "Fullstack-Hardik/wingOS";
+  const requested = String(repo || "").trim();
+  const isCustom = Boolean(requested && requested.toLowerCase() !== defaultRepo.toLowerCase());
+  const safeRepo = /^[a-z\d-]{1,39}\/[\w.-]{1,100}$/i.test(requested)
+    ? requested
+    : isCustom
+      ? null
+      : defaultRepo;
+  if (!safeRepo) {
+    throw Error("Invalid GitHub repository slug.");
   }
-  const safeRepo = /^[a-z\d-]{1,39}\/[\w.-]{1,100}$/i.test(String(repo || ""))
-    ? repo
-    : "Fullstack-Hardik/wingOS";
+  const safeRef = /^[\w./-]{1,120}$/.test(String(ref || "")) ? String(ref) : "";
+  const cacheKey = `${safeRepo.toLowerCase()}@${safeRef || "HEAD"}:${token ? "auth" : "pub"}`;
+  const hit = latestCommitCache.get(cacheKey);
+  if (hit && hit.until > Date.now()) return hit.data;
+
   let result = null;
-  try {
-    const { stdout } = await execFileAsync(
-      "git",
-      ["log", "-1", "--format=%H%x1f%h%x1f%s%x1f%cI%x1f%an"],
-      { timeout: 3000 },
-    );
-    const parts = String(stdout || "").trim().split("\x1f");
-    if (parts.length >= 4 && parts[0]) {
-      result = {
-        repo: safeRepo,
-        sha: parts[0],
-        shortSha: parts[1] || parts[0].slice(0, 7),
-        message: scrub(parts[2] || "Latest update").slice(0, 140),
-        date: parts[3],
-        author: scrub(parts[4] || "").slice(0, 60),
-        url: `https://github.com/${safeRepo}/commit/${parts[0]}`,
-        source: "git",
-      };
-    }
-  } catch {}
+  if (!isCustom) {
+    try {
+      const { stdout } = await execFileAsync(
+        "git",
+        ["log", "-1", "--format=%H%x1f%h%x1f%s%x1f%cI%x1f%an"],
+        { timeout: 3000 },
+      );
+      const parts = String(stdout || "").trim().split("\x1f");
+      if (parts.length >= 4 && parts[0]) {
+        result = {
+          repo: safeRepo,
+          sha: parts[0],
+          shortSha: parts[1] || parts[0].slice(0, 7),
+          message: scrub(parts[2] || "Latest update").slice(0, 140),
+          date: parts[3],
+          author: scrub(parts[4] || "").slice(0, 60),
+          url: `https://github.com/${safeRepo}/commit/${parts[0]}`,
+          source: "git",
+        };
+      }
+    } catch {}
+  }
+
   if (!result) {
     try {
-      const res = await fetch(`https://api.github.com/repos/${safeRepo}/commits?per_page=1`, {
-        headers: { Accept: "application/vnd.github+json", "User-Agent": "WingOS/2.0" },
-        signal: AbortSignal.timeout(5000),
+      const qs = safeRef ? `?sha=${encodeURIComponent(safeRef)}&per_page=1` : "?per_page=1";
+      const headers = { Accept: "application/vnd.github+json", "User-Agent": "WingOS/2.0" };
+      if (token) headers.Authorization = "Bearer " + token;
+      const res = await fetch(`https://api.github.com/repos/${safeRepo}/commits${qs}`, {
+        headers,
+        signal: AbortSignal.timeout(6000),
       });
       if (res.ok) {
         const rows = await res.json();
@@ -60,7 +78,7 @@ export async function getLatestCommit(repo = "Fullstack-Hardik/wingOS") {
             sha: c.sha,
             shortSha: c.sha.slice(0, 7),
             message: scrub(String(c.commit?.message || "Latest update").split("\n")[0]).slice(0, 140),
-            date: c.commit?.author?.date || c.commit?.committer?.date || new Date().toISOString(),
+            date: c.commit?.author?.date || c.commit?.committer?.date || null,
             author: scrub(c.commit?.author?.name || c.author?.login || "").slice(0, 60),
             url: c.html_url || `https://github.com/${safeRepo}/commit/${c.sha}`,
             source: "github",
@@ -69,19 +87,23 @@ export async function getLatestCommit(repo = "Fullstack-Hardik/wingOS") {
       }
     } catch {}
   }
+
   if (!result) {
     result = {
       repo: safeRepo,
       sha: "",
-      shortSha: "github",
-      message: "View latest updates on GitHub",
+      shortSha: safeRepo.split("/")[1]?.slice(0, 8) || "github",
+      message: isCustom ? `View ${safeRepo} on GitHub` : "View latest updates on GitHub",
       date: null,
       author: "",
       url: `https://github.com/${safeRepo}`,
       source: "fallback",
     };
   }
-  latestCommitCache = { until: Date.now() + 300_000, data: result };
+  if (latestCommitCache.size >= 100) {
+    latestCommitCache.delete(latestCommitCache.keys().next().value);
+  }
+  latestCommitCache.set(cacheKey, { until: Date.now() + 120_000, data: result });
   return result;
 }
 

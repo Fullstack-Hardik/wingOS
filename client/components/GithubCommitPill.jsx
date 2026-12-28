@@ -16,7 +16,7 @@ function formatRelative(iso) {
   return new Date(iso).toLocaleDateString("en", { month: "short", day: "numeric" });
 }
 
-export function GitHubLogo({ size = 14 }) {
+export function GitHubLogo({ size = 13 }) {
   return (
     <svg
       width={size}
@@ -31,77 +31,134 @@ export function GitHubLogo({ size = 14 }) {
   );
 }
 
-let cachedCommit = null;
-let inflightPromise = null;
+const cache = new Map();
+const inflight = new Map();
 
-function fetchCommitOnce() {
-  if (cachedCommit && Date.now() - cachedCommit.fetchedAt < 120_000) {
-    return Promise.resolve(cachedCommit.data);
+function fetchCommit(repo = "", ref = "") {
+  const cleanRepo = String(repo || "").trim();
+  const cleanRef = String(ref || "").trim();
+  const key = `${cleanRepo || "__wingos__"}@${cleanRef || "HEAD"}`;
+  const hit = cache.get(key);
+  if (hit && Date.now() - hit.fetchedAt < 90_000) {
+    return Promise.resolve(hit.data);
   }
-  if (inflightPromise) return inflightPromise;
-  inflightPromise = api("meta/latest-commit")
+  if (inflight.has(key)) return inflight.get(key);
+
+  const qs = new URLSearchParams();
+  if (cleanRepo) qs.set("repo", cleanRepo);
+  if (cleanRef && cleanRef !== "HEAD") qs.set("ref", cleanRef);
+  const query = qs.toString() ? `?${qs.toString()}` : "";
+  const endpoint = cleanRepo ? `github/latest-commit${query}` : `meta/latest-commit${query}`;
+  const fallbackRepo = cleanRepo || "Fullstack-Hardik/wingOS";
+
+  const p = api(endpoint)
     .then((data) => {
       if (!data?.shortSha) throw new Error("Empty commit payload");
-      cachedCommit = { data, fetchedAt: Date.now() };
+      cache.set(key, { data, fetchedAt: Date.now() });
       return data;
     })
     .catch(async () => {
-      // Fallback to GitHub public commits API when backend is unreachable or pre-deploy
+      if (cleanRepo) {
+        try {
+          const pub = await api(`meta/latest-commit${query}`);
+          if (pub?.shortSha) {
+            cache.set(key, { data: pub, fetchedAt: Date.now() });
+            return pub;
+          }
+        } catch {}
+      }
       try {
-        const res = await fetch("https://api.github.com/repos/Fullstack-Hardik/wingOS/commits?per_page=1", {
-          headers: { Accept: "application/vnd.github+json" },
-        });
+        const res = await fetch(
+          `https://api.github.com/repos/${fallbackRepo}/commits${cleanRef && cleanRef !== "HEAD" ? `?sha=${encodeURIComponent(cleanRef)}&per_page=1` : "?per_page=1"}`,
+          { headers: { Accept: "application/vnd.github+json" } },
+        );
         if (res.ok) {
           const rows = await res.json();
           const c = rows?.[0];
           if (c?.sha) {
             const data = {
-              repo: "Fullstack-Hardik/wingOS",
+              repo: fallbackRepo,
               sha: c.sha,
               shortSha: c.sha.slice(0, 7),
               message: String(c.commit?.message || "Latest update").split("\n")[0].slice(0, 140),
               date: c.commit?.author?.date || c.commit?.committer?.date || null,
               author: c.commit?.author?.name || c.author?.login || "",
-              url: c.html_url || `https://github.com/Fullstack-Hardik/wingOS/commit/${c.sha}`,
+              url: c.html_url || `https://github.com/${fallbackRepo}/commit/${c.sha}`,
               source: "github",
             };
-            cachedCommit = { data, fetchedAt: Date.now() };
+            cache.set(key, { data, fetchedAt: Date.now() });
             return data;
           }
         }
       } catch {}
       return {
-        shortSha: "github",
-        message: "View WingOS on GitHub",
+        repo: fallbackRepo,
+        shortSha: cleanRepo ? cleanRepo.split("/")[1]?.slice(0, 7) || "repo" : "github",
+        message: `View ${fallbackRepo} on GitHub`,
         date: null,
-        url: "https://github.com/Fullstack-Hardik/wingOS",
+        url: `https://github.com/${fallbackRepo}`,
       };
     })
     .finally(() => {
-      inflightPromise = null;
+      inflight.delete(key);
     });
-  return inflightPromise;
+
+  inflight.set(key, p);
+  return p;
 }
 
-export default function GithubCommitPill({ compact = false, className = "" }) {
+export default function GithubCommitPill({
+  repo = "",
+  refName = "",
+  commitSha = "",
+  compact = false,
+  className = "",
+  children = null,
+}) {
   const [commit, setCommit] = useState(null);
 
   useEffect(() => {
     let alive = true;
-    fetchCommitOnce().then((c) => {
+    fetchCommit(repo, refName).then((c) => {
       if (alive) setCommit(c);
     });
     return () => {
       alive = false;
     };
-  }, []);
+  }, [repo, refName, commitSha]);
 
-  const url = commit?.url || "https://github.com/Fullstack-Hardik/wingOS";
-  const sha = commit?.shortSha || "main";
+  const fallbackRepo = repo || "Fullstack-Hardik/wingOS";
+  const displaySha = commitSha && repo ? commitSha.slice(0, 7) : commit?.shortSha || "main";
+  const url =
+    commit?.url ||
+    (commitSha && repo ? `https://github.com/${repo}/commit/${commitSha}` : `https://github.com/${fallbackRepo}`);
   const age = formatRelative(commit?.date);
   const title = commit?.message
-    ? `Latest GitHub commit: ${commit.message}${commit.author ? ` · ${commit.author}` : ""}${age ? ` (${age})` : ""}`
-    : "View WingOS on GitHub";
+    ? `${fallbackRepo} · ${commit.message}${commit.author ? ` · ${commit.author}` : ""}${age ? ` (${age})` : ""}`
+    : `View ${fallbackRepo} on GitHub`;
+
+  if (children) {
+    return (
+      <div className={`ghCommitBar ${className}`}>
+        <a
+          href={url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="ghCommitLink"
+          title={title}
+          aria-label={title}
+        >
+          <GitHubLogo size={13} />
+          <span className="ghCommitDot" aria-hidden="true" />
+          <span className="ghCommitSha">{displaySha}</span>
+          {!compact && commit?.message && <span className="ghCommitMsg">{commit.message}</span>}
+          {age && <span className="ghCommitAge">{age}</span>}
+        </a>
+        <span className="ghCommitSep" aria-hidden="true" />
+        <div className="ghCommitSync">{children}</div>
+      </div>
+    );
+  }
 
   return (
     <a
@@ -114,10 +171,8 @@ export default function GithubCommitPill({ compact = false, className = "" }) {
     >
       <GitHubLogo size={13} />
       <span className="ghCommitDot" aria-hidden="true" />
-      <span className="ghCommitSha">{sha}</span>
-      {!compact && commit?.message && (
-        <span className="ghCommitMsg">{commit.message}</span>
-      )}
+      <span className="ghCommitSha">{displaySha}</span>
+      {!compact && commit?.message && <span className="ghCommitMsg">{commit.message}</span>}
       {age && <span className="ghCommitAge">{age}</span>}
     </a>
   );
