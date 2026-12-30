@@ -153,7 +153,7 @@ export default function DevToolsPage({project,code,onInspection,onSource}) {
     finally{if(id===run.current)sample(false)}
   }
   const assets=[...new Map([...(doc?.assets||[]),...(doc?.images||[]).map(i=>({url:i.url,tag:"img"})),...rows.filter(r=>/Images|Fonts|Media|audio|video|JavaScript|CSS/i.test(humanType(r))).map(r=>({tag:humanType(r),url:r.url}))].filter(a=>safeHref(a.url)).map(a=>[a.url,a])).values()];
-  const missing=<p>Choose Capture browser for a snapshot, or connect the preview script for live updates.</p>;
+  const missing=<p>Open preview with the live console script, or use Capture network on a browser-enabled worker.</p>;
   const stats=[
     [Globe,"Known pages",paths.length,"Routes","blue"],
     [Network,"Requests",rows.length || (live?0:"—"),"Network","green"],
@@ -164,7 +164,7 @@ export default function DevToolsPage({project,code,onInspection,onSource}) {
   return <div className="flow wingDT">
     <div className="flatBar overviewActions"><h1>DevTools</h1>
       <button className="btn small secondary" disabled={sampling} onClick={()=>size(!mobile)}>{mobile?"Mobile":"Desktop"}</button>
-      <button className="btn small" disabled={sampling||waiting} onClick={capture}>{sampling?"Measuring…":"Capture browser"}</button>
+      <button className="btn small" disabled={sampling||waiting} onClick={capture}>{sampling?"Measuring…":"Capture network"}</button>
       <button className="btn small secondary" disabled={waiting} onClick={()=>inspect(url,true)}>Scan linked pages</button>
       <button className="btn small" disabled={sampling||host===new URL(root).origin} onClick={()=>{resetFrame();show(!preview)}}><Monitor size={15}/>{preview?"Close preview":"Open preview"}</button>
     </div>
@@ -185,7 +185,7 @@ export default function DevToolsPage({project,code,onInspection,onSource}) {
         <p>Add this script early in the head of your own development site, then reopen preview. Only use test data. Redacted console strings and resource paths may be included in AI review.</p>
         <code>{snippet}</code></details>
       {preview&&!live&&(/^(DENY|SAMEORIGIN)$/i.test(policy?.frameOptions)||/^(?:'none'|'self')$/.test(policy?.ancestors?.trim()))&&<p className="dtAmber">This page restricts embedding. Open it in a new tab or use public HTML inspection.</p>}
-      {error&&<p role="alert" className="dtRed">{error}</p>}
+      {error?.startsWith("HTTP sample only.")?<p role="status" className="dtAmber">{error}</p>:error&&<p role="alert" className="dtRed">{error}</p>}
     </section>
     <div className="techStatRow">{stats.map(([Icon,label,value,name,tint])=><button key={name} className={"tbCard techMiniStat tint-"+tint} onClick={()=>select(name)}>
       <div className="tbCardTop"><Icon size={16} className="tbIcon"/><span>{label}</span></div><div className="tbMetric">{value}</div></button>)}</div>

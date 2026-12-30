@@ -164,7 +164,7 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
   try {
     const limit = process.constrainedMemory?.() || 0;
     const light = options.devtools && !process.env.BROWSER_WS_ENDPOINT?.trim() &&
-      (limit ? limit <= 512*1024**2 : Boolean(process.env.RENDER));
+      (limit ? limit <= 1024*1024**2 : Boolean(process.env.RENDER));
     const launched = await launchInspectorBrowser(light);
     browser = launched.browser;
     stage = "context";

@@ -1224,8 +1224,8 @@ const server = createServer(async (req, res) => {
       if (!(await allow("deep-inspect", owner, 8))) return many();
       try {
         const options = {
-          devtools: body?.devtools === true,
-          capturePreview: body?.devtools === true,
+          devtools: body?.devtools === true && body?.background === true,
+          capturePreview: body?.devtools === true && body?.background === true,
           device: body?.device === "mobile" ? "mobile" : "desktop",
           throttle: ["none", "fast4g", "slow4g", "offline"].includes(body?.throttle) ? body.throttle : "none",
           disableCache: body?.disableCache === true,
@@ -1237,6 +1237,14 @@ const server = createServer(async (req, res) => {
           return respondToAudit(res,job,true,async checkpoint=>{
             updateJobStage(job.id,"Sampling public assets","RUNNING");
             const http = await scanNetwork(url).catch(()=>null);
+            // Keep the shared API responsive when Chromium cannot fit alongside Next.
+            const memory = process.constrainedMemory?.() || 0;
+            if (!process.env.BROWSER_WS_ENDPOINT?.trim() && (memory ? memory <= 512*1024**2 : !!process.env.RENDER)) {
+              const warning = "HTTP sample only. This worker has limited memory. Connect the preview script for live console and network, or configure a remote browser for snapshots.";
+              if (!http) throw Error("Public assets unavailable.");
+              finishJob(job.id,"PARTIALLY COMPLETED",warning);
+              return {http,warning};
+            }
             if (http) await checkpoint({http, warning:"Browser interrupted. Public asset sample recovered."});
             try {
               const capture = await runDeepWebsiteInspection(url,{...options,onStage:stage=>updateJobStage(job.id,stage,"RUNNING")});
