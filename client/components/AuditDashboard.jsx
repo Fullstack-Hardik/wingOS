@@ -65,9 +65,76 @@ const sourceName = (s) =>
  * Technology Inventory (clean Bento chips, manifest grouping, search)
  * ------------------------------------------------------------------ */
 
+function detectHosting(page) {
+  const server = String(page?.security?.serverHeader || page?.responseHeaders?.server || "").toLowerCase();
+  const powered = String(page?.security?.poweredBy || "").toLowerCase();
+  const url = String(page?.finalUrl || page?.url || "").toLowerCase();
+  const checks = [
+    ["Vercel", /vercel/, "Server / response header"],
+    ["Cloudflare", /cloudflare/, "Server / CDN header"],
+    ["Netlify", /netlify/, "Server header"],
+    ["Render", /render|onrender/, "Server header / host"],
+    ["Railway", /railway/, "Host header"],
+    ["AWS / CloudFront", /cloudfront|amazons3|awselb|amazon/, "Server / CDN header"],
+    ["Google Cloud", /gws|gfe|google/, "Server header"],
+    ["GitHub Pages", /github\.com|github\.io/, "Server header"],
+    ["Nginx", /nginx/, "Server header"],
+    ["Apache", /apache/, "Server header"],
+    ["IIS", /microsoft-iis/, "Server header"],
+  ];
+  const combined = `${server} ${powered} ${url}`;
+  for (const [name, re, evidence] of checks) {
+    if (re.test(combined)) return { name, evidence };
+  }
+  return {
+    name: page?.security?.serverHeader || (page?.url ? "Not disclosed" : "Not measured"),
+    evidence: page?.url ? "Server header did not expose a known host" : "Run website analysis first",
+  };
+}
+
+function TechBadgeLogo({ name = "" }) {
+  const key = String(name || "").toLowerCase();
+  const styleMap = [
+    [/next/, "NX", "#111827", "#f8fafc"],
+    [/react/, "Re", "#0c4a6e", "#38bdf8"],
+    [/vercel/, "▲", "#09090b", "#ffffff"],
+    [/cloudflare/, "CF", "#7c2d12", "#fb923c"],
+    [/netlify/, "NL", "#134e4a", "#2dd4bf"],
+    [/render/, "Rd", "#312e81", "#a5b4fc"],
+    [/wordpress/, "WP", "#1e3a8a", "#93c5fd"],
+    [/node/, "JS", "#14532d", "#4ade80"],
+    [/express/, "Ex", "#27272a", "#e4e4e7"],
+    [/nginx/, "Ng", "#14532d", "#34d399"],
+    [/apache/, "Ap", "#7f1d1d", "#fca5a5"],
+    [/aws|cloud/, "AW", "#451a03", "#fbbf24"],
+    [/tailwind/, "TW", "#083344", "#22d3ee"],
+    [/mongo/, "MG", "#052e16", "#4ade80"],
+    [/postgres|pg/, "PG", "#172554", "#60a5fa"],
+    [/redis/, "RD", "#450a0a", "#f87171"],
+  ];
+  const match = styleMap.find(([re]) => re.test(key));
+  const glyph = match ? match[1] : String(name || "?").slice(0, 2).toUpperCase();
+  const bg = match ? match[2] : "#27272a";
+  const fg = match ? match[3] : "#e4e4e7";
+  return (
+    <span className="techLogoBadge" style={{ background: bg, color: fg }} aria-hidden="true">
+      {glyph}
+    </span>
+  );
+}
+
 export function TechnologyInventory({ page, code }) {
   const packages = code?.packages || [];
   const signals = page?.technologies || [];
+  const hostInfo = useMemo(() => detectHosting(page), [page]);
+  const domainName = useMemo(() => {
+    try {
+      const raw = page?.finalUrl || page?.url;
+      return raw ? new URL(raw).hostname : "Not measured";
+    } catch {
+      return "Not measured";
+    }
+  }, [page]);
   const [tab, setTab] = useState("all");
   const [query, setQuery] = useState("");
   const [expanded, setExpanded] = useState(false);
@@ -105,9 +172,37 @@ export function TechnologyInventory({ page, code }) {
       <div className="auditPanelHead">
         <div>
           <h3>Technology inventory</h3>
-          <p>Public HTTP signals and declared repository packages kept strictly separate.</p>
+          <p>Hosting, detected public stack, and declared repository packages.</p>
         </div>
         <Code2 size={19} />
+      </div>
+
+      {/* Hosting & Domain Row */}
+      <div className="techHostGrid">
+        <div className="techHostCard">
+          <TechBadgeLogo name={hostInfo.name} />
+          <div>
+            <small>Website Hosting</small>
+            <strong>{hostInfo.name}</strong>
+            <span>{hostInfo.evidence}</span>
+          </div>
+        </div>
+        <div className="techHostCard">
+          <span className="techLogoBadge" style={{ background: "#1e293b", color: "#93c5fd" }} aria-hidden="true">
+            <Globe size={14} />
+          </span>
+          <div>
+            <small>Domain</small>
+            <strong>{domainName}</strong>
+            <span>
+              {page?.security?.strictTransportSecurity
+                ? "HTTPS enforced (HSTS)"
+                : page?.url
+                  ? "DNS registrar not exposed via HTTP"
+                  : "Run website analysis first"}
+            </span>
+          </div>
+        </div>
       </div>
 
       {/* Compact tinted summary row */}
@@ -146,17 +241,17 @@ export function TechnologyInventory({ page, code }) {
         </div>
       </div>
 
-      {/* Detected live URL technologies */}
+      {/* Detected live URL technologies with brand badges */}
       <div className="techBlock">
         <div className="techBlockHead">
-          <h4>Detected from URL</h4>
+          <h4>Detected technologies</h4>
           <span className="mono dim">{signals.length} signal{signals.length === 1 ? "" : "s"}</span>
         </div>
         {signals.length ? (
           <div className="techSignalGrid">
             {signals.map((t, i) => (
               <div className="techSignalCard" key={i}>
-                <span className="techSignalDot" />
+                <TechBadgeLogo name={t.name} />
                 <div>
                   <strong>{t.name}</strong>
                   <small>{t.evidence}</small>

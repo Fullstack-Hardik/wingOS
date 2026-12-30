@@ -8,16 +8,15 @@ import {
   Send,
   History,
   FileCode2,
-  RefreshCw,
   Sparkles,
-  ChevronDown,
-  ShieldCheck,
   Wand2,
+  Paperclip,
+  Zap,
 } from "lucide-react";
 import { AgentWorkflow, AiSpeedToggle, Markdown, PixelDotsLoader } from "./ui/ai-agent-response";
 import { api } from "../lib/api.mjs";
 
-export function WingAiIcon({ size = 17 }) {
+export function WingAiIcon({ size = 16 }) {
   return <Sparkles size={size} />;
 }
 
@@ -50,16 +49,6 @@ function restore(scope, section) {
   } catch {}
   return [newThread()];
 }
-
-const suggestions = {
-  overview: "Summarize this project's health, prioritize measured issues, and recommend next checks.",
-  devtools: "Review this DevTools capture. Explain failed requests, console errors, and likely causes.",
-  "api-testing": "Review the latest API response, latency, and failed assertions.",
-  security: "Review observed security headers, TLS status, and source findings.",
-  performance: "Explain measured performance and SEO issues with prioritized fixes.",
-  "source-mindmap": "Explain this repository structure, routes, and key files.",
-  "monitoring-sdk": "Explain what the current monitoring checks show and what to configure next.",
-};
 
 const fmtTime = (value) => (value ? new Date(value).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "");
 const sourcePath = (value) =>
@@ -95,8 +84,8 @@ export default function WingAiDrawer({
   const [copiedIdx, setCopiedIdx] = useState(-1);
   const [promptBusyIdx, setPromptBusyIdx] = useState(-1);
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [contextOpen, setContextOpen] = useState(false);
   const [includeSource, setIncludeSource] = useState(false);
+  const [attachments, setAttachments] = useState([]);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [selectedFinding, setSelectedFinding] = useState(null);
@@ -105,10 +94,10 @@ export default function WingAiDrawer({
   const threadRef = useRef(null);
   const controller = useRef(null);
   const input = useRef(null);
+  const attachRef = useRef(null);
 
   const active = threads.find((t) => t.id === threadId) || threads[0];
   const messages = active?.messages || [];
-  const prompt = suggestions[section] || "Review the latest project evidence and suggest next actions.";
   const canReadSource = Boolean(linked && /^[a-f0-9]{40}$/i.test(repoCode?.commit || ""));
 
   const save = (next) => {
@@ -131,19 +120,35 @@ export default function WingAiDrawer({
     el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
   };
 
-  // Auto-scroll smoothly to the newest message / streaming state
   useEffect(() => {
     const raf = requestAnimationFrame(scrollToBottom);
     return () => cancelAnimationFrame(raf);
   }, [messages.length, pending, promptBusyIdx, threadId, open]);
 
-  function selectFinding(f) {
-    setSelectedFinding(f.id);
-    setContextOpen(false);
-    setDraft(
-      `Investigate ${f.title}. Summarize what happened, why it matters, smallest safe fix, and one verification step.`,
-    );
-    input.current?.focus();
+  async function handleAttachFiles(e) {
+    const files = Array.from(e.target.files || []).slice(0, 5);
+    e.target.value = "";
+    if (!files.length) return;
+    const loaded = [];
+    for (const f of files) {
+      if (f.size > 150_000) {
+        setError(`"${f.name}" exceeds 150 KB text limit.`);
+        continue;
+      }
+      if (/(\.env|\.pem|\.key|id_rsa)/i.test(f.name)) {
+        setError(`Skipped sensitive file "${f.name}".`);
+        continue;
+      }
+      try {
+        const content = await f.text();
+        loaded.push({ id: makeId(), name: f.name, size: f.size, content: content.slice(0, 6000) });
+      } catch {
+        setError(`Could not read "${f.name}".`);
+      }
+    }
+    if (loaded.length) {
+      setAttachments((prev) => [...prev, ...loaded].slice(0, 5));
+    }
   }
 
   function startNew() {
@@ -153,6 +158,7 @@ export default function WingAiDrawer({
     setDraft("");
     setSelectedFinding(null);
     setHistoryOpen(false);
+    setAttachments([]);
     setError("");
   }
 
@@ -180,6 +186,10 @@ export default function WingAiDrawer({
         : sourcePath(activeFile?.path)
           ? { file: activeFile.path, line: highlightLines[0] || 1 }
           : null;
+    const attachedPayload = attachments.map((a) => ({
+      name: a.name,
+      snippet: a.content.slice(0, 1800),
+    }));
 
     try {
       const result = await api(
@@ -196,8 +206,12 @@ export default function WingAiDrawer({
           includeSource: includeSource && canReadSource,
           repoRevision: canReadSource ? repoCode.commit : undefined,
           selectedSource,
+          activeFile: attachments[0]
+            ? { path: attachments[0].name, content: attachments[0].content }
+            : undefined,
           evidence: JSON.stringify({
             selectedFinding: safeFinding,
+            attachedFiles: attachedPayload.length ? attachedPayload : undefined,
             previous: messages
               .filter((m) => section !== "devtools" || m.revision === revision)
               .slice(-3)
@@ -210,6 +224,7 @@ export default function WingAiDrawer({
       if (!result.output) throw Error("No answer returned.");
       const entry = {
         question,
+        attachedNames: attachments.map((a) => a.name),
         answer: result.output,
         trace: result.trace || [],
         durationMs: result.durationMs || 0,
@@ -307,16 +322,9 @@ export default function WingAiDrawer({
 
   if (!open) return null;
 
-  const gatedBits = [
-    knowledge.http?.status ? `HTTP ${knowledge.http.status}` : null,
-    knowledge.browser ? `${knowledge.browser.requests} req` : null,
-    knowledge.source ? `${knowledge.source.filesRead} files` : null,
-    findings.length ? `${findings.length} finding${findings.length === 1 ? "" : "s"}` : null,
-  ].filter(Boolean);
-
   return (
     <dialog
-      className="wingAiChatShell"
+      className="wingAiChatShell wingAiDarker"
       ref={dialog}
       onClose={onClose}
       onClick={(e) => {
@@ -324,30 +332,35 @@ export default function WingAiDrawer({
           onClose();
         }
       }}
-      aria-label="Wing AI project assistant"
+      aria-label="Wing AI"
     >
-      {/* Sleek button-matched header */}
+      {/* Clean Header: Label pill "Wing AI" + Auto sense button on the right */}
       <header className="wingAiChatHead">
-        <div className="wingAiChatBrand">
+        <div className="wingAiHeaderLabel">
           <span className="wingAiGlowIcon">
-            <WingAiIcon size={15} />
+            <WingAiIcon size={14} />
           </span>
-          <div className="wingAiBrandText">
-            <strong>Wing AI</strong>
-            <small>{label || section}</small>
-          </div>
+          <strong>Wing AI</strong>
         </div>
+
         <div className="wingAiHeadActions">
+          <button
+            type="button"
+            className={`wingAiAutoSenseBtn ${autoSync ? "is-on" : ""}`}
+            aria-pressed={autoSync}
+            onClick={onToggleSync}
+            title="Automatically keep repository and page context updated"
+          >
+            <Zap size={11} className={refreshStatus.state === "refreshing" ? "spin" : ""} />
+            <span>Auto sense</span>
+          </button>
           <button
             type="button"
             className="wingAiIconBtn"
             title="History"
             aria-label="Chat history"
             aria-expanded={historyOpen}
-            onClick={() => {
-              setHistoryOpen((v) => !v);
-              setContextOpen(false);
-            }}
+            onClick={() => setHistoryOpen((v) => !v)}
           >
             <History size={14} />
           </button>
@@ -366,58 +379,6 @@ export default function WingAiDrawer({
           </button>
         </div>
       </header>
-
-      {/* Minimal single-line "Context gated" bar */}
-      <div className="wingAiGateBar">
-        <button
-          type="button"
-          className="wingAiGateToggle"
-          aria-expanded={contextOpen}
-          onClick={() => {
-            setContextOpen((v) => !v);
-            setHistoryOpen(false);
-          }}
-        >
-          <span className="wingAiGateDot" data-state={refreshStatus.state === "refreshing" ? "sync" : "ok"} />
-          <ShieldCheck size={12} />
-          <span className="wingAiGateLabel">
-            Context gated
-            {gatedBits.length ? ` · ${gatedBits.join(" · ")}` : " · ready"}
-          </span>
-          <ChevronDown size={12} className={contextOpen ? "is-rot" : ""} />
-        </button>
-        <button
-          type="button"
-          className="wingAiGateSync"
-          aria-pressed={autoSync}
-          onClick={onToggleSync}
-          title="Auto sync repository context"
-        >
-          <RefreshCw size={10} className={refreshStatus.state === "refreshing" ? "spin" : ""} />
-          Auto {autoSync ? "on" : "off"}
-        </button>
-      </div>
-
-      {/* Expandable Findings dropdown (collapsed by default to keep chat spotless!) */}
-      {contextOpen && (
-        <div className="wingAiGatePanel wingAiNoScroll">
-          {findings.length ? (
-            findings.slice(0, 8).map((f) => (
-              <button
-                key={f.id}
-                type="button"
-                className={`wingAiFindingChip ${selectedFinding === f.id ? "is-active" : ""}`}
-                onClick={() => selectFinding(f)}
-              >
-                <span className={"sevTag " + f.severity}>{f.severity}</span>
-                <span className="wingAiFindingTitle">{f.title}</span>
-              </button>
-            ))
-          ) : (
-            <p className="wingAiEmptyHint">No active findings in current evidence.</p>
-          )}
-        </div>
-      )}
 
       {/* Expandable Chat History popover */}
       {historyOpen && (
@@ -456,31 +417,31 @@ export default function WingAiDrawer({
         </div>
       )}
 
-      {/* Pure, spotless, auto-scrolling chat canvas (scrollbar hidden!) */}
+      {/* Clean Auto-Scrolling Chat Feed (no subtitle clutter, hidden scrollbar) */}
       <div className="wingAiChatFeed wingAiNoScroll" ref={threadRef} aria-live="polite">
         {!messages.length && !pending && (
           <div className="wingAiWelcome">
             <span className="wingAiWelcomeOrb">
               <WingAiIcon size={20} />
             </span>
-            <h2>Ask anything about {project.name}</h2>
-            <p>Clean answers backed strictly by gated page &amp; repository evidence.</p>
-            <button
-              type="button"
-              className="wingAiStarterBtn"
-              onClick={() => {
-                setDraft(prompt);
-                input.current?.focus();
-              }}
-            >
-              Review {label || "project"}
-            </button>
+            <h2>Wing AI</h2>
           </div>
         )}
 
         {messages.map((m, i) => (
           <article className="wingAiTurn" key={i}>
-            <div className="wingAiUserMsg">{m.question}</div>
+            <div className="wingAiUserMsg">
+              {m.attachedNames?.length > 0 && (
+                <div className="wingAiMsgFiles">
+                  {m.attachedNames.map((fn) => (
+                    <span key={fn} className="wingAiFileChipSmall">
+                      <FileCode2 size={10} /> {fn}
+                    </span>
+                  ))}
+                </div>
+              )}
+              <span>{m.question}</span>
+            </div>
             <div className="wingAiBotMsg">
               {m.trace?.length ? (
                 <AgentWorkflow
@@ -522,7 +483,7 @@ export default function WingAiDrawer({
                     className="wingAiGenPromptBtn"
                     disabled={pending || promptBusyIdx >= 0}
                     onClick={() => generatePromptFor(m, i)}
-                    title="Generate a detailed, ready-to-paste coding prompt based on latest commit, code & all page evidence"
+                    title="Generate a detailed, ready-to-paste coding prompt"
                   >
                     {promptBusyIdx === i ? <PixelDotsLoader /> : <Wand2 size={11} />}
                     <span>{m.generatedPrompt ? "Regenerate Prompt" : "Generate Prompt"}</span>
@@ -566,7 +527,7 @@ export default function WingAiDrawer({
         {pending && (
           <div role="status" className="wingAiThinkingRow">
             <PixelDotsLoader />
-            <span>Analyzing gated context ({speedMode})…</span>
+            <span>Thinking ({speedMode})…</span>
           </div>
         )}
 
@@ -577,7 +538,36 @@ export default function WingAiDrawer({
         )}
       </div>
 
-      {/* Button-matched floating composer */}
+      {/* Attached Files Strip (side-visible right above composer) */}
+      {attachments.length > 0 && (
+        <div className="wingAiAttachStrip wingAiNoScroll" aria-label="Attached files">
+          {attachments.map((a) => (
+            <span key={a.id} className="wingAiAttachChip">
+              <FileCode2 size={11} />
+              <span className="wingAiAttachName">{a.name}</span>
+              <button
+                type="button"
+                aria-label={`Remove ${a.name}`}
+                onClick={() => setAttachments((prev) => prev.filter((x) => x.id !== a.id))}
+              >
+                <X size={10} />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+
+      {/* Hidden file picker */}
+      <input
+        ref={attachRef}
+        type="file"
+        multiple
+        hidden
+        accept=".js,.jsx,.ts,.tsx,.mjs,.cjs,.json,.css,.html,.md,.txt,.py,.sql,.yml,.yaml,.csv,.log"
+        onChange={handleAttachFiles}
+      />
+
+      {/* Composer box matching the AI button border + Fast/Smart/Deep + Attach File */}
       <form className="wingAiComposerBox" onSubmit={send}>
         <div className="wingAiComposerInner">
           <textarea
@@ -587,7 +577,7 @@ export default function WingAiDrawer({
             value={draft}
             disabled={pending}
             onChange={(e) => setDraft(e.target.value)}
-            placeholder={`Ask about ${label || "this project"}…`}
+            placeholder="Ask Wing AI…"
             rows={2}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -599,15 +589,27 @@ export default function WingAiDrawer({
           <div className="wingAiComposerFoot">
             <div className="wingAiComposerLeft">
               <AiSpeedToggle value={speedMode} onChange={setSpeedMode} disabled={pending} />
-              <label className="wingAiSourceCheck" title="Read up to 3 relevant repository excerpts">
-                <input
-                  type="checkbox"
-                  checked={includeSource && canReadSource}
-                  disabled={!canReadSource || pending}
-                  onChange={(e) => setIncludeSource(e.target.checked)}
-                />
-                <span>Code</span>
-              </label>
+              <button
+                type="button"
+                className="wingAiAttachBtn"
+                disabled={pending || attachments.length >= 5}
+                onClick={() => attachRef.current?.click()}
+                title="Attach code or text files (max 150 KB each)"
+              >
+                <Paperclip size={12} />
+                <span>Attach</span>
+              </button>
+              {canReadSource && (
+                <label className="wingAiSourceCheck" title="Include up to 3 repository excerpts">
+                  <input
+                    type="checkbox"
+                    checked={includeSource}
+                    disabled={pending}
+                    onChange={(e) => setIncludeSource(e.target.checked)}
+                  />
+                  <span>Code</span>
+                </label>
+              )}
             </div>
             <button
               type="submit"

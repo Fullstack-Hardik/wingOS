@@ -805,10 +805,34 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
               </div>
               <AuditMetrics page={page} seo={seo} ssl={sslInfo} deep={deep} lhAudit={lhAudit} monitors={monitors} checkStates={checkStates} stats={overviewStats} onSelect={setSection}/>
               {devNetwork.length > 0 && <div className="twoColCharts">
-                <ChartCard title="HTTP Status Distribution" unit="requests" source="Observed HTTP / API / HAR / browser" period="Current evidence">
+                <ChartCard
+                  title={
+                    <span className="chartTitleWithInfo">
+                      HTTP Status Distribution
+                      <MetricInfo label="HTTP Status Distribution">
+                        Groups all captured HTTP requests by response class: 2xx = Success, 3xx = Redirect, 4xx = Client error (missing/auth), 5xx = Server error, 0 = Blocked/CORS/Unreadable.
+                      </MetricInfo>
+                    </span>
+                  }
+                  unit="requests"
+                  source="Observed HTTP / API / HAR / browser"
+                  period="Current evidence"
+                >
                   <StatusDistributionChart network={devNetwork.map(r=>({status:r.status,method:r.method,path:r.url,ms:r.durationMs}))}/>
                 </ChartCard>
-                <ChartCard title="Measured Transfer Size" unit="KB" source="Captured transfers only" period="Current evidence">
+                <ChartCard
+                  title={
+                    <span className="chartTitleWithInfo">
+                      Measured Transfer Size
+                      <MetricInfo label="Measured Transfer Size">
+                        Shows total downloaded KB broken down by resource type (JS, CSS, images, media, fonts) from measured network transfers only.
+                      </MetricInfo>
+                    </span>
+                  }
+                  unit="KB"
+                  source="Captured transfers only"
+                  period="Current evidence"
+                >
                   <ResourceSizeChart requests={devNetwork.filter(r=>typeof r.transferSize==="number")}/>
                 </ChartCard>
               </div>}
@@ -831,8 +855,8 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
                   </div>
                 </div>
 
-                {/* Tinted severity breakdown strip */}
-                <div className="techStatRow">
+                {/* Aligned 4-col severity breakdown strip */}
+                <div className="ovSeverityGrid">
                   {[
                     { key: "critical", label: "Critical", tint: "red" },
                     { key: "high", label: "High priority", tint: "copper" },
@@ -854,23 +878,6 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
                       </div>
                     );
                   })}
-                </div>
-
-                <div className="row gap wrap">
-                  {["All", ...RECOMMENDATION_CATEGORIES].map((cat) => (
-                    <button
-                      key={cat}
-                      type="button"
-                      className={"pillBtn " + (recCat === cat ? "active" : "")}
-                      style={{ fontSize: 11 }}
-                      onClick={() => {
-                        setRecCat(cat);
-                        setShowAllFindings(false);
-                      }}
-                    >
-                      {cat} {cat !== "All" && <span className="pillCount">{categorizedRecs[cat]?.length || 0}</span>}
-                    </button>
-                  ))}
                 </div>
 
                 {allRecItems.length === 0 ? (
