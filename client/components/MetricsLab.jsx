@@ -19,6 +19,7 @@ import {
   Sparkles,
   AlertTriangle,
   Info,
+  ChevronDown,
 } from "lucide-react";
 import { BarChart, Bar, XAxis, YAxis, ResponsiveContainer, Tooltip } from "recharts";
 import { Button } from "./ui/button";
@@ -284,31 +285,42 @@ function Findings({ category, onAskAi = null }) {
                           Docs <ExternalLink size={11} />
                         </a>
                       )}
+                      {hasDetail && (
+                        <ChevronDown
+                          size={14}
+                          className={`mlIosChev ${isOpen ? "is-open" : ""}`}
+                          aria-hidden="true"
+                        />
+                      )}
                     </div>
                   </button>
 
-                  {isOpen && hasDetail && (
-                    <div className="mlIosBody">
-                      {row.description && <p className="mlIosDesc">{row.description}</p>}
-                      {row.itemCount > 0 && (
-                        <small className="mlSampleMeta">
-                          {row.itemCount} item(s) reported · showing {row.items?.length || 0} sample(s)
-                        </small>
-                      )}
-                      {row.items?.length > 0 && (
-                        <div className="mlSampleGrid">
-                          {row.items.map((item, i) => (
-                            <div className="mlSampleCard" key={`${row.id}-s-${i}`}>
-                              {Object.entries(item).map(([key, value]) => (
-                                <div key={key} className="mlSampleField">
-                                  <span className="mlSampleKey">{key.replace(/([A-Z])/g, " $1")}</span>
-                                  <span className="mlSampleVal">{String(value)}</span>
+                  {hasDetail && (
+                    <div className={`mlIosFold ${isOpen ? "is-open" : ""}`}>
+                      <div className="mlIosFoldInner">
+                        <div className="mlIosBody">
+                          {row.description && <p className="mlIosDesc">{row.description}</p>}
+                          {row.itemCount > 0 && (
+                            <small className="mlSampleMeta">
+                              {row.itemCount} item(s) reported · showing {row.items?.length || 0} sample(s)
+                            </small>
+                          )}
+                          {row.items?.length > 0 && (
+                            <div className="mlSampleGrid">
+                              {row.items.map((item, i) => (
+                                <div className="mlSampleCard" key={`${row.id}-s-${i}`}>
+                                  {Object.entries(item).map(([key, value]) => (
+                                    <div key={key} className="mlSampleField">
+                                      <span className="mlSampleKey">{key.replace(/([A-Z])/g, " $1")}</span>
+                                      <span className="mlSampleVal">{String(value)}</span>
+                                    </div>
+                                  ))}
                                 </div>
                               ))}
                             </div>
-                          ))}
+                          )}
                         </div>
-                      )}
+                      </div>
                     </div>
                   )}
                 </article>
@@ -354,36 +366,60 @@ function BrowserFiles({ activity }) {
       <div className="auditPanelHead">
         <div>
           <h3>Browser activity</h3>
-          <p>Longest measured Lighthouse requests and main-thread tasks over 50 ms</p>
+          <p>Top measured Lighthouse requests &amp; main-thread tasks over 50 ms</p>
         </div>
-        <Network size={19} />
+        <Network size={18} />
       </div>
       {!files.length ? (
         <p className="auditEmpty">No request samples in this report.</p>
       ) : (
-        <div className="findingCardList">
-          {files.slice(0, 10).map((file, i) => (
-            <div key={i} className="findingCard sev-low">
-              <div className="findingCardHead">
-                <strong className="mono" style={{ fontSize: 12.5 }}>
-                  {ms(file.durationMs)} · {file.resourceType}
-                </strong>
-                <span className="tbBadge">HTTP {file.status ?? "—"}</span>
-              </div>
-              <p className="findingEvidence mono">
-                {String(file.url || file.name || "Request").split(/[?#]/)[0]}
-              </p>
-              <small className="mono dim">
-                {Number.isFinite(file.transferSize)
-                  ? file.transferSize.toLocaleString() + " bytes transferred"
-                  : "Transfer size unavailable"}
-              </small>
-            </div>
-          ))}
+        <div className="baTableWrap wingAiNoScroll">
+          <table className="baTable">
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>Type</th>
+                <th>Status</th>
+                <th>Resource</th>
+                <th style={{ textAlign: "right" }}>Size</th>
+              </tr>
+            </thead>
+            <tbody>
+              {files.slice(0, 10).map((file, i) => {
+                const status = file.status ?? 0;
+                const ok = status >= 200 && status < 400;
+                const cleanUrl = String(file.url || file.name || "Request").split(/[?#]/)[0];
+                const shortUrl = cleanUrl.replace(/^https?:\/\/[^/]+/i, "") || cleanUrl;
+                return (
+                  <tr key={i}>
+                    <td className="mono baTime">{ms(file.durationMs)}</td>
+                    <td><span className="baTypeChip">{file.resourceType}</span></td>
+                    <td>
+                      <span className={`mlStatusChip ${ok ? "tone-passed" : "tone-high"}`}>
+                        {status || "—"}
+                      </span>
+                    </td>
+                    <td className="mono baUrl" title={cleanUrl}>{shortUrl}</td>
+                    <td className="mono baSize">
+                      {Number.isFinite(file.transferSize)
+                        ? file.transferSize >= 1024 * 1024
+                          ? `${(file.transferSize / (1024 * 1024)).toFixed(2)} MB`
+                          : `${(file.transferSize / 1024).toFixed(1)} KB`
+                        : "—"}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         </div>
       )}
-      <h4>Main-thread tasks over 50 ms</h4>
-      {tasks?.length ? <JsExecutionTimeline longTasks={tasks} /> : <p className="auditEmpty">No long tasks recorded.</p>}
+      {tasks?.length > 0 && (
+        <>
+          <h4 style={{ marginTop: 4, fontSize: 13 }}>Main-thread tasks over 50 ms</h4>
+          <JsExecutionTimeline longTasks={tasks} />
+        </>
+      )}
     </section>
   );
 }
@@ -559,15 +595,21 @@ export default function MetricsLab({ audit, device, setDevice, disabled, busy, r
       {category && <Findings key={active + local + lab.fetchedAt} category={category} onAskAi={onAskAi} />}
 
       {page && (
-        <div className="tbCard tint-blue" style={{ padding: "14px 18px", flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
-          <span className="row gap">
-            <Globe size={17} className="tbIcon" />
+        <section className="htmlRespCard">
+          <div className="htmlRespHead">
+            <Globe size={16} className="orange" />
             <strong>Initial HTML Response</strong>
-          </span>
-          <span className="mono dim" style={{ fontSize: 12 }}>
-            HTTP {page.status ?? "unknown"} · TTFB {ms(page.ttfbMs)} · Total {ms(page.ms)} · {page.bytes ?? "Unknown"} bytes · Redirects {page.redirects?.length ?? "unknown"}
-          </span>
-        </div>
+            <span className={`mlStatusChip ${page.status >= 200 && page.status < 400 ? "tone-passed" : "tone-high"}`}>
+              HTTP {page.status ?? "unknown"}
+            </span>
+          </div>
+          <div className="htmlMetricStrip">
+            <div><small>TTFB</small><strong>{ms(page.ttfbMs)}</strong></div>
+            <div><small>Total Time</small><strong>{ms(page.ms)}</strong></div>
+            <div><small>HTML Size</small><strong>{Number.isFinite(page.bytes) ? `${(page.bytes / 1024).toFixed(1)} KB` : "—"}</strong></div>
+            <div><small>Redirects</small><strong>{page.redirects?.length ?? 0}</strong></div>
+          </div>
+        </section>
       )}
 
       <SeoEvidence page={page} seo={seo} />
@@ -679,11 +721,13 @@ export default function MetricsLab({ audit, device, setDevice, disabled, busy, r
             </div>
           )}
           {seo.headings.outline?.length > 0 && (
-            <div className="srcFlowGrid">
+            <div className="compactHeadingsGrid">
               {seo.headings.outline.map((h, i) => (
-                <div key={i} className="srcFlowRow" style={{ paddingLeft: 10 + 12 * (h.level - 1) }}>
-                  <span className="tbBadge">H{h.level}</span>
-                  <span>{h.text || "(empty)"}</span>
+                <div key={i} className={`compactHeadingChip lvl-${h.level}`}>
+                  <span className="compactHeadingTag">H{h.level}</span>
+                  <span className="compactHeadingText" title={h.text || "(empty)"}>
+                    {h.text || "(empty)"}
+                  </span>
                 </div>
               ))}
             </div>

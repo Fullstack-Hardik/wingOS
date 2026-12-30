@@ -241,6 +241,7 @@ function RequestWorkspace({
     }
   }
   const [methodOpen, setMethodOpen] = useState(false);
+  const [suggestOpen, setSuggestOpen] = useState(false);
   const current = useRef(null);
 
   useEffect(() => () => current.current?.abort(), []);
@@ -1099,19 +1100,65 @@ function RequestWorkspace({
                     </div>
                   )}
                 </div>
-                <input
-                  value={url}
-                  onChange={(e) => {
-                    setPathValues({});
-                    setUrl(e.target.value);
-                    setLocalFailure(null);
-                    setLocalPage(false);
+                <div
+                  className="labUrlWrap"
+                  onBlur={(e) => {
+                    if (!e.currentTarget.contains(e.relatedTarget)) setSuggestOpen(false);
                   }}
-                  placeholder="Enter a URL or project path, e.g. /api/users"
-                  required
-                  style={{ flex: 1, minWidth: 0, fontFamily: "inherit", padding: "6px 10px", borderRadius: 5 }}
-                  aria-label="Request URL"
-                />
+                >
+                  <input
+                    value={url}
+                    onFocus={() => setSuggestOpen(true)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") setSuggestOpen(false);
+                    }}
+                    onChange={(e) => {
+                      setPathValues({});
+                      setUrl(e.target.value);
+                      setLocalFailure(null);
+                      setLocalPage(false);
+                      setSuggestOpen(true);
+                    }}
+                    placeholder={projectUrl ? `Enter path or route on ${projectUrl}` : "Enter a URL or project path, e.g. /api/users"}
+                    required
+                    style={{ width: "100%", minWidth: 0, fontFamily: "inherit", padding: "6px 10px", borderRadius: 5 }}
+                    aria-label="Request URL"
+                  />
+                  {suggestOpen && (() => {
+                    const q = url.trim().toLowerCase();
+                    const pool = sourceApis.length ? sourceApis : apis;
+                    const matches = pool
+                      .filter((a) => !q || q === projectUrl.toLowerCase() || (a.method + " " + a.url).toLowerCase().includes(q))
+                      .slice(0, 10);
+                    if (!matches.length) return null;
+                    return (
+                      <div className="labRouteSuggest wingAiNoScroll" role="listbox" aria-label="Detected project routes">
+                        <div className="labRouteSuggestHead">
+                          <span>Detected project routes ({pool.length})</span>
+                          <small>{sourceApis.length ? "From source code" : "Same-origin traffic"}</small>
+                        </div>
+                        {matches.map((a) => (
+                          <button
+                            key={a.method + a.url}
+                            type="button"
+                            className="labRouteSuggestRow"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => {
+                              setMethod(a.method || "GET");
+                              setUrl(a.url);
+                              setPathValues({});
+                              setSuggestOpen(false);
+                            }}
+                          >
+                            <b data-method={a.method}>{a.method}</b>
+                            <span className="labRouteSuggestUrl">{a.url}</span>
+                            <small>{String(a.source || "").split("/").pop()}</small>
+                          </button>
+                        ))}
+                      </div>
+                    );
+                  })()}
+                </div>
                 {busy ? (
                   <button
                     key="cancel"

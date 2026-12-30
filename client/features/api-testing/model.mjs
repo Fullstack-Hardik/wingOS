@@ -40,10 +40,24 @@ export function treeFor(files) {
   return root;
 }
 
-// Only project evidence and URLs the user has already supplied. No background requests.
-export function endpoints(routes, traffic, history, collections, base, sourceOnly=false) {
+// Strictly scope suggestions to the active project's origin + source-discovered routes.
+export function endpoints(routes, traffic, history, collections, base, sourceOnly = false) {
   const unique = new Map();
-  function add(method, address, source) {
+  let projectOrigin = "";
+  try {
+    if (base) projectOrigin = new URL(base).origin;
+  } catch {}
+
+  function matchesProject(resolved) {
+    if (!projectOrigin || resolved.startsWith("{{BASE_URL}}")) return true;
+    try {
+      return new URL(resolved).origin === projectOrigin;
+    } catch {
+      return false;
+    }
+  }
+
+  function add(method, address, source, requireSameOrigin = false) {
     method = String(method || "GET").toUpperCase();
     if (!METHODS.includes(method) || typeof address !== "string" || !address.trim()) return;
     let url = address.split(/[?#]/)[0];
@@ -58,19 +72,23 @@ export function endpoints(routes, traffic, history, collections, base, sourceOnl
     } catch {
       return;
     }
+    if (requireSameOrigin && !matchesProject(url)) return;
     const key = method + " " + url;
     if (!unique.has(key)) unique.set(key, { method, url, source });
   }
+
   routes.forEach((r) => {
     const any = ["ANY", "ALL", "*"].includes(r.method);
-    add(any ? "GET" : r.method, r.path, any ? "Method unknown · choose before sending" : r.file || "Code");
+    add(any ? "GET" : r.method, r.path, any ? "ANY route" : r.file || "Code", false);
   });
   traffic
     .filter((r) => r.resourceType === "Fetch/XHR" && r.source !== "API Testing")
-    .forEach((r) => add(r.method, r.url, "Network"));
-  collections.forEach((r) => add(r.method, r.url, "Saved"));
-  history.forEach((r) => add(r.method, r.url, "History"));
-  if (base&&!sourceOnly) add("GET", base, "Project");
+    .forEach((r) => add(r.method, r.url, "Network", true));
+  if (!sourceOnly) {
+    collections.forEach((r) => add(r.method, r.url, "Saved", true));
+    history.forEach((r) => add(r.method, r.url, "Project history", true));
+    if (base) add("GET", base, "Project");
+  }
   return [...unique.values()];
 }
 
