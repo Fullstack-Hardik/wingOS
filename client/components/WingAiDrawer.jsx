@@ -111,8 +111,16 @@ export default function WingAiDrawer({
 
   useEffect(() => {
     if (open && dialog.current && !dialog.current.open) dialog.current.showModal();
+    if (open && details?.seoFocus && !draft.trim()) {
+      const f = details.seoFocus;
+      const failList = (f.failedItems || []).map((x) => x.title + (x.value ? ` (${x.value})` : "")).join(", ");
+      const warnList = (f.warningItems || []).map((x) => x.title + (x.value ? ` (${x.value})` : "")).join(", ");
+      setDraft(
+        `Analyze ${f.category} checks (${f.passed}/${f.total} passed, ${f.failed} failed, ${f.warnings} warnings, ${f.info} info).${failList ? ` Failed: ${failList}.` : ""}${warnList ? ` Warnings: ${warnList}.` : ""} Give real root causes and the exact smallest fixes without breaking passed checks.`,
+      );
+    }
     return () => controller.current?.abort();
-  }, [open]);
+  }, [open, details?.seoFocus]);
 
   const scrollToBottom = () => {
     const el = threadRef.current;

@@ -152,6 +152,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
   const toastStart = useRef(null);
+  const [seoFocus, setSeoFocus] = useState(null);
   const [wingAiOpen, setWingAiOpen] = useState(false);
   const [aiDetails, setAiDetails] = useState({});
   const [contentAudit, setContentAudit] = useState(initial?.contentAudit || null);
@@ -398,6 +399,10 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
 
   const runMetrics = () => runTask("Running analysis", "Checking HTTP, SEO and TLS", async () => {
     if (!project.url) throw Error("Add a project URL first.");
+    // Keep imported project's latest pushed commit in sync when re-running SEO after a push
+    if (linked && syncNow.current) {
+      syncNow.current();
+    }
     const result = await auditJob("full", {
       url: project.url, projectId: project.localOnly ? undefined : project.id,
       includeLighthouse: true, includeDeep: false, formFactor: device, force: true,
@@ -988,7 +993,10 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
                 <MetricsLab audit={lhAudit} device={device} setDevice={setDevice}
                   disabled={!!busy || !project.url} busy={!!busy} runAnalysis={runMetrics}
                   page={page} seo={seo} security={audits.security} ssl={sslInfo}
-                  onAskAi={() => setWingAiOpen(true)} />
+                  onAskAi={(focus) => {
+                    setSeoFocus(focus || null);
+                    setWingAiOpen(true);
+                  }} />
                 <section className="auditPanel flow">
                   <div className="auditPanelHead wrap gap">
                     <div>
@@ -1404,10 +1412,13 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
       {wingAiOpen && (
         <WingAiDrawer
           open
-          onClose={() => setWingAiOpen(false)}
+          onClose={() => {
+            setWingAiOpen(false);
+            setSeoFocus(null);
+          }}
           project={project} scope={scope} section={section}
           label={PROJECT_SECTIONS.find(item=>item.id===section)?.label || section}
-          details={aiDetails} findings={inspecting ? inspection?.findings || [] : findings} knowledge={inspecting ? inspection?.knowledge || {} : knowledge}
+          details={seoFocus ? { ...aiDetails, seoFocus } : aiDetails} findings={inspecting ? inspection?.findings || [] : findings} knowledge={inspecting ? inspection?.knowledge || {} : knowledge}
           refreshStatus={refreshStatus} autoSync={autoSync} onToggleSync={()=>setAutoSync(prev=>{try{localStorage.setItem("auto:"+scope,prev?"off":"on")}catch{}return !prev})}
           activeFile={activeFile} highlightLines={highlightLines}
           repoCode={code} linked={linked}

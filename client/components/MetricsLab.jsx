@@ -345,7 +345,26 @@ function Findings({ category, onAskAi = null }) {
           </p>
         </div>
         {onAskAi && (
-          <button type="button" className="wingAiGenPromptBtn mlAskAiBtn" onClick={onAskAi}>
+          <button
+            type="button"
+            className="wingAiGenPromptBtn mlAskAiBtn"
+            onClick={() =>
+              onAskAi({
+                category: category.label,
+                passed: passedCount,
+                failed: failedCount,
+                warnings: warningCount,
+                info: infoCount,
+                total: allRows.length,
+                failedItems: allRows
+                  .filter((r) => r.status === "failed" || r.status === "error")
+                  .map((r) => ({ id: r.id, title: r.title, value: r.displayValue || "" })),
+                warningItems: allRows
+                  .filter((r) => r.status === "warning")
+                  .map((r) => ({ id: r.id, title: r.title, value: r.displayValue || "" })),
+              })
+            }
+          >
             <Sparkles size={13} />
             <span>Ask Wing AI to fix</span>
           </button>
