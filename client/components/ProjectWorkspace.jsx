@@ -975,7 +975,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
             </div>
           )}
 
-          {section!=="api-testing" && section!=="overview" && section!=="devtools" && section!=="performance" && section!=="traffic-testing" && <div className="auditPageGuide">{{ "api-testing":"Send real API requests and inspect response status, body and latency.", security:"Evidence-based defensive security review across HTTP headers, TLS, source signals, and imported reports.", "monitoring-sdk":"View recorded checks and connect authorized runtime telemetry. Automatic checks run while this page is open.", "source-mindmap":"Inspect repository files, declared packages and static routes.", reports:"Export saved evidence and measured findings."}[section]}</div>}
+          {section!=="api-testing" && section!=="overview" && section!=="devtools" && section!=="performance" && section!=="traffic-testing" && section!=="security" && <div className="auditPageGuide">{{ "api-testing":"Send real API requests and inspect response status, body and latency.", "monitoring-sdk":"View recorded checks and connect authorized runtime telemetry. Automatic checks run while this page is open.", "source-mindmap":"Inspect repository files, declared packages and static routes.", reports:"Export saved evidence and measured findings."}[section]}</div>}
           {/* 1. OVERVIEW */}
           {section === "overview" && (
             <div className="flow wsBlocksApart">
@@ -984,9 +984,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
                 <div className="row gap wrap">
                   <button type="button" className="btn secondary small" onClick={() => setSection("security")}>
                     <ShieldCheck size={15} />
-                    <span>
-                      Security · {audits.security ? `${audits.security.score}% headers` : "Headers unmeasured"} · {securityReport.summary.verifiedApplicable}/{securityReport.summary.applicable} checked
-                    </span>
+                    <span>Security</span>
                   </button>
                   <button className="btn small" disabled={!!busy || !project.url} onClick={runFullAudit}
                     title={project.url ? undefined : "Attach a website URL first"}>
@@ -1250,14 +1248,20 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
               : Array(12).fill("idle");
             return (
               <div className="flow">
-                <div className="auditTop">
-                  <div>
-                    <div className="auditEyebrow">
-                      <span className="auditDot" /> SECURITY &amp; HEADERS
+                <div className="flatBar overviewActions">
+                  <h1>Security</h1>
+                  {(project.url || code.files || repoInput) && (
+                    <div className="row gap">
+                      <button type="button" className="btn small" disabled={Boolean(busy)} onClick={runAvailabilityAndSsl}>
+                        <Lock size={14} /> {busy ? "Scanning…" : "Deep Scan"}
+                      </button>
+                      {busy && (
+                        <button type="button" className="btn small secondary" onClick={cancelTask}>
+                          Cancel
+                        </button>
+                      )}
                     </div>
-                    <h2>Security posture</h2>
-                    <p>Public HTTP response headers, TLS certificate health, and evidence-based Security Analysis.</p>
-                  </div>
+                  )}
                 </div>
 
                 <EditorialStatStrip
