@@ -7,6 +7,7 @@ import "./devtools.css";
 
 const tabs=["Network","Console","Elements","Routes","Media","Sources","Performance","Application","Security"];
 const ms=n=>Number.isFinite(n)?Math.round(n)+" ms":"—";
+const safeUrlObj = (v) => { try { return v ? new URL(v) : null; } catch { return null; } };
 const safeHref=value=>{try{const u=new URL(value);return /^https?:$/.test(u.protocol)&&!u.username&&!u.password?u.href:""}catch{return ""}};
 const humanType=r=>{
   const type=r.resourceType || "";
@@ -171,18 +172,18 @@ export default function DevToolsPage({project,code,onInspection,onSource}) {
       {sampling&&stage&&<p role="status">{stage}</p>}
       {live?.light&&<p className="dtAmber">Partial browser capture · images, media, fonts and external scripts excluded to limit memory. Inspect again for public asset checks.</p>}
       {live?.image&&<details open><summary>Browser snapshot · {new Date(live.at).toLocaleTimeString()}</summary><img alt="Captured viewport" src={live.image} style={{maxWidth:"100%",maxHeight:"54vh",display:"block",margin:"auto"}}/></details>}
-      {tab==="Console" && host && host!==new URL(target).origin && !live?.snapshot && <details className="dtSetup" onToggle={e=>{show(e.currentTarget.open);if(!e.currentTarget.open)resetFrame()}}>
+      {tab==="Console" && host && safeUrlObj(target)?.origin && host!==safeUrlObj(target).origin && !live?.snapshot && <details className="dtSetup" onToggle={e=>{show(e.currentTarget.open);if(!e.currentTarget.open)resetFrame()}}>
         <summary>Connect a development site for live logs</summary>
         <p>Include this script in the site head and expand this panel. Only use test data.</p><code>{snippet}</code>
         {preview&&<iframe key={target+reload} ref={frame} onLoad={handshake} title="Inspector connection" sandbox="allow-scripts allow-same-origin" referrerPolicy="no-referrer" src={target}/>}
       </details>}
-      {error?.startsWith("HTTP sample only.")?<p role="status" className="dtAmber">{error}</p>:error&&<p role="alert" className="dtRed">{error}</p>}
+      {error?.startsWith("HTTP sample only.")?<p role="status" className="dtAmber">{error}</p>:error&&<div role="alert" className="dtRed row spread gap wrap"><span>{error}</span><button type="button" className="btn small secondary" onClick={() => inspect(url || root, true)}>Retry inspect</button></div>}
     </section>
     <div className="techStatRow">{stats.map(([Icon,label,value,name,tint])=><button key={name} className={"tbCard techMiniStat tint-"+tint} onClick={()=>select(name)}>
       <div className="tbCardTop"><Icon size={16} className="tbIcon"/><span>{label}</span></div><div className="tbMetric">{value}</div></button>)}</div>
     <section className="auditPanel">
       <nav aria-label="Inspection panels">{tabs.map(t=><button key={t} aria-pressed={tab===t} onClick={()=>select(t)}>{t}</button>)}</nav>
-      <div className="dtLine"><strong>{new URL(url).pathname}</strong><small role="status">{waiting?"Reading public HTML…":live?.snapshot?"Browser snapshot":live?"Inspector · live":current?"Public asset sample · browser logs unmeasured":doc?"Public HTML · "+new Date(doc.at).toLocaleTimeString():"Page not measured"}{(live?.limited||current?.limited)?" · partial":""}</small>
+      <div className="dtLine"><strong>{safeUrlObj(url)?.pathname || "/"}</strong><small role="status">{waiting?"Reading public HTML…":live?.snapshot?"Browser snapshot":live?"Inspector · live":current?"Public asset sample · browser logs unmeasured":doc?"Public HTML · "+new Date(doc.at).toLocaleTimeString():"Page not measured"}{(live?.limited||current?.limited)?" · partial":""}</small>
         {doc?.url&&doc.url!==url&&<small>Redirected to {doc.path}</small>}
       </div>
       {tab==="Network"&&<NetworkView key={url+!!live} rows={rows}/>}
@@ -190,7 +191,7 @@ export default function DevToolsPage({project,code,onInspection,onSource}) {
       {tab==="Elements"&&<><Bars values={tags}/><details open><summary>Document tree · first 200 elements</summary><div className="dtScroll">{elements.map((e,i)=><div key={i} style={{paddingLeft:e.depth*12}}><code>&lt;{e.tag}&gt;</code> <small>{e.role} {e.display}</small></div>)}</div></details>
         {doc&&<><h3>Public HTML · {doc.wordCount} words</h3><strong>{doc.title}</strong><p>{doc.description}</p>{doc.headings.map((h,i)=><div key={i} className="dtEntry">{h.tag} · {h.text}</div>)}{doc.excerpt.map((t,i)=><p key={i}>{t}</p>)}</>}</>}
       {tab==="Routes"&&<><h3>{paths.length} known pages · public HTML only · up to 30 pages per inspection</h3>
-        <div className="dtTree">{paths.map(p=><button key={p} aria-current={p===url?"page":undefined} disabled={waiting||sampling} onClick={()=>navigate(p)}>{new URL(p).pathname} <small>{docs[p]?.status || "Discovered"}</small></button>)}</div>
+        <div className="dtTree">{paths.map(p=><button key={p} aria-current={p===url?"page":undefined} disabled={waiting||sampling} onClick={()=>navigate(p)}>{safeUrlObj(p)?.pathname || p} <small>{docs[p]?.status || "Discovered"}</small></button>)}</div>
         <h3>Source routes · {code.routes?.length||0}</h3>{code.routes?.map((r,i)=><div className="dtEntry" key={i}>{r.method} {r.path} {r.file&&<button className="textLink" onClick={()=>onSource(r.file,r.line)}>{r.file}:{r.line}</button>}</div>)}</>}
       {["Media","Sources"].includes(tab)&&<>
         {tab==="Media"&&<p>{doc?.fonts?.map(f=>f.name).join(" · ")}</p>}

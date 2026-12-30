@@ -89,25 +89,25 @@ export async function analysisJob(kind, url, options = {}) {
   return trackJob(id, kind, {url, ...options});
 }
 
-export async function auditJob(kind, options, onStage) {
-  const data = await api("audit/" + kind, { ...options, background: true });
-  return data.id ? trackJob(data.id, kind, options, onStage) : data;
+export async function auditJob(kind, options, onStage, signal) {
+  const data = await api("audit/" + kind, { ...options, background: true }, "POST", signal);
+  return data.id ? trackJob(data.id, kind, options, onStage, signal) : data;
 }
 
 export function pendingJob(project) {
   try {
     const item = JSON.parse(sessionStorage.getItem("wing-job:" + project.id));
-    if ((item?.projectRoot || item?.url) === project.url && Date.now() - item.started < 210000) return item;
+    if ((item?.projectRoot || item?.url) === project.url && Date.now() - item.started < 90000) return item;
   } catch {}
 }
 
-export async function trackJob(id, kind, options, onStage) {
+export async function trackJob(id, kind, options, onStage, signal) {
   const key = "wing-job:" + options.projectId;
   try {
     if (options.projectId) sessionStorage.setItem(key, JSON.stringify({id, kind, repoAtRun: options.repoAtRun, url: options.url, projectRoot: options.projectRoot || options.url, started: Date.now()}));
   } catch {}
   try {
-    return await pollJob(id, onStage);
+    return await pollJob(id, onStage, signal);
   } finally {
     try {
       if (JSON.parse(sessionStorage.getItem(key))?.id === id) sessionStorage.removeItem(key);
@@ -115,20 +115,23 @@ export async function trackJob(id, kind, options, onStage) {
   }
 }
 
-async function pollJob(id, onStage) {
+async function pollJob(id, onStage, signal) {
   if (typeof id !== "string" || !/^[a-f0-9-]{36}$/.test(id)) throw Error("Server did not return a valid analysis job ID.");
-  const deadline = Date.now() + 210000;
+  const deadline = Date.now() + 180000;
   let misses = 0, failures = 0, partial;
   while (Date.now() < deadline) {
-    await new Promise(resolve => setTimeout(resolve, 1800));
+    if (signal?.aborted) throw Error("Analysis cancelled.");
+    await new Promise(resolve => setTimeout(resolve, 1600));
+    if (signal?.aborted) throw Error("Analysis cancelled.");
     let job;
     try {
-      job = await api("inspect/jobs/" + id + (partial ? "" : "?checkpoint=1"));
+      job = await api("inspect/jobs/" + id + (partial ? "" : "?checkpoint=1"), undefined, "GET", signal);
     }
     catch (e) {
+      if (signal?.aborted || e?.name === "AbortError") throw Error("Analysis cancelled.");
       if (e.status === 404 && ++misses <= 3) {
         onStage?.("Looking for the saved analysis…");
-        await new Promise(resolve=>setTimeout(resolve,2500));
+        await new Promise(resolve=>setTimeout(resolve,2000));
         continue;
       }
       if (![502, 503, 504].includes(e.status)) {
@@ -140,7 +143,7 @@ async function pollJob(id, onStage) {
         throw e;
       }
       onStage?.("Backend reconnecting. Checking saved job…");
-      await new Promise(resolve => setTimeout(resolve, Math.min(20000, 2000 * 2 ** failures)));
+      await new Promise(resolve => setTimeout(resolve, Math.min(4000, 800 * failures)));
       continue;
     }
     failures = misses = 0;

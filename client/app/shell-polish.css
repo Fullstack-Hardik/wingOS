@@ -2554,3 +2554,13 @@ dialog.wingAiChatShell.wingAiDarker {
 @media (max-width: 540px) {
   .saCardGrid { grid-template-columns: 1fr; }
 }
+.wsBlocksApart {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.wsBlocksApart > section,
+.wsBlocksApart > .auditVisuals,
+.wsBlocksApart > .twoColCharts {
+  margin-top: 2px;
+}

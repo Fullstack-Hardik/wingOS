@@ -428,7 +428,7 @@ function BrowserFiles({ activity }) {
   );
 }
 
-export default function MetricsLab({ audit, currentCommit, syncError, device, setDevice, disabled, busy, runAnalysis, page, seo, security, ssl, onAskAi = null }) {
+export default function MetricsLab({ audit, currentCommit, syncError, device, setDevice, disabled, busy, runAnalysis, onCancel = null, error = "", page, seo, security, ssl, onAskAi = null }) {
   const [active, setActive] = useState("performance");
   const [localRun, setLocalRun] = useState(null);
   const local = !!audit?.localReport && localRun === audit.fetchedAt;
@@ -472,8 +472,20 @@ export default function MetricsLab({ audit, currentCommit, syncError, device, se
           <Button disabled={disabled} onClick={runAnalysis}>
             <Gauge size={16} /> {busy ? "Working…" : "Run analysis"}
           </Button>
+          {busy && onCancel && (
+            <button type="button" className="btn small secondary" onClick={onCancel}>
+              Cancel
+            </button>
+          )}
         </div>
       </div>
+
+      {error && (
+        <div role="alert" className="saInlineAlert">
+          <AlertCircle size={15} />
+          <span>Root problem: {error}</span>
+        </div>
+      )}
 
       {syncError ? <p role="status">Source refresh failed. The audit measures the live URL only. {syncError}</p>
         : currentCommit && lab ? (

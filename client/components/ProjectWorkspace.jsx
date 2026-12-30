@@ -363,25 +363,44 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
     return () => clearInterval(id);
   }, [section, monitorIntervalSec, project.id, project.url, project.localOnly]);
 
+  const taskAbort = useRef(null);
   const runTask = useCallback(
     async (label, stage, fn) => {
       if (busy) return;
+      taskAbort.current?.abort();
+      const ctrl = new AbortController();
+      taskAbort.current = ctrl;
       setError("");
       setNotice("");
       setBusy(label);
       setLifecycle({ status: "RUNNING", stage: stage || label });
       try {
-        await fn();
-        setLifecycle((prev) => (prev.status !== "RUNNING" ? prev : { status: "COMPLETED", stage: "Completed" }));
+        await fn(ctrl.signal);
+        if (!ctrl.signal.aborted) {
+          setLifecycle((prev) => (prev.status !== "RUNNING" ? prev : { status: "COMPLETED", stage: "Completed" }));
+        }
       } catch (e) {
-        setError(e.message || "Operation failed.");
-        setLifecycle({ status: "FAILED", stage: e.message || "Failed" });
+        if (ctrl.signal.aborted) {
+          setLifecycle({ status: "IDLE", stage: "" });
+          setNotice("Operation cancelled.");
+        } else {
+          setError(e.message || "Operation failed.");
+          setLifecycle({ status: "FAILED", stage: e.message || "Failed" });
+        }
       } finally {
+        if (taskAbort.current === ctrl) taskAbort.current = null;
         setBusy("");
       }
     },
     [busy],
   );
+  const cancelTask = useCallback(() => {
+    taskAbort.current?.abort();
+    taskAbort.current = null;
+    try { sessionStorage.removeItem("wing-job:" + project.id); } catch {}
+    setBusy("");
+    setLifecycle({ status: "IDLE", stage: "" });
+  }, [project.id]);
 
   // Refresh inexpensive HTTP/metadata evidence on mount, visible-tab return and a bounded interval.
   // Browser/lighthouse/SEO scans are explicit actions, not repeated automatically.
@@ -428,15 +447,26 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
     return () => clearTimeout(timer);
   }, [notice]);
 
-  const runMetrics = () => runTask("Running analysis", "Checking HTTP, SEO and TLS", async () => {
+  const runMetrics = () => runTask("Running analysis", "Checking HTTP, SEO and TLS", async (signal) => {
     if (!project.url) throw Error("Add a project URL first.");
     const repoAtRun = linked ? await syncNow.current?.() : undefined;
     setSeoFocus(null);
-    const result = await auditJob("full", {
-      url: project.url, projectId: project.localOnly ? undefined : project.id,
-      includeLighthouse: true, includeDeep: false, formFactor: device, force: true, repoAtRun,
-    }, updateStage);
-    applyFull(result, repoAtRun);
+    try {
+      const result = await auditJob("full", {
+        url: project.url, projectId: project.localOnly ? undefined : project.id,
+        includeLighthouse: true, includeDeep: false, formFactor: device, force: true, repoAtRun,
+      }, updateStage, signal);
+      applyFull(result, repoAtRun);
+    } catch (e) {
+      if (signal?.aborted) throw e;
+      const [httpRes, sslRes] = await Promise.all([
+        api("analyze/url", { url: project.url }, "POST", signal).catch(() => null),
+        api("monitors/ssl", { url: project.url }, "POST", signal).catch(() => null),
+      ]);
+      if (httpRes) setPage(httpRes);
+      if (sslRes?.ssl) setSslInfo(sslRes.ssl);
+      throw Error(`${e.message || "Full SEO/Lighthouse worker unavailable."} Live HTTP & TLS checks were refreshed directly.`);
+    }
   });
 
   function applyFull(res, repoAtRun) {
@@ -457,8 +487,8 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
   useEffect(() => {
     const job = pendingJob(project);
     if (!job) return;
-    runTask("Resuming analysis", "Checking saved progress", async () => {
-      const result = await trackJob(job.id, job.kind, {projectId: project.id, repoAtRun: job.repoAtRun, url: job.url, projectRoot: project.url}, updateStage);
+    runTask("Resuming analysis", "Checking saved progress", async (signal) => {
+      const result = await trackJob(job.id, job.kind, {projectId: project.id, repoAtRun: job.repoAtRun, url: job.url, projectRoot: project.url}, updateStage, signal);
       if (job.kind === "full") applyFull(result, job.repoAtRun);
       else if (job.kind === "deep") {
         setDeep(result);
@@ -471,17 +501,29 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
   }, [project.id]);
 
   const runFullAudit = () =>
-    runTask("Website analysis", "Checking HTTP, SEO and TLS", async () => {
+    runTask("Website analysis", "Checking HTTP, SEO and TLS", async (signal) => {
       if (!project.url) throw Error("Add a URL first.");
-      const res = await auditJob("full", {
-        url: project.url,
-        projectId: project.localOnly ? undefined : project.id,
-        force: false,
-        includeDeep: false,
-        includeLighthouse: false,
-      }, updateStage);
-      applyFull(res);
-      loadMonitors();
+      try {
+        const res = await auditJob("full", {
+          url: project.url,
+          projectId: project.localOnly ? undefined : project.id,
+          force: false,
+          includeDeep: false,
+          includeLighthouse: false,
+        }, updateStage, signal);
+        applyFull(res);
+        loadMonitors();
+      } catch (e) {
+        if (signal?.aborted) throw e;
+        const [httpRes, sslRes] = await Promise.all([
+          api("analyze/url", { url: project.url }, "POST", signal).catch(() => null),
+          api("monitors/ssl", { url: project.url }, "POST", signal).catch(() => null),
+        ]);
+        if (httpRes) setPage(httpRes);
+        if (sslRes?.ssl) setSslInfo(sslRes.ssl);
+        if (!httpRes) throw e;
+        setNotice("HTTP & TLS refreshed via direct fallback (background audit job returned an error).");
+      }
     });
 
   const checkNow = () => runTask("Checking availability", "Measuring a fresh HTTP response", async () => {
@@ -914,6 +956,9 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
               <Loader2 size={15} className="spin" />
               <strong>{lifecycle.status}</strong>
               <span className="dim">{lifecycle.stage || busy}</span>
+              <button type="button" className="btn small secondary" onClick={cancelTask} style={{ marginLeft: 6 }}>
+                Cancel
+              </button>
             </div>
           )}
           {notice && !error && !busy && (
@@ -933,14 +978,33 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
           {section!=="api-testing" && section!=="overview" && section!=="devtools" && section!=="performance" && section!=="traffic-testing" && <div className="auditPageGuide">{{ "api-testing":"Send real API requests and inspect response status, body and latency.", security:"Evidence-based defensive security review across HTTP headers, TLS, source signals, and imported reports.", "monitoring-sdk":"View recorded checks and connect authorized runtime telemetry. Automatic checks run while this page is open.", "source-mindmap":"Inspect repository files, declared packages and static routes.", reports:"Export saved evidence and measured findings."}[section]}</div>}
           {/* 1. OVERVIEW */}
           {section === "overview" && (
-            <div className="flow">
+            <div className="flow wsBlocksApart">
               <div className="flatBar overviewActions">
                 <h1>Overview</h1>
-                <button className="btn small" disabled={!!busy || !project.url} onClick={runFullAudit}
-                  title={project.url ? undefined : "Attach a website URL first"}>
-                  <Gauge size={16}/>{busy ? "Analyzing…" : "Run website analysis"}
-                </button>
+                <div className="row gap wrap">
+                  <button type="button" className="btn secondary small" onClick={() => setSection("security")}>
+                    <ShieldCheck size={15} />
+                    <span>
+                      Security · {audits.security ? `${audits.security.score}% headers` : "Headers unmeasured"} · {securityReport.summary.verifiedApplicable}/{securityReport.summary.applicable} checked
+                    </span>
+                  </button>
+                  <button className="btn small" disabled={!!busy || !project.url} onClick={runFullAudit}
+                    title={project.url ? undefined : "Attach a website URL first"}>
+                    <Gauge size={16}/>{busy ? "Analyzing…" : "Run website analysis"}
+                  </button>
+                  {busy && (
+                    <button type="button" className="btn small secondary" onClick={cancelTask}>
+                      Cancel
+                    </button>
+                  )}
+                </div>
               </div>
+              {error && !busy && (
+                <div role="alert" className="saInlineAlert">
+                  <AlertCircle size={15} />
+                  <span>Root problem: {error}</span>
+                </div>
+              )}
               <AuditMetrics page={page} seo={seo} ssl={sslInfo} deep={deep} lhAudit={lhAudit} monitors={monitors} checkStates={checkStates} stats={overviewStats} onSelect={setSection}/>
               {devNetwork.length > 0 && <div className="twoColCharts">
                 <ChartCard
@@ -1124,7 +1188,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
             return (
               <div className="flow">
                 <MetricsLab audit={lhAudit} currentCommit={linked ? code.commit : null} syncError={syncError} device={device} setDevice={setDevice}
-                  disabled={!!busy || !project.url} busy={!!busy} runAnalysis={runMetrics}
+                  disabled={!!busy || !project.url} busy={!!busy} runAnalysis={runMetrics} onCancel={cancelTask} error={error}
                   page={page} seo={seo} security={audits.security} ssl={sslInfo}
                   onAskAi={(focus) => {
                     setSeoFocus(focus);
