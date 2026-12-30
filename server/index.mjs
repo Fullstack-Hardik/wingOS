@@ -1214,7 +1214,7 @@ const server = createServer(async (req, res) => {
       const id = randomUUID(); const job = { owner, created: Date.now(), state: "running" };
       inspectionJobs.set(id, job);
       setTimeout(()=>inspectionJobs.delete(id),600000).unref();
-      const options = { devtools: kind === "deep" && body?.devtools === true, scroll: body?.scroll===true, capturePreview: kind === "deep" && body?.capturePreview === true, device: ["desktop","laptop","tablet","mobile"].includes(body?.device) ? body.device : "desktop", throttle: ["none","fast4g","slow4g","offline"].includes(body?.throttle) ? body.throttle : "none", disableCache: body?.disableCache === true };
+      const options = { scroll: body?.scroll===true, capturePreview: kind === "deep" && body?.capturePreview === true, device: ["desktop","laptop","tablet","mobile"].includes(body?.device) ? body.device : "desktop", throttle: ["none","fast4g","slow4g","offline"].includes(body?.throttle) ? body.throttle : "none", disableCache: body?.disableCache === true };
       Promise.resolve().then(() => kind === "network" ? scanNetwork(url) : kind === "deep" ? runDeepWebsiteInspection(url, options) : kind === "seo" ? runDeepSeoAnalysis(url) : runLighthouseAudit(url, { owner, formFactor: options.device })).then(result => { job.result = result; job.state = "done"; }).catch(e => { job.error = kind === "lighthouse" ? "Lighthouse failed to measure this page." : scrub(String(e.message || "Analysis failed")).slice(0,250); job.state = "failed"; console.error("[analysis]", kind, e.name); });
       return sendJson(res, { id, state: "running" }, 202);
     }
@@ -1224,6 +1224,8 @@ const server = createServer(async (req, res) => {
       if (!(await allow("deep-inspect", owner, 8))) return many();
       try {
         const options = {
+          devtools: body?.devtools === true,
+          capturePreview: body?.devtools === true,
           device: body?.device === "mobile" ? "mobile" : "desktop",
           throttle: ["none", "fast4g", "slow4g", "offline"].includes(body?.throttle) ? body.throttle : "none",
           disableCache: body?.disableCache === true,

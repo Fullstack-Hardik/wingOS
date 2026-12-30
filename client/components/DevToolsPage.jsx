@@ -111,14 +111,17 @@ export default function DevToolsPage({project,code,onInspection,onSource}) {
     const id=++run.current;
     sample(true); fail(""); show(false); channel.current?.close(); channel.current=null;
     try {
-      const result=await analysisJob("deep",url,{devtools:true,capturePreview:true,device:mobile?"mobile":"desktop"});
+      const result=await api("inspect/deep",{url,devtools:true,device:mobile?"mobile":"desktop"});
       if (id!==run.current) return;
       const snapshot=browserSnapshot(root,result);
       connect(snapshot);
       if (result.warning) fail(result.warning);
       else if (!snapshot.image) fail("Viewport unavailable. Captured data is shown below.");
     } catch (err) {
-      if (id===run.current) fail(err.message+" Public HTML and asset sampling are still available.");
+      if (id===run.current) {
+        if (!doc) await inspect(url);
+        if (id===run.current) fail(err.message+" Browser capture unavailable. Showing available HTTP evidence.");
+      }
     } finally { if (id===run.current) sample(false); }
   }
   async function measure() {
@@ -168,7 +171,7 @@ export default function DevToolsPage({project,code,onInspection,onSource}) {
     <section className="auditPanel">
       <nav aria-label="Inspection panels">{tabs.map(t=><button key={t} aria-pressed={tab===t} onClick={()=>select(t)}>{t}</button>)}</nav>
       <div className="dtLine"><strong>{new URL(url).pathname}</strong><small role="status">{waiting?"Reading public HTML…":live?.snapshot?"Browser snapshot":live?"Inspector · live":current?"HTTP sample":doc?"Public HTML · "+new Date(doc.at).toLocaleTimeString():"Page not measured"}{(live?.limited||current?.limited)?" · partial":""}</small>
-        {!live&&tab==="Network"&&<button disabled={sampling} className="btn small secondary" onClick={measure}>{sampling?"Checking assets…":"Measure public assets"}</button>}
+        {!live&&tab==="Network"&&!sampling&&<button disabled={sampling} className="btn small secondary" onClick={measure}>{sampling?"Checking assets…":"Measure public assets"}</button>}
         {doc?.url&&doc.url!==url&&<small>Redirected to {doc.path}</small>}
         {!doc&&!waiting&&<button className="btn small secondary" onClick={()=>inspect(url)}>Read HTML</button>}</div>
       {tab==="Network"&&<NetworkView key={url+!!live} rows={rows}/>}
