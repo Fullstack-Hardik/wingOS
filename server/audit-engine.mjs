@@ -1,7 +1,7 @@
 import { pageSpeed, compareRuns } from "./pagespeed.mjs";
 import { keepReport } from "./lighthouse-reports.mjs";
 /**
- * Self-hosted Lighthouse Audit Engine (zero PageSpeed Insights API dependency).
+ * Local Lighthouse results can supplement Google PageSpeed measurements.
  * Caches recent Lighthouse audits per (owner, url) so SEO & Accessibility can reuse
  * a compatible Performance audit without double-running Chromium.
  */
@@ -316,18 +316,29 @@ export async function runFullWebsiteAudit(rawUrl, { owner = "anon", force = fals
     onStage?.("Measuring performance, accessibility, best practices and SEO");
     // Persist Google evidence before starting the memory-intensive local browser.
     const google = await pageSpeed(safe.href, formFactor, parseLhr).catch(()=>({error:"Google could not complete this measurement."}));
-    if (google.report && checkpoint) {
-      await checkpoint({
-        url:safe.href,completedAt:Date.now(),status:"PARTIALLY COMPLETED",mode:"extended",page:pageInfo,ssl,seo,
-        lighthouse:{...google.report,provider:"google",providerErrors:{local:"Local worker interrupted."}},
-        checks:[{id:"lighthouse",state:"measured"}],
-        errors:[...errors,{source:"Local Lighthouse",message:"Worker interrupted. Google measurements recovered."}]
-      });
+    // A second Chromium process competes with Next and the API on small instances.
+    const limit = process.constrainedMemory?.() || 0;
+    const smallWorker = limit ? limit <= 512 * 1024 ** 2 : Boolean(process.env.RENDER);
+    if (smallWorker && google.report) {
+      lh = { ...google.report, provider: "google", localReport: null,
+        providerErrors: { local: "Local comparison skipped on this low-memory worker." } };
+    } else if (smallWorker) {
+      errors.push({ source: "Lighthouse", message: (google.error || "PageSpeed unavailable.") +
+        " Local Chromium needs a larger worker. HTTP and SEO checks are shown separately." });
+    } else {
+      if (google.report && checkpoint) {
+        await checkpoint({
+          url:safe.href,completedAt:Date.now(),status:"PARTIALLY COMPLETED",mode:"extended",page:pageInfo,ssl,seo,
+          lighthouse:{...google.report,provider:"google",providerErrors:{local:"Local worker interrupted."}},
+          checks:[{id:"lighthouse",state:"measured"}],
+          errors:[...errors,{source:"Local Lighthouse",message:"Worker interrupted. Google measurements recovered."}]
+        });
+      }
+      lh = await capture("Lighthouse", () => compareRuns(
+        () => runLighthouseAudit(safe.href, { owner, force, formFactor, onStage }),
+        async () => google
+      ));
     }
-    lh = await capture("Lighthouse", () => compareRuns(
-      () => runLighthouseAudit(safe.href, { owner, force, formFactor, onStage }),
-      async () => google
-    ));
     if (lh?.runtimeError) errors.push({ source: "Lighthouse", message: "Page measurement incomplete." });
   }
   if (includeDeep) {

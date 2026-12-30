@@ -41,7 +41,7 @@ export function buildProjectKnowledge({ project, page, deep, seo, sslInfo, light
   network = latestNetworkEvidence(network,deep);
   events = latestConsoleEvidence(events,deep);
   const source = code.files ? {
-    revision: code.commit || null, filesRead: code.files, filesEligible: code.available ?? null,
+    changes: code.changes, revision: code.commit || null, filesRead: code.files, filesEligible: code.available ?? null,
     truncated: Boolean(code.truncated), routeCount: code.routes?.length || 0,
     routes: (code.routes || []).slice(0, 20).map(r => ({ method: redact(r.method), path: redact(r.path), file: redact(r.file), line: r.line || null })),
     packages: (code.packages || []).slice(0, 12).map(p => redact(p.name)),
@@ -68,7 +68,7 @@ export function buildProjectKnowledge({ project, page, deep, seo, sslInfo, light
       .map(e => ({ message: redact(e.message), url: redact(e.url), line: e.line ?? null, source: redact(e.source), stack: redact(e.stack), at: e.timestamp || null })),
     seo: seo ? { at: seo.observedAt || null, issues: (seo.issues || []).slice(0, 6).map(i => redact(i.title || i.id)) } : null,
     tls: sslInfo ? { valid: sslInfo.valid ?? null, applicable: sslInfo.applicable ?? null } : null,
-    lighthouse: lighthouse ? { at: lighthouse.observedAt || lighthouse.completedAt || null, scores: lighthouse.scores || null } : null,
+    lighthouse: lighthouse ? { at: lighthouse.fetchedAt || lighthouse.observedAt || lighthouse.completedAt || null, scores: lighthouse.scores || null } : null,
     latestMonitor: monitors[0] ? { at: monitors[0].observedAt || monitors[0].created || null, status: monitors[0].httpStatus, available: monitors[0].available } : null,
     content: content ? { at: content.at, pages: content.totalPages, fonts: content.fonts, images: content.images, paths: content.paths } : null,
     source, findings: problems,

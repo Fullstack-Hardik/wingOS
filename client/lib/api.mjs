@@ -104,7 +104,7 @@ export function pendingJob(project) {
 export async function trackJob(id, kind, options, onStage) {
   const key = "wing-job:" + options.projectId;
   try {
-    if (options.projectId) sessionStorage.setItem(key, JSON.stringify({id, kind, url: options.url, projectRoot: options.projectRoot || options.url, started: Date.now()}));
+    if (options.projectId) sessionStorage.setItem(key, JSON.stringify({id, kind, repoAtRun: options.repoAtRun, url: options.url, projectRoot: options.projectRoot || options.url, started: Date.now()}));
   } catch {}
   try {
     return await pollJob(id, onStage);
@@ -118,26 +118,37 @@ export async function trackJob(id, kind, options, onStage) {
 async function pollJob(id, onStage) {
   if (typeof id !== "string" || !/^[a-f0-9-]{36}$/.test(id)) throw Error("Server did not return a valid analysis job ID.");
   const deadline = Date.now() + 210000;
-  let misses = 0, failures = 0;
+  let misses = 0, failures = 0, partial;
   while (Date.now() < deadline) {
     await new Promise(resolve => setTimeout(resolve, 1800));
     let job;
-    try { job = await api("inspect/jobs/" + id); }
+    try {
+      job = await api("inspect/jobs/" + id + (partial ? "" : "?checkpoint=1"));
+    }
     catch (e) {
       if (e.status === 404 && ++misses <= 3) {
         onStage?.("Looking for the saved analysis…");
         await new Promise(resolve=>setTimeout(resolve,2500));
         continue;
       }
-      if (++failures >= 6 || ![502, 503, 504].includes(e.status)) throw e;
+      if (![502, 503, 504].includes(e.status)) {
+        if (partial && e.status === 404) return partial;
+        throw e;
+      }
+      if (++failures >= 6) {
+        if (partial) return partial;
+        throw e;
+      }
       onStage?.("Backend reconnecting. Checking saved job…");
-      await new Promise(resolve => setTimeout(resolve, 4000));
+      await new Promise(resolve => setTimeout(resolve, Math.min(20000, 2000 * 2 ** failures)));
       continue;
     }
-    failures = 0;
+    failures = misses = 0;
+    if (job.state === "partial") partial = job.result;
     if (job.stage) onStage?.(job.stage);
     if (job.state === "done") return job.result;
     if (job.state === "failed") throw Error(job.error || "Analysis failed");
   }
+  if (partial) return partial;
   throw Error("Analysis exceeded the time limit. Try a smaller page or retry later.");
 }

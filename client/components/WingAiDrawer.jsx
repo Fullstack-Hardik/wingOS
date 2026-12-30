@@ -64,6 +64,7 @@ export default function WingAiDrawer({
   scope,
   section,
   label,
+  audit,
   details = {},
   findings = [],
   knowledge = {},
@@ -100,6 +101,11 @@ export default function WingAiDrawer({
   const messages = active?.messages || [];
   const canReadSource = Boolean(linked && /^[a-f0-9]{40}$/i.test(repoCode?.commit || ""));
 
+  const revision = section === "performance"
+    ? [repoCode?.commit, audit?.measuredAt || knowledge.seo?.at, audit?.provider, audit?.focus, audit?.source].join(":")
+    : knowledge.revision;
+  const projectKnowledge = { ...knowledge, audit, api: section === "api-testing" ? details : undefined };
+
   const save = (next) => {
     setThreads(next);
     try {
@@ -113,11 +119,7 @@ export default function WingAiDrawer({
     if (open && dialog.current && !dialog.current.open) dialog.current.showModal();
     if (open && details?.seoFocus && !draft.trim()) {
       const f = details.seoFocus;
-      const failList = (f.failedItems || []).map((x) => x.title + (x.value ? ` (${x.value})` : "")).join(", ");
-      const warnList = (f.warningItems || []).map((x) => x.title + (x.value ? ` (${x.value})` : "")).join(", ");
-      setDraft(
-        `Analyze ${f.category} checks (${f.passed}/${f.total} passed, ${f.failed} failed, ${f.warnings} warnings, ${f.info} info).${failList ? ` Failed: ${failList}.` : ""}${warnList ? ` Warnings: ${warnList}.` : ""} Give real root causes and the exact smallest fixes without breaking passed checks.`,
-      );
+      setDraft(`Review the current ${f.category} report. Prioritize failures and warnings by impact. Separate measurement errors and manual checks. Suggest minimal fixes with evidence and retest steps. Preserve passing checks.`);
     }
     return () => controller.current?.abort();
   }, [open, details?.seoFocus]);
@@ -178,7 +180,7 @@ export default function WingAiDrawer({
     controller.current = request;
     setPending(true);
     setError("");
-    const revision = knowledge.revision;
+
     const chosen = findings.find((f) => f.id === selectedFinding);
     const safeFinding = chosen
       ? knowledge.findings?.find((f) => f.title === chosen.title) || {
@@ -210,7 +212,7 @@ export default function WingAiDrawer({
           prompt: question,
           project: { name: project.name, envType: project.envType },
           projectId: project.localOnly ? undefined : project.id,
-          projectKnowledge: { ...knowledge, api: section === "api-testing" ? details : undefined },
+          projectKnowledge,
           includeSource: includeSource && canReadSource,
           repoRevision: canReadSource ? repoCode.commit : undefined,
           selectedSource,
@@ -221,7 +223,7 @@ export default function WingAiDrawer({
             selectedFinding: safeFinding,
             attachedFiles: attachedPayload.length ? attachedPayload : undefined,
             previous: messages
-              .filter((m) => section !== "devtools" || m.revision === revision)
+              .filter((m) => !["performance", "devtools"].includes(section) || m.revision === revision)
               .slice(-3)
               .map((m) => ({ q: m.question.slice(0, 180), a: m.answer.slice(0, 280) })),
           }).slice(0, 2000),
@@ -277,18 +279,20 @@ export default function WingAiDrawer({
         category: section === "api-testing" ? "API" : label || "Project",
         title: `Prompt for: ${String(msg.question || "").slice(0, 60)}`,
         prompt: [
-          `User goal: ${msg.question}`,
-          `Prior analysis summary: ${String(msg.answer || "").slice(0, 1200)}`,
-          "First check the latest commit and verified source excerpts, then analyze this page and cross-check all other project pages before crafting a complete, ready-to-paste engineering prompt with exact logical code changes and a verification checklist.",
+          `User goal: ${String(msg.question || "").slice(0, 1600)}`,
+          section === "performance"
+            ? "Use only the current report and source evidence. Treat any measurements in the old question as historical. Prioritize actionable checks, preserve passes and give a retest for each change."
+            : `Prior analysis summary: ${String(msg.answer || "").slice(0, 1000)}`,
+          "Create a ready-to-paste engineering prompt with minimal edits and verification steps.",
         ].join("\n\n"),
         project: { name: project.name, envType: project.envType },
         projectId: project.localOnly ? undefined : project.id,
-        projectKnowledge: { ...knowledge, api: section === "api-testing" ? details : undefined },
+        projectKnowledge,
         includeSource: includeSource && canReadSource,
         repoRevision: canReadSource ? repoCode.commit : undefined,
         evidence: JSON.stringify({
           activePage: label || section,
-          latestCommit: msg.latestCommit || null,
+          sourceRevision: canReadSource ? repoCode.commit : undefined,
         }),
       });
       if (!result.output) throw Error("Could not generate prompt.");
@@ -301,6 +305,7 @@ export default function WingAiDrawer({
                   mi === idx
                     ? {
                         ...item,
+                        promptRevision: revision,
                         generatedPrompt: result.output,
                         generatedPromptModel: result.model,
                         generatedPromptMs: result.durationMs,
@@ -511,7 +516,8 @@ export default function WingAiDrawer({
                 <div className="wingAiPromptCard">
                   <div className="wingAiPromptCardHead">
                     <span>
-                      <Wand2 size={11} /> Engineered Prompt
+                      <Wand2 size={11} /> {section === "performance" && m.promptRevision !== revision
+                        ? "Previous context · Regenerate for current results" : "Engineered Prompt"}
                       {m.generatedPromptMs ? ` · ${m.generatedPromptMs}ms` : ""}
                     </span>
                     <button

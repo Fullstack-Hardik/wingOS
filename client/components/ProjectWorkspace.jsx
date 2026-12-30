@@ -61,6 +61,7 @@ import GithubCommitPill from "./GithubCommitPill";
 import ApiTestingWorkspace from "../features/api-testing/ApiTestingWorkspace";
 import SourceReview from "./SourceReview";
 import MetricInfo from "./MetricInfo";
+import { auditContext, changedPaths } from "../lib/audit-context.mjs";
 import { api, auditJob, pendingJob, trackJob } from "../lib/api.mjs";
 import { insights, eventRow, requestRow, readReport } from "../lib/inspect.mjs";
 import { computeAudits } from "../lib/outcomes.mjs";
@@ -214,7 +215,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
           deep: deep && { ...deep, preview: undefined, network: deep.network?.slice(-500), console: deep.console?.slice(-80) },
           seo,
           sslInfo,
-          lhAudit: lhAudit ? { ...lhAudit, categories: lhAudit.categories } : null,
+          lhAudit,
           network: network.slice(-500), networkScan, hiddenHttpEvidence,
           events: events.slice(-80),
           branch:activeBranch, code:localFileObjs.length||repoInput!==project.repo&&repoInput?undefined:code,
@@ -273,33 +274,49 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
   const [syncTime,setSyncTime]=useState(0);
   const [syncError,setSyncError]=useState("");
   const syncNow=useRef(null);
+  const previousTree = useRef(null);
   const scanned=useRef(code);
   useEffect(()=>{scanned.current=code},[code]);
   useEffect(()=>{
     setSyncing(false);setSyncError("");setSyncTime(0);
     if(!linked)return;
-    let running=false, treeLoaded=false, lastAttempt=0;
+    let running=null, treeLoaded=false, lastAttempt=0;
     const controller=new AbortController();
     const {signal}=controller;
     try{setSyncTime(Number(localStorage.getItem(syncKey))||0)}catch{}
-    async function sync(force=false){
-      if(running||signal.aborted||(!force&&(document.hidden||Date.now()-lastAttempt<90000)))return;
-      lastAttempt=Date.now();running=true;setSyncing(true);
+    function sync(force=false){
+      if (running) return running;
+      if(signal.aborted||(!force&&(document.hidden||Date.now()-lastAttempt<90000)))return;
+      lastAttempt=Date.now();
+      running = refreshSource().finally(() => {
+        running = null;
+        if (!signal.aborted) setSyncing(false);
+      });
+      return running;
+    }
+    async function refreshSource() {
+      setSyncing(true);
       try{
         const revision=await api("github/revision",{repo:project.repo,ref:activeBranch},"POST",signal);
         if(signal.aborted)return;
         if(!revision.commit)throw Error("GitHub did not return a revision.");
         const changed=revision.commit!==scanned.current?.commit || scanned.current?.repo!==revision.repo;
-        if(force || changed || !treeLoaded){
-          const tree=await api("github/tree",{repo:project.repo,ref:revision.commit},"POST",signal);
-          if(signal.aborted)return;
-          if(tree.commit!==revision.commit)throw Error("Revision changed. Sync again.");
-          setTreeFiles(tree.files || []);treeLoaded=true;
+        const options = { repo: project.repo, ref: revision.commit };
+        const [tree, scan] = await Promise.all([
+          changed || !treeLoaded ? api("github/tree", options, "POST", signal) : null,
+          changed ? api("github/repo", options, "POST", signal) : null,
+        ]);
+        if (signal.aborted) return;
+        if ((tree && tree.commit !== revision.commit) || (scan && scan.commit !== revision.commit)) {
+          throw Error("Revision changed. Sync again.");
         }
-        if(force||changed){
-          const scan=await api("github/repo",{repo:project.repo,ref:revision.commit},"POST",signal);
-          if(signal.aborted)return;
-          if(scan.commit!==revision.commit)throw Error("Revision changed. Sync again.");
+        if (tree) {
+          if (scan) scan.changes = changedPaths(previousTree.current, tree);
+          previousTree.current = tree;
+          setTreeFiles(tree.files || []);
+          treeLoaded = true;
+        }
+        if (scan) {
           setCode(scan);scanned.current=scan;
           setActiveFile(null);setOpenTabs([]);
           setActivity(prev=>[{at:Date.now(),text:"Repository synced · "+activeBranch+" · "+scan.routes.length+" routes"},...prev].slice(0,20));
@@ -307,8 +324,9 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
         setSyncError("");
         const now=Date.now();setSyncTime(now);
         try{localStorage.setItem(syncKey,String(now))}catch{}
+        return revision.commit;
       }catch(e){if(!signal.aborted)setSyncError(e.message||"GitHub unavailable")}
-      finally{running=false;if(!signal.aborted)setSyncing(false)}
+
     }
     syncNow.current=()=>sync(true);
     const visible=()=>{if(!document.hidden)sync()};
@@ -399,25 +417,23 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
 
   const runMetrics = () => runTask("Running analysis", "Checking HTTP, SEO and TLS", async () => {
     if (!project.url) throw Error("Add a project URL first.");
-    // Keep imported project's latest pushed commit in sync when re-running SEO after a push
-    if (linked && syncNow.current) {
-      syncNow.current();
-    }
+    const repoAtRun = linked ? await syncNow.current?.() : undefined;
+    setSeoFocus(null);
     const result = await auditJob("full", {
       url: project.url, projectId: project.localOnly ? undefined : project.id,
-      includeLighthouse: true, includeDeep: false, formFactor: device, force: true,
+      includeLighthouse: true, includeDeep: false, formFactor: device, force: true, repoAtRun,
     }, updateStage);
-    applyFull(result);
+    applyFull(result, repoAtRun);
   });
 
-  function applyFull(res) {
+  function applyFull(res, repoAtRun) {
       setPage(res.page || null);
       setSslInfo(res.ssl || null);
       setSeo(res.seo || null);
       setCheckStates(res.checks || null);
       // HTTP audit must never erase or relabel separately captured browser lab evidence.
       if (res.lighthouse || res.checks?.some(c => c.id === "lighthouse" && c.state === "failed")) {
-        setLhAudit(res.lighthouse || null);
+        setLhAudit(res.lighthouse ? { ...res.lighthouse, repoAtRun } : null);
       }
       if (res.deep) { setDeep(res.deep); setEvents(res.deep.console || []); }
       if (res.errors?.length) setError(res.errors.map(item => item.source + ": " + item.message).join(" · "));
@@ -429,8 +445,8 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
     const job = pendingJob(project);
     if (!job) return;
     runTask("Resuming analysis", "Checking saved progress", async () => {
-      const result = await trackJob(job.id, job.kind, {projectId: project.id, url: job.url, projectRoot: project.url}, updateStage);
-      if (job.kind === "full") applyFull(result);
+      const result = await trackJob(job.id, job.kind, {projectId: project.id, repoAtRun: job.repoAtRun, url: job.url, projectRoot: project.url}, updateStage);
+      if (job.kind === "full") applyFull(result, job.repoAtRun);
       else if (job.kind === "deep") {
         setDeep(result);
         setEvents(result.console || []);
@@ -990,11 +1006,11 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
             const imgBytes = imgRows.reduce((n, r) => n + (Number(r.transferSize ?? r.bytes) || 0), 0);
             return (
               <div className="flow">
-                <MetricsLab audit={lhAudit} device={device} setDevice={setDevice}
+                <MetricsLab audit={lhAudit} currentCommit={linked ? code.commit : null} syncError={syncError} device={device} setDevice={setDevice}
                   disabled={!!busy || !project.url} busy={!!busy} runAnalysis={runMetrics}
                   page={page} seo={seo} security={audits.security} ssl={sslInfo}
                   onAskAi={(focus) => {
-                    setSeoFocus(focus || null);
+                    setSeoFocus(focus);
                     setWingAiOpen(true);
                   }} />
                 <section className="auditPanel flow">
@@ -1418,6 +1434,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
           }}
           project={project} scope={scope} section={section}
           label={PROJECT_SECTIONS.find(item=>item.id===section)?.label || section}
+          audit={section === "performance" ? auditContext(lhAudit, seoFocus, linked ? code.commit : null, syncError) : null}
           details={seoFocus ? { ...aiDetails, seoFocus } : aiDetails} findings={inspecting ? inspection?.findings || [] : findings} knowledge={inspecting ? inspection?.knowledge || {} : knowledge}
           refreshStatus={refreshStatus} autoSync={autoSync} onToggleSync={()=>setAutoSync(prev=>{try{localStorage.setItem("auto:"+scope,prev?"off":"on")}catch{}return !prev})}
           activeFile={activeFile} highlightLines={highlightLines}

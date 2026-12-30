@@ -79,7 +79,11 @@ async function respondToAudit(res, job, background, run) {
     sendJson(res, { id: job.id, state: "running" }, 202);
   }
   try {
-    const result = await run(partial => save("partial", partial));
+    const result = await run(partial => {
+      entry.partial = partial;
+      return save("partial", partial);
+    });
+    delete entry.partial;
     if (!background) return sendJson(res, result);
     await save("done",result);
     Object.assign(entry, { result, state: "done" });
@@ -88,6 +92,10 @@ async function respondToAudit(res, job, background, run) {
     const message = "Audit could not finish. Check the public URL and retry when the browser worker is available.";
     finishJob(job.id, "FAILED", message);
     if (!background) return sendJson(res, { error: message }, 502);
+    if (entry.partial) {
+      Object.assign(entry, { result: entry.partial, state: "done" });
+      return save("done", entry.result);
+    }
     Object.assign(entry, { error: message, state: "failed" });
     await save("failed",null,message);
   }
@@ -591,12 +599,13 @@ const server = createServer(async (req, res) => {
         let latestCommit = null;
         if (knowledge) sourceContext.unshift({ type: "current-project-evidence", summary: knowledge });
 
-        // Fetch latest commit for the owned project's repo (zero hallucination: real git metadata!)
+        // Metadata and excerpts must describe the same branch snapshot.
         if (/^[a-f0-9-]{36}$/.test(String(body?.projectId || ""))) {
           const owned = await db.projects.get(owner, body.projectId).catch(() => null);
           if (owned?.repo) {
             const token = await githubToken();
-            latestCommit = await getLatestCommit(owned.repo, token).catch(() => null);
+            const revision = /^[a-f0-9]{40}$/i.test(String(body.repoRevision || "")) ? body.repoRevision : "";
+            latestCommit = await getLatestCommit(owned.repo, token, revision).catch(() => null);
             if (latestCommit?.sha) {
               sourceContext.unshift({
                 type: "latest-commit",
@@ -607,8 +616,7 @@ const server = createServer(async (req, res) => {
                 date: latestCommit.date,
               });
             }
-            if (body?.includeSource === true && /^[a-f0-9]{40}$/i.test(String(body?.repoRevision || ""))) {
-              const revision = body.repoRevision;
+            if (body?.includeSource === true && revision) {
               const candidates = chooseSourceCandidates(body.projectKnowledge, body.selectedSource, promptText);
               const files = await Promise.allSettled(candidates.map(async candidate => {
                 const file = await fetchGitHubFileContent(owned.repo, candidate.file, revision, token);
@@ -1098,7 +1106,7 @@ const server = createServer(async (req, res) => {
       }
       const force = Boolean(body?.force);
       const formFactor = body?.formFactor === "mobile" ? "mobile" : "desktop";
-      const key = JSON.stringify([path, safeHref, body.projectId, body.formFactor, body.includeDeep, body.includeLighthouse]);
+      const key = JSON.stringify([path, safeHref, body.projectId, body.formFactor, body.includeDeep, body.includeLighthouse, body.repoAtRun]);
       if (body.background === true && inspectionBusy(owner)) {
         const match = [...inspectionJobs].find(([, j]) => j.owner === owner && j.state === "running" && j.key === key);
         if (match) return sendJson(res, { id: match[0], state: "running" }, 202);
@@ -1128,7 +1136,7 @@ const server = createServer(async (req, res) => {
       } catch (e) {
         return fail(e.message || "Enter a valid URL.", 400);
       }
-      const key = JSON.stringify([path, safeHref, body.projectId, body.formFactor, body.includeDeep, body.includeLighthouse]);
+      const key = JSON.stringify([path, safeHref, body.projectId, body.formFactor, body.includeDeep, body.includeLighthouse, body.repoAtRun]);
       if (body.background === true && inspectionBusy(owner)) {
         const match = [...inspectionJobs].find(([, j]) => j.owner === owner && j.state === "running" && j.key === key);
         if (match) return sendJson(res, { id: match[0], state: "running" }, 202);
@@ -1185,12 +1193,15 @@ const server = createServer(async (req, res) => {
         try {
           saved = await db.auditJobs?.read(jobMatch[1], owner);
         } catch {
-          saved = null;
+          return fail("Saved analysis temporarily unavailable.", 503);
         }
         if (!saved) return fail("No saved result. Start a new analysis.", 404);
         if (saved.state === "partial") return sendJson(res, {state:"done",result:saved.result});
         if (saved.state === "running") return sendJson(res, {state:"failed",error:"Worker restarted before the first measurement. Run analysis again."});
         return sendJson(res, saved);
+      }
+      if (job.partial && reqUrl.searchParams.get("checkpoint") === "1") {
+        return sendJson(res, { state: "partial", result: job.partial });
       }
       return sendJson(res, { state: job.state, stage: getJob(owner, jobMatch[1])?.stage, result: job.result, error: job.error });
     }

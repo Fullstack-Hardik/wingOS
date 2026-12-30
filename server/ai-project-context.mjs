@@ -17,8 +17,14 @@ const plain = (v, depth = 0) => {
 
 export function boundedKnowledge(value) {
   if (!value || typeof value !== "object") return null;
-  const fields = ["revision","http","browser","network","console","seo","tls","lighthouse","latestMonitor","content","source","findings","api"];
+  const fields = ["audit","revision","http","browser","network","console","seo","tls","lighthouse","latestMonitor","content","source","findings","api"];
   const obj = Object.fromEntries(fields.filter(k => k in value).map(k => [k,plain(value[k])]));
+  if (JSON.stringify(obj.audit || {}).length > 8500) {
+    delete obj.audit.examples;
+    if (JSON.stringify(obj.audit).length > 8500) {
+      obj.audit = { focus: text(obj.audit?.focus), partial: true };
+    }
+  }
   // Preserve valid JSON when reducing the top context.
   const max = 14500;
   for (const key of ["findings","console","network","content","source","lighthouse"]) {
@@ -29,7 +35,12 @@ export function boundedKnowledge(value) {
     else if (key === "source") obj.source = { ...obj.source, routes: obj.source?.routes?.slice(0,8), paths: obj.source?.paths?.slice(0,15), imports: obj.source?.imports?.slice(0,8) };
     else delete obj[key];
   }
-  return JSON.stringify(obj).length <= max ? obj : { revision: obj.revision, http: obj.http, browser: obj.browser, findings: obj.findings?.slice(0,3), partial: true };
+  if (JSON.stringify(obj).length <= max) return obj;
+  const reduced = { audit: obj.audit, revision: text(obj.revision), partial: true };
+  for (const key of ["seo", "http", "browser", "findings"]) {
+    if (JSON.stringify({ ...reduced, [key]: obj[key] }).length <= max) reduced[key] = obj[key];
+  }
+  return reduced;
 }
 
 const codePath = p => typeof p === "string" && p.length <= 240 && !p.includes("..") && !p.startsWith("/") && !/[:\\]/.test(p) && !/(^|\/)(?:\.|node_modules\/|dist\/|build\/|vendor\/)|secret|credential|token|password|private.?key/i.test(p) && /\.[cm]?[jt]sx?$/i.test(p);
@@ -50,6 +61,9 @@ export function chooseSourceCandidates(value, selectedSource, question = "") {
     if (!codePath(file)) return;
     const old=uniq.get(file);
     if (!old || old.rank<rank) uniq.set(file,{file,line,rank});
+  }
+  for (const item of array(source.changes?.files)) {
+    if (item?.change === "modified" || item?.change === "added") add(item.path, 1, 15);
   }
   for (const [i,r] of refs.entries()) {
     const rank=(r.file===preferred?100:0)+(q.includes(r.file.toLowerCase())?30:0)+(r.path&&q.includes(String(r.path).toLowerCase())?20:0)+(i<4?5:0);

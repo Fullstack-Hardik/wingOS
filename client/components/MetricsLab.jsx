@@ -198,7 +198,7 @@ function Findings({ category, onAskAi = null }) {
       <div className="auditPanelHead wrap gap">
         <div>
           <h3>{category.label} · {allRows.length} checks</h3>
-          <p>Compact master-detail view — select a category on the left to inspect dynamically on the right.</p>
+          <p>{rows.length} shown · {failedCount} failed or errored · {warningCount} warnings · {infoCount} info or manual · {passedCount} passed</p>
         </div>
         <input
           type="search"
@@ -334,39 +334,24 @@ function Findings({ category, onAskAi = null }) {
       <div className="mlConclusionBar">
         <div className="mlConclusionCopy">
           <strong>
-            {passPct}% passed ({passedCount}/{allRows.length})
-            {failedCount > 0 ? ` · ${failedCount} failing` : " · Zero failures"}
+            {allRows.length ? `${passPct}% passed (${passedCount}/${allRows.length})` : "No checks measured"}
+            {failedCount > 0 ? ` · ${failedCount} failing` : ""}
             {warningCount > 0 ? ` · ${warningCount} warnings` : ""}
           </strong>
           <p>
             {failedCount > 0 || warningCount > 0
-              ? `Focus first on: ${topIssueTitles}. Fixing failed items yields the largest speed and ranking gain.`
-              : `All measured ${category.label} checks passed cleanly. Keep monitoring as content changes.`}
+              ? `Focus first on: ${topIssueTitles}. Verify these checks after deployment.`
+              : `No failures recorded. ${infoCount} informational or manual checks remain.`}
           </p>
         </div>
-        {onAskAi && (
+        {onAskAi && allRows.length > 0 && (
           <button
             type="button"
             className="wingAiGenPromptBtn mlAskAiBtn"
-            onClick={() =>
-              onAskAi({
-                category: category.label,
-                passed: passedCount,
-                failed: failedCount,
-                warnings: warningCount,
-                info: infoCount,
-                total: allRows.length,
-                failedItems: allRows
-                  .filter((r) => r.status === "failed" || r.status === "error")
-                  .map((r) => ({ id: r.id, title: r.title, value: r.displayValue || "" })),
-                warningItems: allRows
-                  .filter((r) => r.status === "warning")
-                  .map((r) => ({ id: r.id, title: r.title, value: r.displayValue || "" })),
-              })
-            }
+            onClick={() => onAskAi({ id: category.id, category: category.label })}
           >
             <Sparkles size={13} />
-            <span>Ask Wing AI to fix</span>
+            <span>Review with Wing AI</span>
           </button>
         )}
       </div>
@@ -443,7 +428,7 @@ function BrowserFiles({ activity }) {
   );
 }
 
-export default function MetricsLab({ audit, device, setDevice, disabled, busy, runAnalysis, page, seo, security, ssl, onAskAi = null }) {
+export default function MetricsLab({ audit, currentCommit, syncError, device, setDevice, disabled, busy, runAnalysis, page, seo, security, ssl, onAskAi = null }) {
   const [active, setActive] = useState("performance");
   const [localRun, setLocalRun] = useState(null);
   const local = !!audit?.localReport && localRun === audit.fetchedAt;
@@ -490,7 +475,14 @@ export default function MetricsLab({ audit, device, setDevice, disabled, busy, r
         </div>
       </div>
 
-      {/* Editorial Lab Vitals Strip */}
+      {syncError ? <p role="status">Source refresh failed. The audit measures the live URL only. {syncError}</p>
+        : currentCommit && lab ? (
+          <p role="status">
+            {audit.repoAtRun === currentCommit
+              ? "Repository at audit time · " + currentCommit.slice(0, 8) + " · Live deployment unverified"
+              : "Source " + currentCommit.slice(0, 8) + " differs from the last audit or was unverified. Run analysis after deployment."}
+          </p>
+        ) : null}
       <EditorialStatStrip
         items={[
           {
@@ -611,7 +603,7 @@ export default function MetricsLab({ audit, device, setDevice, disabled, busy, r
         </section>
       )}
 
-      {category && <Findings key={active + local + lab.fetchedAt} category={category} onAskAi={onAskAi} />}
+      {category && <Findings key={active + local + lab.fetchedAt} category={category} onAskAi={onAskAi && (focus => onAskAi({ ...focus, local }))} />}
 
       {page && (
         <section className="htmlRespCard">
