@@ -60,8 +60,9 @@ import ProjectConnectionView from "./ProjectConnectionView";
 import WingAiDrawer, { WingAiIcon } from "./WingAiDrawer";
 import GithubCommitPill from "./GithubCommitPill";
 import ApiTestingWorkspace from "../features/api-testing/ApiTestingWorkspace";
-import SourceReview from "./SourceReview";
+import SecurityAnalysis from "./SecurityAnalysis";
 import MetricInfo from "./MetricInfo";
+import { analyzeSecurityPosture, buildSecurityAiContext } from "../lib/security-analysis.mjs";
 import { auditContext, changedPaths } from "../lib/audit-context.mjs";
 import { api, auditJob, pendingJob, trackJob } from "../lib/api.mjs";
 import { insights, eventRow, requestRow, readReport } from "../lib/inspect.mjs";
@@ -111,6 +112,7 @@ const REPORT_CATEGORIES = [
   "Network Analysis",
   "Console Analysis",
   "Monitoring Report",
+  "Security Analysis",
   "Repository Analysis",
 ];
 
@@ -155,6 +157,17 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
   const [cmdOpen, setCmdOpen] = useState(false);
   const toastStart = useRef(null);
   const [seoFocus, setSeoFocus] = useState(null);
+  const [securityFocus, setSecurityFocus] = useState(null);
+  const [importedSecReports, setImportedSecReports] = useState(() => {
+    try {
+      const raw = sessionStorage.getItem(`wingos_sec_imp_${scope}`);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.slice(0, 8) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [secRefreshing, setSecRefreshing] = useState(false);
   const [wingAiOpen, setWingAiOpen] = useState(false);
   const [aiDetails, setAiDetails] = useState({});
   const [contentAudit, setContentAudit] = useState(initial?.contentAudit || null);
@@ -502,12 +515,110 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
     () => buildCentralFindings({ project, page, deep, seo, network:devNetwork, events, code }),
     [project, page, deep, seo, devNetwork, events, code],
   );
-  const controls = useMemo(()=>controlInventory(code),[code]);
-  const knowledge = useMemo(() => buildProjectKnowledge({project,page,deep,seo,sslInfo,lighthouse:lhAudit,network:devNetwork,events,code,findings,monitors,content:contentAudit}), [project,page,deep,seo,sslInfo,lhAudit,devNetwork,events,code,findings,monitors,contentAudit]);
+  const explorerFiles = useMemo(() => {
+    if (treeFiles.length) return treeFiles;
+    const set = new Set([...(code.routes || []).map((r) => r.file), ...(code.notes || []).map((n) => n.file), ...(code.imports || []).map((i) => i.from)]);
+    return [...set].filter(Boolean).sort().map((p) => ({ path: p, sensitive: false }));
+  }, [treeFiles, code]);
+  const prevSecurityReport = useMemo(() => {
+    const saved = savedReports.find((r) => r?.payload?.security?.checks?.length);
+    return saved?.payload?.security || null;
+  }, [savedReports]);
+  const securitySourceMode = linked
+    ? "github"
+    : localFileObjs.length
+      ? "local"
+      : project.url && !code.files
+        ? "url-only"
+        : code.files
+          ? "github"
+          : "unknown";
+  const securityReport = useMemo(
+    () =>
+      analyzeSecurityPosture({
+        project,
+        code,
+        treeFiles: explorerFiles,
+        page,
+        securityHeaders: audits.security,
+        sslInfo,
+        network: devNetwork,
+        events,
+        monitors,
+        deep,
+        importedReports: importedSecReports,
+        previousCommitSha: prevSecurityReport?.commitSha || null,
+        sourceMode: securitySourceMode,
+      }),
+    [project, code, explorerFiles, page, audits.security, sslInfo, devNetwork, events, monitors, deep, importedSecReports, prevSecurityReport?.commitSha, securitySourceMode],
+  );
+  const securityAiSummary = useMemo(
+    () => buildSecurityAiContext(securityReport, securityFocus?.id || null),
+    [securityReport, securityFocus?.id],
+  );
+  const knowledge = useMemo(
+    () => buildProjectKnowledge({project,page,deep,seo,sslInfo,lighthouse:lhAudit,network:devNetwork,events,code,findings,monitors,content:contentAudit,security:securityAiSummary}),
+    [project,page,deep,seo,sslInfo,lhAudit,devNetwork,events,code,findings,monitors,contentAudit,securityAiSummary],
+  );
   const categorizedRecs = useMemo(
     () => buildCategorizedRecommendations({ findings, lighthouse: lhAudit }),
     [findings, lhAudit],
   );
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(`wingos_sec_imp_${scope}`, JSON.stringify(importedSecReports.slice(0, 8)));
+    } catch {}
+  }, [scope, importedSecReports]);
+
+  useEffect(() => {
+    if (section !== "security" || !autoSync || !linked) return;
+    syncNow.current?.();
+  }, [section, autoSync, linked]);
+
+  const refreshSecurityEvidence = useCallback(async () => {
+    if (secRefreshing) return;
+    setSecRefreshing(true);
+    try {
+      if (linked) await syncNow.current?.();
+      if (project.url && !project.localOnly) {
+        const res = await api("analyze/url", { url: project.url }).catch(() => null);
+        if (res && Number.isFinite(res.status)) setPage(res);
+        const ssl = await api("monitors/ssl", { url: project.url }).catch(() => null);
+        if (ssl?.ssl) setSslInfo(ssl.ssl);
+      }
+      setNotice("Security evidence refreshed.");
+    } finally {
+      setSecRefreshing(false);
+    }
+  }, [secRefreshing, linked, project.url, project.localOnly]);
+
+  const saveSecuritySnapshot = useCallback(async () => {
+    if (project.localOnly) return;
+    runTask("Saving security snapshot", "Persisting Security Analysis summary", async () => {
+      const label = `[Security Analysis] ${project.name}${securityReport.commitSha ? ` · ${securityReport.commitSha.slice(0, 7)}` : ""}`;
+      const compactSecurity = {
+        version: securityReport.version,
+        commitSha: securityReport.commitSha,
+        analyzedAt: securityReport.analyzedAt,
+        sourceMode: securityReport.sourceMode,
+        summary: securityReport.summary,
+        checks: securityReport.checks.slice(0, 80).map((c) => ({
+          id: c.id,
+          category: c.category,
+          title: c.title,
+          status: c.status,
+        })),
+      };
+      const created = await api(`projects/${project.id}/reports`, {
+        label,
+        summary,
+        payload: { network: [], events: [], security: compactSecurity },
+      });
+      setSavedReports((prev) => [created, ...prev]);
+      setNotice("Security Analysis snapshot saved.");
+    });
+  }, [project.localOnly, project.id, project.name, runTask, securityReport, summary]);
 
   const overviewStats = useMemo(() => {
     const last = monitors[0];
@@ -516,15 +627,22 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
     const a11y = deep?.accessibility?.available ? deep.accessibility.violations?.length : null;
     const errCount = deep?.console ? deep.console.filter(e=>e.level==="error").length : events.length ? events.filter(e=>["error","exception","rejection"].includes(e.kind)).length : null;
     const value=(v,missing="Not run")=>v==null?missing:String(v);
+    const secCov = securityReport?.summary?.evidenceCoverage;
+    const secRev = securityReport?.summary?.reviewCount || 0;
+    const tlsHint = sslInfo?.daysRemaining != null
+      ? `${sslInfo.daysRemaining}d left${secCov != null ? ` · ${secCov}% sec cov` : ""}`
+      : secCov != null
+        ? `${secCov}% evidence · ${secRev} to review`
+        : "TLS certificate check";
     return [
       {title:"HTTP status",val:status?String(status):"Not run",sub:status?"HTTP response":"Awaiting HTTP check",target:"security",tone:status?status<400?"good":"bad":"neutral"},
       {title:"HTTP total",val:value(fullMs),unit:fullMs!=null?"ms":"",sub:"Response + HTML download",target:"performance",tone:fullMs==null?"neutral":"neutral"},
-      {title:"TLS certificate",val:sslInfo?sslInfo.applicable===false?"N/A":sslInfo.error?"Unavailable":sslInfo.valid?"Valid":"Review":"Not run",sub:sslInfo?.daysRemaining!=null?sslInfo.daysRemaining+" days remaining":"TLS certificate check",target:"security",tone:sslInfo?sslInfo.applicable===false?"neutral":sslInfo.valid?"good":"warn":"neutral"},
+      {title:"TLS certificate",val:sslInfo?sslInfo.applicable===false?"N/A":sslInfo.error?"Unavailable":sslInfo.valid?"Valid":"Review":"Not run",sub:tlsHint,target:"security",tone:sslInfo?sslInfo.applicable===false?"neutral":sslInfo.valid?"good":"warn":"neutral"},
       {title:"Observed requests",val:devNetwork.length?String(devNetwork.length):"Not run",sub:deep?"Browser + HTTP/API/HAR evidence":"HTTP/API/HAR evidence",target:"devtools",tone:"neutral"},
       {title:"Console errors",val:value(errCount,"Not captured"),sub:deep?"Browser capture":events.length?"Imported/manual log":"Connect the Inspector in DevTools",target:"devtools",tone:errCount==null?"neutral":errCount===0?"good":"bad"},
       {title:"Accessibility issues",val:value(a11y,"Not measured"),sub:deep?.accessibility?.available?"axe-core rules":"Optional axe-core browser audit",target:"devtools",tone:a11y==null?"neutral":a11y===0?"good":"warn"},
     ];
-  }, [monitors,page,deep,seo,sslInfo,devNetwork.length,events]);
+  }, [monitors,page,deep,sslInfo,devNetwork.length,events,securityReport]);
 
   const openFileInEditor = useCallback(
     async (filePath, lineNum = null) => {
@@ -643,12 +761,6 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
     const cell = (v) => { const s = String(v ?? ""); return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
     downloadFile(`${project.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-findings.csv`, [hdr.join(","), ...findings.map((f) => hdr.map((k) => cell(f[k])).join(","))].join("\n"), "text/csv;charset=utf-8");
   }
-
-  const explorerFiles = useMemo(() => {
-    if (treeFiles.length) return treeFiles;
-    const set = new Set([...(code.routes || []).map((r) => r.file), ...(code.notes || []).map((n) => n.file), ...(code.imports || []).map((i) => i.from)]);
-    return [...set].filter(Boolean).sort().map((p) => ({ path: p, sensitive: false }));
-  }, [treeFiles, code]);
 
   const uptimePct = useMemo(() => (monitors.length ? Math.round((monitors.filter((m) => m.available).length / monitors.length) * 1000) / 10 : null), [monitors]);
   const hasAny = Boolean(page || deep || seo || lhAudit || network.length || events.length || code.files);
@@ -819,7 +931,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
             </div>
           )}
 
-          {section!=="api-testing" && section!=="overview" && section!=="devtools" && section!=="performance" && section!=="traffic-testing" && <div className="auditPageGuide">{{ "api-testing":"Send real API requests and inspect response status, body and latency.", security:"Review imported modules, registered handlers and public response checks.", "monitoring-sdk":"View recorded checks and connect authorized runtime telemetry. Automatic checks run while this page is open.", "source-mindmap":"Inspect repository files, declared packages and static routes.", reports:"Export saved evidence and measured findings."}[section]}</div>}
+          {section!=="api-testing" && section!=="overview" && section!=="devtools" && section!=="performance" && section!=="traffic-testing" && <div className="auditPageGuide">{{ "api-testing":"Send real API requests and inspect response status, body and latency.", security:"Evidence-based defensive security review across HTTP headers, TLS, source signals, and imported reports.", "monitoring-sdk":"View recorded checks and connect authorized runtime telemetry. Automatic checks run while this page is open.", "source-mindmap":"Inspect repository files, declared packages and static routes.", reports:"Export saved evidence and measured findings."}[section]}</div>}
           {/* 1. OVERVIEW */}
           {section === "overview" && (
             <div className="flow">
@@ -1084,7 +1196,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
                       <span className="auditDot" /> SECURITY &amp; HEADERS
                     </div>
                     <h2>Security posture</h2>
-                    <p>Public HTTP response headers, TLS certificate health, and static repository review.</p>
+                    <p>Public HTTP response headers, TLS certificate health, and evidence-based Security Analysis.</p>
                   </div>
                   {(project.url || code.files || repoInput) && (
                     <button type="button" className="btn" disabled={Boolean(busy)} onClick={runAvailabilityAndSsl}>
@@ -1177,13 +1289,13 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
                       hint: sslInfo?.protocol || "Run analysis to verify TLS",
                     },
                     {
-                      id: "sc-src",
+                      id: "sc-cov",
                       tint: "violet",
-                      icon: FolderCode,
-                      badge: code.files ? "Loaded" : "Empty",
-                      value: code.files || 0,
-                      label: "Source files reviewed",
-                      hint: `${code.middleware?.length || 0} middleware refs found`,
+                      icon: ShieldCheck,
+                      badge: securityReport.summary.evidenceCoverage != null ? "Measured" : "Pending",
+                      value: securityReport.summary.evidenceCoverage != null ? `${securityReport.summary.evidenceCoverage}%` : "—",
+                      label: "Evidence coverage",
+                      hint: `${securityReport.summary.verifiedApplicable}/${securityReport.summary.applicable} applicable checks`,
                     },
                   ]}
                   feature={{
@@ -1263,7 +1375,25 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
                   )}
                 </section>
 
-                <SourceReview code={code} treeFiles={explorerFiles} openFile={openFileInEditor} />
+                <SecurityAnalysis
+                  report={securityReport}
+                  previousReport={prevSecurityReport}
+                  importedReports={importedSecReports}
+                  onImportReport={(rep) => {
+                    setImportedSecReports((prev) => [rep, ...prev.filter((x) => x.kind !== rep.kind || rep.kind === "test-report")].slice(0, 8));
+                    setNotice(`Imported ${rep.label}.`);
+                  }}
+                  onClearImports={() => setImportedSecReports([])}
+                  onRefresh={refreshSecurityEvidence}
+                  refreshing={secRefreshing}
+                  onOpenFile={openFileInEditor}
+                  onSaveSnapshot={saveSecuritySnapshot}
+                  canSaveSnapshot={!project.localOnly && !busy}
+                  onReviewWithAi={(cat) => {
+                    setSecurityFocus(cat ? { id: cat.id, title: cat.title, status: cat.status } : null);
+                    setWingAiOpen(true);
+                  }}
+                />
               </div>
             );
           })()}
@@ -1454,11 +1584,12 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
           onClose={() => {
             setWingAiOpen(false);
             setSeoFocus(null);
+            setSecurityFocus(null);
           }}
           project={project} scope={scope} section={section}
           label={PROJECT_SECTIONS.find(item=>item.id===section)?.label || section}
           audit={section === "performance" ? auditContext(lhAudit, seoFocus, linked ? code.commit : null, syncError) : null}
-          details={seoFocus ? { ...aiDetails, seoFocus } : aiDetails} findings={inspecting ? inspection?.findings || [] : findings} knowledge={{...(inspecting ? inspection?.knowledge || {source:knowledge.source} : knowledge), controls:syncError ? {verification:"Repository sync failed"} : controls}}
+          details={seoFocus ? { ...aiDetails, seoFocus } : securityFocus ? { ...aiDetails, securityFocus } : aiDetails} findings={inspecting ? inspection?.findings || [] : findings} knowledge={inspecting ? inspection?.knowledge || {source:knowledge.source} : knowledge}
           refreshStatus={refreshStatus} autoSync={autoSync} onToggleSync={()=>setAutoSync(prev=>{try{localStorage.setItem("auto:"+scope,prev?"off":"on")}catch{}return !prev})}
           activeFile={activeFile} highlightLines={highlightLines}
           syncError={syncError} syncing={syncing} repoCode={code} linked={linked}

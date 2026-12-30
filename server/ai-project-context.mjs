@@ -17,7 +17,7 @@ const plain = (v, depth = 0) => {
 
 export function boundedKnowledge(value) {
   if (!value || typeof value !== "object") return null;
-  const fields = ["controls","audit","threadGoals","revision","http","browser","network","console","seo","tls","lighthouse","latestMonitor","content","source","findings","api"];
+  const fields = ["audit","security","threadGoals","revision","http","browser","network","console","seo","tls","lighthouse","latestMonitor","content","source","findings","api"];
   const obj = Object.fromEntries(fields.filter(k => k in value).map(k => [k,plain(value[k])]));
   if (JSON.stringify(obj.audit || {}).length > 8500) {
     delete obj.audit.examples;
@@ -25,19 +25,30 @@ export function boundedKnowledge(value) {
       obj.audit = { focus: text(obj.audit?.focus), partial: true };
     }
   }
+  if (JSON.stringify(obj.security || {}).length > 4200) {
+    obj.security = {
+      commitSha: obj.security?.commitSha || null,
+      verifiedPassRate: obj.security?.verifiedPassRate ?? null,
+      evidenceCoverage: obj.security?.evidenceCoverage ?? null,
+      counts: obj.security?.counts || null,
+      priorityChecks: (obj.security?.priorityChecks || []).slice(0, 5),
+      unverifiedCategories: (obj.security?.unverifiedCategories || []).slice(0, 10),
+    };
+  }
   // Preserve valid JSON when reducing the top context.
   const max = 14500;
-  for (const key of ["findings","console","network","content","source","lighthouse"]) {
+  for (const key of ["findings","console","network","content","source","lighthouse","security"]) {
     if (JSON.stringify(obj).length <= max) break;
     if (key === "findings") obj.findings = obj.findings?.slice(0,5);
     else if (key === "console") obj.console = obj.console?.slice(-4);
     else if (key === "network") obj.network = { count: obj.network?.count, issues: obj.network?.issues?.slice(0,4) };
     else if (key === "source") obj.source = { ...obj.source, routes: obj.source?.routes?.slice(0,8), paths: obj.source?.paths?.slice(0,15), imports: obj.source?.imports?.slice(0,8) };
+    else if (key === "security") obj.security = { verifiedPassRate: obj.security?.verifiedPassRate ?? null, evidenceCoverage: obj.security?.evidenceCoverage ?? null, priorityChecks: obj.security?.priorityChecks?.slice(0, 3) };
     else delete obj[key];
   }
   if (JSON.stringify(obj).length <= max) return obj;
   const reduced = { audit: obj.audit, revision: text(obj.revision), partial: true };
-  for (const key of ["controls", "seo", "http", "browser", "findings"]) {
+  for (const key of ["security", "seo", "http", "browser", "findings"]) {
     if (JSON.stringify({ ...reduced, [key]: obj[key] }).length <= max) reduced[key] = obj[key];
   }
   return reduced;

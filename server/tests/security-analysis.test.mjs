@@ -1,0 +1,173 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  CATEGORY_DEFINITIONS,
+  analyzeSecurityPosture,
+  parseImportedSecurityReport,
+  computeSecurityMetrics,
+  compareSecurityReports,
+  buildSecurityAiContext,
+  redactText,
+} from "../../client/lib/security-analysis.mjs";
+import { SECURITY_DOC_REGISTRY, getDocsForCategory } from "../../client/lib/security-docs.mjs";
+import { buildProjectKnowledge } from "../../client/lib/project-knowledge.mjs";
+import { boundedKnowledge } from "../ai-project-context.mjs";
+import { runSecurityAnalysisForOwner } from "../security-analysis.mjs";
+
+test("empty project produces all 12 categories with zero fake pass rates", () => {
+  const report = analyzeSecurityPosture({ project: { id: "p1", name: "Empty" } });
+  assert.equal(report.categories.length, 12);
+  assert.deepEqual(report.categories.map((c) => c.id), CATEGORY_DEFINITIONS.map((d) => d.id));
+  assert.equal(report.summary.verifiedPassRate, null);
+  assert.equal(report.summary.evidenceCoverage, 0);
+  assert.equal(report.summary.testCoverage, null);
+  const cred = report.categories.find((c) => c.id === "credentials");
+  assert.match(cred.checks[0].evidence[0], /has not been verified/i);
+  const tests = report.categories.find((c) => c.id === "test-coverage");
+  assert.equal(tests.checks[0].status, "NOT_TESTED");
+});
+
+test("metrics formula never counts unverified or N/A checks as passed", () => {
+  const m = computeSecurityMetrics([
+    { status: "PASSED", isTest: false },
+    { status: "FAILED", isTest: true },
+    { status: "UNVERIFIED", isTest: false },
+    { status: "NOT_APPLICABLE", isTest: false },
+    { status: "NOT_TESTED", isTest: true },
+    { status: "ERROR", isTest: false },
+  ]);
+  assert.equal(m.applicable, 5);
+  assert.equal(m.verifiedApplicable, 2);
+  assert.equal(m.verifiedPassRate, 50);
+  assert.equal(m.evidenceCoverage, 40);
+  assert.equal(m.testCoverage, 20);
+  assert.equal(m.missingCount, 2);
+});
+
+test("redaction strips credentials, tokens, DB connection strings, and emails", () => {
+  const input = "secret=superSecret123 mongodb+srv://user:pw@cluster.example/db api_key=XYZ999 dev@company.com";
+  const out = redactText(input);
+  assert.ok(!out.includes("superSecret123"));
+  assert.ok(!out.includes("pw@cluster"));
+  assert.ok(!out.includes("XYZ999"));
+  assert.ok(!out.includes("dev@company.com"));
+});
+
+test("Next.js ecosystem guidance does not suggest Express middleware", () => {
+  const report = analyzeSecurityPosture({
+    project: { id: "p2", name: "NextApp", url: "https://example.org" },
+    code: {
+      files: 4,
+      available: 4,
+      commit: "a".repeat(40),
+      packages: [{ name: "next", version: "16.0.0", file: "package.json", dev: false }],
+      routes: [],
+      middleware: [],
+      imports: [{ from: "src/app/page.tsx", target: "next/image" }],
+      notes: [],
+    },
+    treeFiles: [{ path: "package.json" }, { path: "package-lock.json" }, { path: ".gitignore" }, { path: "next.config.ts" }],
+    securityHeaders: {
+      score: 75,
+      checks: [
+        { id: "csp", label: "Content-Security-Policy", pass: false, detail: "Missing", severity: "high" },
+        { id: "xcto", label: "X-Content-Type-Options", pass: true, detail: "nosniff", severity: "medium" },
+      ],
+    },
+    sslInfo: { applicable: true, valid: true, protocol: "TLSv1.3", issuer: "Let's Encrypt", daysRemaining: 45 },
+    sourceMode: "github",
+  });
+  const deps = report.categories.find((c) => c.id === "dependencies");
+  assert.match(deps.recommendations.join(" "), /do not add Express middleware/i);
+  const enc = report.categories.find((c) => c.id === "encryption");
+  assert.equal(enc.status, "PASSED");
+});
+
+test("parseImportedSecurityReport handles npm audit, test summary, and rejects invalid input", () => {
+  const npm = parseImportedSecurityReport({
+    metadata: {
+      vulnerabilities: { critical: 0, high: 1, moderate: 2, low: 0, info: 0, total: 3 },
+      dependencies: { total: 42 },
+    },
+    commitSha: "abcdef1234567",
+  });
+  assert.equal(npm.kind, "npm-audit");
+  assert.equal(npm.vulnerabilities.high, 1);
+
+  const suite = parseImportedSecurityReport({
+    label: "CI Security",
+    suites: [{ name: "Auth checks", category: "authentication", passed: 5, failed: 1, skipped: 0 }],
+  });
+  assert.equal(suite.kind, "test-report");
+  assert.equal(suite.passed, 5);
+  assert.equal(suite.failed, 1);
+
+  assert.throws(() => parseImportedSecurityReport("not json"));
+  assert.throws(() => parseImportedSecurityReport([1, 2, 3]));
+  assert.throws(() => parseImportedSecurityReport({ foo: "bar" }));
+
+  const report = analyzeSecurityPosture({
+    project: { id: "p3", name: "Audited" },
+    importedReports: [npm, suite],
+  });
+  assert.equal(report.categories.find((c) => c.id === "dependencies").status, "FAILED");
+  assert.equal(report.categories.find((c) => c.id === "authentication").status, "FAILED");
+});
+
+test("compareSecurityReports tracks fixes/regressions and never closes missing findings", () => {
+  const prev = {
+    commitSha: "1111111",
+    analyzedAt: 1000,
+    summary: { evidenceCoverage: 40 },
+    checks: [
+      { id: "c1", title: "Old failure fixed", status: "FAILED" },
+      { id: "c2", title: "Missing check", status: "FAILED" },
+      { id: "c3", title: "Was passing", status: "PASSED" },
+    ],
+  };
+  const curr = {
+    commitSha: "2222222",
+    analyzedAt: 2000,
+    summary: { evidenceCoverage: 55 },
+    checks: [
+      { id: "c1", title: "Old failure fixed", status: "PASSED" },
+      { id: "c3", title: "Was passing", status: "FAILED" },
+    ],
+  };
+  const diff = compareSecurityReports(prev, curr);
+  assert.equal(diff.resolvedCount, 1);
+  assert.equal(diff.newFailuresCount, 1);
+  assert.equal(diff.missingFindingsCount, 1);
+  assert.equal(diff.coverageDelta, 15);
+});
+
+test("security doc registry and Wing AI bounded context preserve references safely", () => {
+  assert.ok(SECURITY_DOC_REGISTRY.length >= 16);
+  assert.ok(getDocsForCategory("authentication").length > 0);
+  const report = analyzeSecurityPosture({
+    project: { id: "p4", name: "AI Test" },
+    page: { url: "https://example.org", status: 200, observedAt: Date.now(), security: { poweredBy: "Express" } },
+    securityHeaders: { score: 50, checks: [{ id: "csp", label: "CSP", pass: false, detail: "Missing", severity: "high" }] },
+  });
+  const secCtx = buildSecurityAiContext(report, "api-security");
+  assert.equal(secCtx.focusCategory.id, "api-security");
+  const k = buildProjectKnowledge({ project: { name: "AI Test", url: "https://example.org" }, security: secCtx });
+  const bounded = boundedKnowledge(k);
+  assert.ok(bounded.security);
+  assert.equal(bounded.security.focusCategory.id, "api-security");
+});
+
+test("backend runSecurityAnalysisForOwner isolates cache per owner and validates input", () => {
+  const input = {
+    project: { name: "Tenant A", url: "https://example.org" },
+    code: { files: 1, commit: "b".repeat(40), packages: [{ name: "express", version: "5.0.0" }] },
+    sourceMode: "github",
+  };
+  const first = runSecurityAnalysisForOwner("owner-1", input);
+  const second = runSecurityAnalysisForOwner("owner-1", input);
+  const otherOwner = runSecurityAnalysisForOwner("owner-2", input);
+  assert.equal(first.cached, false);
+  assert.equal(second.cached, true);
+  assert.equal(otherOwner.cached, false);
+  assert.throws(() => runSecurityAnalysisForOwner("owner-1", { sourceMode: "invalid-mode" }));
+});

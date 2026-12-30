@@ -37,7 +37,7 @@ export function latestConsoleEvidence(events=[],deep=null) {
   return [...deep.console,...events.filter(e=>e.source==="manual" || (e.timestamp && e.timestamp>deep.observedAt))];
 }
 
-export function buildProjectKnowledge({ project, page, deep, seo, sslInfo, lighthouse, network = [], events = [], code = {}, findings = [], monitors = [], content = null }) {
+export function buildProjectKnowledge({ project, page, deep, seo, sslInfo, lighthouse, network = [], events = [], code = {}, findings = [], monitors = [], content = null, security = null }) {
   network = latestNetworkEvidence(network,deep);
   events = latestConsoleEvidence(events,deep);
   const source = code.files ? {
@@ -71,6 +71,20 @@ export function buildProjectKnowledge({ project, page, deep, seo, sslInfo, light
     lighthouse: lighthouse ? { at: lighthouse.fetchedAt || lighthouse.observedAt || lighthouse.completedAt || null, scores: lighthouse.scores || null } : null,
     latestMonitor: monitors[0] ? { at: monitors[0].observedAt || monitors[0].created || null, status: monitors[0].httpStatus, available: monitors[0].available } : null,
     content: content ? { at: content.at, pages: content.totalPages, fonts: content.fonts, images: content.images, paths: content.paths } : null,
+    security: security ? {
+      commitSha: security.commitSha || null,
+      sourceMode: security.sourceMode || null,
+      stale: Boolean(security.stale),
+      verifiedPassRate: security.verifiedPassRate ?? null,
+      evidenceCoverage: security.evidenceCoverage ?? null,
+      testCoverage: security.testCoverage ?? null,
+      counts: security.counts || null,
+      focusCategory: security.focusCategory || null,
+      priorityChecks: (security.priorityChecks || []).slice(0, 8),
+      unverifiedCategories: (security.unverifiedCategories || []).slice(0, 12),
+      docs: (security.docs || []).slice(0, 6),
+      limitations: (security.limitations || []).slice(0, 4).map(redact),
+    } : null,
     source, findings: problems,
   };
   return { ...current, revision: evidenceKey(current) };

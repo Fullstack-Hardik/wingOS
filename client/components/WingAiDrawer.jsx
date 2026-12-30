@@ -128,7 +128,9 @@ export default function WingAiDrawer({
 
   const revision = section === "performance"
     ? [repoCode?.commit, audit?.measuredAt || knowledge.seo?.at, audit?.provider, audit?.focus, audit?.source].join(":")
-    : knowledge.revision;
+    : section === "security"
+      ? [repoCode?.commit, knowledge.security?.analyzedAt, knowledge.security?.focusCategory?.id, knowledge.revision].join(":")
+      : knowledge.revision;
   const projectKnowledge = { ...knowledge, source:syncError ? {status:"Refresh failed. Source unverified."} : knowledge.source, threadGoals: messages.filter(m=>m.section===section).slice(-3).map(m=>m.question.slice(0,150)), audit, api: section === "api-testing" ? details : undefined };
 
   const save = (next) => {
@@ -146,9 +148,12 @@ export default function WingAiDrawer({
     if (open && details?.seoFocus && !draft.trim()) {
       const f = details.seoFocus;
       setDraft(`Review the current ${f.category} report. Prioritize failures and warnings by impact. Separate measurement errors and manual checks. Suggest minimal fixes with evidence and retest steps. Preserve passing checks.`);
+    } else if (open && details?.securityFocus && !draft.trim()) {
+      const s = details.securityFocus;
+      setDraft(`Perform a defensive security review of "${s.title}" (${s.status}). Separate observed facts, inferences, and missing evidence. Cite only verified files/lines from this project, recommend compatible fixes, and list exact verification steps without breaking existing behavior.`);
     }
     return () => controller.current?.abort();
-  }, [open, details?.seoFocus]);
+  }, [open, details?.seoFocus, details?.securityFocus]);
 
   const scrollToBottom = () => {
     const el = threadRef.current;
@@ -303,14 +308,16 @@ export default function WingAiDrawer({
       const result = await api("ai/repair", {
         mode: "generate-prompt",
         speedMode: speedMode === "fast" ? "balanced" : speedMode,
-        category: section === "api-testing" ? "API" : label || "Project",
+        category: section === "api-testing" ? "API" : section === "security" ? "Security" : label || "Project",
         title: `Prompt for: ${String(msg.question || "").slice(0, 60)}`,
         prompt: [
           `User goal: ${String(msg.question || "").slice(0, 1600)}`,
           (msg.revision !== revision || section === "performance")
             ? "Use only the current report and source evidence. Treat any measurements in the old question as historical. Prioritize actionable checks, preserve passes and give a retest for each change."
-            : `Prior analysis summary: ${String(msg.answer || "").slice(0, 1000)}`,
-          "Address the implementing engineer directly. State the actual task, constraints and verification steps.",
+            : section === "security"
+              ? "Use only verified project evidence and defensive security references. List observed gaps, missing evidence, compatible fixes, strict constraints (do not break unrelated features), and exact verification tests."
+              : `Prior analysis summary: ${String(msg.answer || "").slice(0, 1000)}`,
+          "Emit final ready-to-paste engineering instructions directly (never ask another AI to write a prompt).",
         ].join("\n\n"),
         project: { name: project.name, envType: project.envType },
         projectId: project.localOnly ? undefined : project.id,
@@ -422,6 +429,27 @@ export default function WingAiDrawer({
       {/* Expandable Chat History popover */}
       {historyOpen && (
         <div className="wingAiGatePanel wingAiNoScroll">
+          {threads.some((t) => t.messages.length > 0) && (
+            <div className="row spread" style={{ padding: "2px 6px 6px", borderBottom: "1px solid var(--line)", marginBottom: 4 }}>
+              <span className="dim" style={{ fontSize: 11 }}>Project chat history</span>
+              <button
+                type="button"
+                className="textLink"
+                style={{ fontSize: 11 }}
+                disabled={pending}
+                onClick={() => {
+                  const fresh = newThread();
+                  save([fresh]);
+                  setThreadId(fresh.id);
+                  setDraft("");
+                  setSelectedFinding(null);
+                  setHistoryOpen(false);
+                }}
+              >
+                Clear project history
+              </button>
+            </div>
+          )}
           {threads.map((t) => (
             <div className="wingAiHistItem" key={t.id}>
               <button

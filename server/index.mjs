@@ -41,6 +41,7 @@ import { runDeepSeoAnalysis, analyzeSiteContent } from "./seo-engine.mjs";
 import { scanNetwork } from "./network-scan.mjs";
 import { runLighthouseAudit, runFullWebsiteAudit } from "./audit-engine.mjs";
 import { inspectSslCertificate } from "./modules/monitoring/ssl-check.mjs";
+import { runSecurityAnalysisForOwner } from "./security-analysis.mjs";
 import { isAdminUser, getApiHealthInventory, runProviderHealthCheck } from "./modules/health/api-health.mjs";
 import { createJob, updateJobStage, finishJob, getJob, subscribeJob } from "./modules/jobs/lifecycle.mjs";
 
@@ -962,8 +963,23 @@ const server = createServer(async (req, res) => {
       if (!project) return fail("Project not found.", 404);
       if (!(await allow("save",owner,30))) return many();
       if (!aiSchema.shape.summary.safeParse(body?.summary).success ||
-          !z.object({network:z.array(z.object({method:z.string(),path:z.string(),status:z.number(),ms:z.number().nullable().optional(),source:z.string().max(40).optional()})).max(150),
-            events:z.array(z.object({kind:z.string(),message:z.string()})).max(80)}).safeParse(body?.payload).success) return fail("Invalid report.");
+          !z.object({
+            network: z.array(z.object({method:z.string(),path:z.string(),status:z.number(),ms:z.number().nullable().optional(),source:z.string().max(40).optional()})).max(150),
+            events: z.array(z.object({kind:z.string(),message:z.string()})).max(80),
+            security: z.object({
+              version: z.number().int().max(10).optional(),
+              commitSha: z.string().max(64).nullable().optional(),
+              analyzedAt: z.number().nullable().optional(),
+              sourceMode: z.string().max(30).optional(),
+              summary: z.record(z.string(), z.any()).optional(),
+              checks: z.array(z.object({
+                id: z.string().max(80),
+                category: z.string().max(40),
+                title: z.string().max(140),
+                status: z.string().max(24),
+              })).max(80).optional(),
+            }).optional(),
+          }).safeParse(body?.payload).success) return fail("Invalid report.");
       const label = String(body?.label || "Snapshot " + new Date().toLocaleString()).slice(0, 120);
       const created = await db.reports.create(owner, project.id, {
         id: crypto.randomUUID(),
@@ -1181,6 +1197,20 @@ const server = createServer(async (req, res) => {
         return sendJson(res, { ssl: await inspectSslCertificate(target(body?.url)) });
       } catch (e) {
         return fail(e.message || "SSL inspection failed.", 400);
+      }
+    }
+
+    // Defensive evidence-based Security Analysis (revision-cached, owner-isolated)
+    if (path === "security/analyze" && method === "POST") {
+      if (!(await allow("security-analyze", owner, 25))) return many();
+      if (body?.projectId) {
+        const owned = await db.projects.get(owner, body.projectId);
+        if (!owned) return fail("Project not found.", 404);
+      }
+      try {
+        return sendJson(res, runSecurityAnalysisForOwner(owner, body));
+      } catch (e) {
+        return fail(e.message || "Security analysis failed.", 400);
       }
     }
 

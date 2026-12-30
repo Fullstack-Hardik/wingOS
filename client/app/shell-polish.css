@@ -2036,3 +2036,330 @@ dialog.wingAiChatShell.wingAiDarker {
   .ovSeverityGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .techHostGrid { grid-template-columns: 1fr; }
 }
+
+/* 13. Security Analysis Section (native WingOS dark/light Bento design) */
+.saTone-green { color: #34d399; }
+.saTone-red { color: #f87171; }
+.saTone-orange { color: #fb923c; }
+.saTone-blue { color: #60a5fa; }
+.saTone-grey { color: var(--dim); }
+
+:root[data-theme="light"] .saTone-green { color: #059669; }
+:root[data-theme="light"] .saTone-red { color: #dc2626; }
+:root[data-theme="light"] .saTone-orange { color: #c2410c; }
+:root[data-theme="light"] .saTone-blue { color: #2563eb; }
+
+.saSection { gap: 14px; }
+.saCardGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.saCard {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  text-align: left;
+  padding: 13px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--tile) 88%, var(--bg));
+  transition: border-color 0.16s ease, transform 0.16s ease, background 0.16s ease;
+}
+.saCard:hover {
+  border-color: color-mix(in srgb, var(--copper) 55%, var(--line));
+  transform: translateY(-1px);
+}
+.saCard.is-open {
+  border-color: var(--copper);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--copper) 35%, transparent);
+}
+.saCard-green { background: color-mix(in srgb, #10b981 6%, var(--tile)); }
+.saCard-red { background: color-mix(in srgb, #ef4444 7%, var(--tile)); }
+.saCard-amber { background: color-mix(in srgb, #f59e0b 6%, var(--tile)); }
+.saCard-blue { background: color-mix(in srgb, #3b82f6 6%, var(--tile)); }
+.saCard-slate { background: color-mix(in srgb, var(--tile) 90%, var(--bg)); }
+
+.saCardHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.saCardTitleRow {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.saCardIcon {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bg) 72%, transparent);
+  color: var(--ink);
+}
+.saCardCode {
+  font-size: 10.5px;
+  color: var(--dim);
+}
+.saCardTitle {
+  font-size: 13.5px;
+  font-weight: 560;
+  color: var(--ink);
+  letter-spacing: -0.015em;
+}
+.saCardValueRow {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.saCardValue {
+  font-size: 20px;
+  line-height: 1.1;
+  font-weight: 600;
+  color: var(--ink);
+  letter-spacing: -0.03em;
+}
+.saCardCov {
+  font-size: 11px;
+  color: var(--dim);
+}
+.saCardDesc {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--dim);
+  min-height: 32px;
+}
+.saSegBar {
+  display: flex;
+  gap: 2px;
+  height: 5px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--line) 45%, transparent);
+}
+.saSeg { height: 100%; display: block; border-radius: 999px; }
+.saSeg-green { background: #34d399; }
+.saSeg-red { background: #f87171; }
+.saSeg-orange { background: #fb923c; }
+.saSeg-blue { background: #60a5fa; }
+.saSeg-grey { background: color-mix(in srgb, var(--dim) 40%, transparent); }
+
+.saCardFoot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 10.5px;
+  color: var(--dim);
+  padding-top: 2px;
+}
+.saStatusBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, currentColor 28%, var(--line));
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  font-size: 10.5px;
+  font-weight: 560;
+  white-space: nowrap;
+}
+
+.saInlineAlert {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(248, 113, 113, 0.35);
+  background: rgba(239, 68, 68, 0.08);
+  color: #fca5a5;
+  font-size: 12px;
+}
+:root[data-theme="light"] .saInlineAlert { color: #b91c1c; }
+.saInlineAlert button { margin-left: auto; font-size: 16px; line-height: 1; padding: 0 4px; }
+
+.saImportsBar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  padding: 8px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bg) 60%, transparent);
+}
+.saImportChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--copper) 35%, var(--line));
+  font-size: 11px;
+  color: var(--ink);
+}
+.saClearBtn {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--dim);
+}
+.saClearBtn:hover { color: #f87171; }
+
+.saCompareStrip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 9px 13px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bg) 62%, transparent);
+  font-size: 12px;
+}
+.saCompareMetrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--dim);
+}
+
+.saDetailPanel {
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bg) 72%, var(--tile));
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  animation: saSlideIn 0.18s ease-out;
+}
+@keyframes saSlideIn {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.saDetailHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.saDetailHead h4 { margin: 0; font-size: 15px; font-weight: 600; color: var(--ink); }
+
+.saTableWrap {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.saTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  min-width: 680px;
+}
+.saTable th,
+.saTable td {
+  padding: 9px 11px;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--line);
+}
+.saTable th {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--dim);
+  background: color-mix(in srgb, var(--tile) 85%, transparent);
+  font-weight: 560;
+}
+.saTable tbody tr:last-child td { border-bottom: 0; }
+.saSubText {
+  display: block;
+  font-size: 11px;
+  color: var(--dim);
+  margin-top: 2px;
+}
+.saEvList {
+  margin: 0;
+  padding-left: 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: var(--ink);
+  font-size: 11.5px;
+}
+
+.saDetailGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.saDetailBox {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px 13px;
+  background: color-mix(in srgb, var(--tile) 70%, transparent);
+}
+.saDetailBox h5 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.saDetailBox ul {
+  margin: 0;
+  padding-left: 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--dim);
+  line-height: 1.45;
+}
+.saDocList { list-style: none; padding-left: 0 !important; }
+.saDocList li { display: flex; flex-direction: column; gap: 1px; }
+.saDocList a { gap: 5px; font-size: 11.5px; font-weight: 550; }
+
+.saLimits {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding-top: 4px;
+  border-top: 1px dashed var(--line);
+}
+.saLimitItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--dim);
+}
+
+@media (max-width: 1200px) {
+  .saCardGrid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 900px) {
+  .saCardGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .saDetailGrid { grid-template-columns: 1fr; }
+}
+@media (max-width: 540px) {
+  .saCardGrid { grid-template-columns: 1fr; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .saCard, .saDetailPanel { transition: none; animation: none; }
+}
