@@ -1194,11 +1194,6 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
                     <h2>Security posture</h2>
                     <p>Public HTTP response headers, TLS certificate health, and evidence-based Security Analysis.</p>
                   </div>
-                  {(project.url || code.files || repoInput) && (
-                    <button type="button" className="btn" disabled={Boolean(busy)} onClick={runAvailabilityAndSsl}>
-                      <Lock size={15} /> {busy ? "Checking…" : "Deep Security"}
-                    </button>
-                  )}
                 </div>
 
                 <EditorialStatStrip
@@ -1369,12 +1364,16 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
                   onRefresh={refreshSecurityEvidence}
                   refreshing={secRefreshing}
                   onOpenFile={openFileInEditor}
+                  readSourceFile={async ({ path }) => {
+                    const file = localFileObjs.find((f) => (f.webkitRelativePath || f.name).replace(/^[^/]+\//, "") === path);
+                    if (file) return file.text();
+                    if (localContents[path] != null) return localContents[path];
+                    const result = await api("github/file", { repo: repoInput || project.repo, path, ref: code.repo === (repoInput || project.repo) && code.commit ? code.commit : activeBranch });
+                    return result.content;
+                  }}
                   onSaveSnapshot={saveSecuritySnapshot}
                   canSaveSnapshot={!project.localOnly && !busy}
-                  onReviewWithAi={(cat) => {
-                    setSecurityFocus(cat ? { id: cat.id, title: cat.title, status: cat.status } : null);
-                    setWingAiOpen(true);
-                  }}
+                  onSelectCategory={(cat) => setSecurityFocus(cat ? { id: cat.id, title: cat.title, status: cat.status, highlight: cat.highlight, verificationSteps: cat.verificationSteps || [] } : null)}
                 />
               </div>
             );
@@ -1542,7 +1541,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
               </div>
             </div>
           )}
-          {!["api-testing", "security"].includes(section) && renderReview()}
+          {section !== "api-testing" && renderReview()}
         </section>
       </div>
 
@@ -1566,7 +1565,6 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
           onClose={() => {
             setWingAiOpen(false);
             setSeoFocus(null);
-            setSecurityFocus(null);
           }}
           project={project} scope={scope} section={section}
           label={PROJECT_SECTIONS.find(item=>item.id===section)?.label || section}

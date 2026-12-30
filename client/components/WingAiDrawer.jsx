@@ -147,11 +147,11 @@ export default function WingAiDrawer({
     if (open && details?.seoFocus && !draft.trim()) {
       const f = details.seoFocus;
       setDraft(`Review the current ${f.category} report. Prioritize failures and warnings by impact. Separate measurement errors and manual checks. Suggest minimal fixes with evidence and retest steps. Preserve passing checks.`);
-    } else if (open && details?.securityFocus && !draft.trim()) {
+    } else if (open && details?.securityFocus) {
       const s = details.securityFocus;
-      setDraft(`Perform a defensive security review of "${s.title}" (${s.status}). Separate observed facts, inferences, and missing evidence. Cite only verified files/lines from this project, recommend compatible fixes, and list exact verification steps without breaking existing behavior.`);
+      setDraft(`Review opened card "${s.title}" (${s.status}${s.highlight ? ` · ${s.highlight}` : ""}). Show observed facts, code structure / highlighted issues, compatible fixes, and explicit Verification Steps in the generated fix prompt.`);
     } else if (open && section === "security" && !draft.trim()) {
-      setDraft("Analyze the scanned repository code, discovered API routes, HTTP headers, TLS health, and Security Analysis categories. Explain which APIs exist, how they are protected, why, and prioritize concrete defensive fixes without breaking passing checks.");
+      setDraft("Analyze the repository code structure, discovered API routes, dependencies, HTTP headers, TLS health, and Security Analysis cards. Explain where gaps are and include exact Verification Steps in a ready-to-paste fix prompt.");
     }
     return () => controller.current?.abort();
   }, [open, details?.seoFocus, details?.securityFocus]);
@@ -359,6 +359,19 @@ export default function WingAiDrawer({
     }
   }
 
+  async function buildQuickPromptText() {
+    const f = details?.securityFocus;
+    const steps = (f?.verificationSteps || knowledge?.security?.focusCategory?.verificationSteps || [])
+      .map((s, i) => `${i + 1}. ${s}`)
+      .join("\n");
+    return [
+      `# Fix Security Domain: ${f?.title || "Project Security"}`,
+      `Project: ${project.name} · Revision: ${repoCode?.commit?.slice(0, 7) || "unlinked"} · Status: ${f?.status || "Review"}`,
+      `Scope: Analyze the real code and runtime evidence in ${f?.title || "Security Analysis"} and fix only verified gaps without breaking unrelated features.`,
+      steps ? `Verification Steps:\n${steps}` : "Verification Steps:\n1. Re-run Security Analysis and confirm zero regressions on existing tests.",
+    ].join("\n\n");
+  }
+
   async function copy(value, idx = -1) {
     try {
       await navigator.clipboard.writeText(value);
@@ -491,6 +504,19 @@ export default function WingAiDrawer({
           <div className="wingAiWelcome">
             <h2>Review {label || "this project"}</h2>
             <p>{syncing ? "Refreshing source…" : canReadSource && includeSource ? "Relevant code excerpts from "+repoCode.commit.slice(0,8)+" will be sent with your question." : "Using available project evidence."}</p>
+            {section === "security" && (
+              <button
+                type="button"
+                className="btn small secondary"
+                style={{ marginBottom: 6 }}
+                onClick={async () => copy(await buildQuickPromptText(), 9999)}
+              >
+                {copiedIdx === 9999 ? <Check size={12} /> : <Copy size={12} />}
+                {copiedIdx === 9999
+                  ? "Copied Fix Prompt"
+                  : `Copy ${details?.securityFocus?.title || "Security"} Fix Prompt`}
+              </button>
+            )}
             {["What should I fix first and why?", "Write a fix prompt with acceptance tests"].map(q=>
               <button className="wingSuggestion" key={q} onClick={()=>{setDraft(q);input.current?.focus()}}>{q}</button>)}
           </div>

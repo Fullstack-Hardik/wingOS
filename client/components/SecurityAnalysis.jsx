@@ -28,10 +28,11 @@ import {
   Copy,
   Check,
   ExternalLink,
-  Sparkles,
   GitCompare,
   Save,
   Trash2,
+  ShieldCheck,
+  FolderTree,
 } from "lucide-react";
 import {
   ResponsiveContainer,
@@ -43,8 +44,7 @@ import {
   Tooltip,
 } from "recharts";
 import MetricInfo from "./MetricInfo";
-import { ChartCard } from "./charts/ChartsSuite";
-import { EditorialStatStrip, MiniDotMatrix, SegmentedPills } from "./DashboardBento";
+import { HalfGaugeTicks, SegmentedPills } from "./DashboardBento";
 import {
   STATUS_META,
   compareSecurityReports,
@@ -80,6 +80,8 @@ const SHORT_CAT_LABELS = {
   monitoring: "Logs",
   "test-coverage": "Tests",
 };
+
+const SAFE_LINE_MASK_RE = /\b(?:authorization|cookie|password|secret|token|api[-_]?key|bearer|private.?key)\b|-----BEGIN|['"`][A-Za-z0-9+/=_-]{28,}['"`]/i;
 
 function StatusIcon({ status, size = 14 }) {
   switch (status) {
@@ -124,39 +126,6 @@ function fmtShortTime(ts) {
   }
 }
 
-function CategoryMiniGraphic({ checks = [] }) {
-  const total = Math.max(checks.length, 1);
-  return (
-    <div className="saSegBar" aria-hidden="true">
-      {checks.length ? (
-        checks.map((c) => {
-          const meta = STATUS_META[c.status] || STATUS_META.UNVERIFIED;
-          return (
-            <span
-              key={c.id}
-              className={`saSeg saSeg-${meta.tone}`}
-              style={{ width: `${100 / total}%` }}
-              title={`${c.title}: ${meta.label}`}
-            />
-          );
-        })
-      ) : (
-        <span className="saSeg saSeg-grey" style={{ width: "100%" }} />
-      )}
-    </div>
-  );
-}
-
-function handleSpotlightMove(e) {
-  if (e.pointerType && e.pointerType !== "mouse") return;
-  const grid = e.currentTarget;
-  for (const card of grid.children) {
-    const r = card.getBoundingClientRect();
-    card.style.setProperty("--mx", `${e.clientX - r.left}px`);
-    card.style.setProperty("--my", `${e.clientY - r.top}px`);
-  }
-}
-
 export default function SecurityAnalysis({
   report,
   previousReport = null,
@@ -166,14 +135,16 @@ export default function SecurityAnalysis({
   onRefresh,
   refreshing = false,
   onOpenFile,
-  onReviewWithAi,
+  readSourceFile,
   onSaveSnapshot,
   canSaveSnapshot = false,
+  onSelectCategory,
 }) {
   const [expandedId, setExpandedId] = useState(null);
   const [filter, setFilter] = useState("all");
   const [copiedId, setCopiedId] = useState("");
   const [importError, setImportError] = useState("");
+  const [codePreview, setCodePreview] = useState(null); // { path, highlightLine, lines, loading, error }
   const fileInputRef = useRef(null);
 
   const comparison = useMemo(
@@ -194,6 +165,8 @@ export default function SecurityAnalysis({
   };
   const apiEndpoints = report?.apiInventory || [];
   const depsInfo = report?.dependencyBreakdown || { total: 0, runtime: 0, dev: 0, imported: 0, lockfiles: [], items: [] };
+  const codeStructure = report?.codeStructure || [];
+  const timeline = report?.timeline || [];
 
   const chartData = useMemo(
     () =>
@@ -214,26 +187,6 @@ export default function SecurityAnalysis({
     [categories],
   );
 
-  const topProblemSpots = useMemo(() => {
-    const spots = [];
-    for (const c of categories) {
-      for (const chk of c.checks) {
-        if (["FAILED", "ERROR", "WARNING", "STALE", "NOT_TESTED", "UNVERIFIED"].includes(chk.status)) {
-          spots.push({
-            catId: c.id,
-            catTitle: c.title,
-            checkId: chk.id,
-            title: chk.title,
-            status: chk.status,
-            recorded: chk.recorded || "",
-          });
-        }
-      }
-    }
-    const order = { FAILED: 0, ERROR: 1, WARNING: 2, STALE: 3, NOT_TESTED: 4, UNVERIFIED: 5 };
-    return spots.sort((a, b) => (order[a.status] ?? 9) - (order[b.status] ?? 9)).slice(0, 6);
-  }, [categories]);
-
   const visibleCategories = useMemo(() => {
     if (filter === "review") return categories.filter((c) => ["FAILED", "WARNING", "STALE", "ERROR"].includes(c.status));
     if (filter === "verified") return categories.filter((c) => c.metrics.verifiedApplicable > 0);
@@ -245,6 +198,48 @@ export default function SecurityAnalysis({
     () => categories.find((c) => c.id === expandedId) || null,
     [categories, expandedId],
   );
+
+  function selectCategory(catOrNull) {
+    const nextId = catOrNull ? (expandedId === catOrNull.id ? null : catOrNull.id) : null;
+    setExpandedId(nextId);
+    const active = nextId ? categories.find((c) => c.id === nextId) || null : null;
+    onSelectCategory?.(active);
+  }
+
+  function jumpToCategory(catId) {
+    if (!catId) return;
+    setFilter("all");
+    setExpandedId(catId);
+    const active = categories.find((c) => c.id === catId) || null;
+    onSelectCategory?.(active);
+    requestAnimationFrame(() => {
+      document.getElementById(`sa-detail-${catId}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    });
+  }
+
+  async function previewSourceFile(filePath, lineNum = null) {
+    if (!filePath) return;
+    if (!readSourceFile) {
+      onOpenFile?.(filePath, lineNum);
+      return;
+    }
+    setCodePreview({ path: filePath, highlightLine: lineNum ? Number(lineNum) : null, lines: [], loading: true, error: "" });
+    try {
+      const content = await readSourceFile({ path: filePath, size: 1000, sensitive: false });
+      const rawLines = String(content || "").split(/\r?\n/);
+      const target = lineNum ? Number(lineNum) : 1;
+      const start = Math.max(1, target - 10);
+      const end = Math.min(rawLines.length, start + 34);
+      const lines = rawLines.slice(start - 1, end).map((text, idx) => ({
+        num: start + idx,
+        text: SAFE_LINE_MASK_RE.test(text) ? "[redacted sensitive line]" : text.slice(0, 220),
+        hit: Boolean(lineNum && start + idx === Number(lineNum)),
+      }));
+      setCodePreview({ path: filePath, highlightLine: lineNum ? Number(lineNum) : null, lines, loading: false, error: "" });
+    } catch (e) {
+      setCodePreview({ path: filePath, highlightLine: lineNum ? Number(lineNum) : null, lines: [], loading: false, error: e?.message || "Preview unavailable. Open in CodeMirror 6." });
+    }
+  }
 
   async function handleFileSelect(e) {
     const file = e.target.files?.[0];
@@ -267,7 +262,6 @@ export default function SecurityAnalysis({
     const lines = [
       `${cat.code}. ${cat.title} — ${STATUS_META[cat.status]?.label || cat.status}`,
       ...(cat.recommendations || []).map((r) => `- ${r}`),
-      ...(cat.verificationSteps || []).map((v) => `Verify: ${v}`),
     ];
     try {
       await navigator.clipboard.writeText(lines.join("\n"));
@@ -276,14 +270,8 @@ export default function SecurityAnalysis({
     } catch {}
   }
 
-  function focusCategoryFromGraph(catId) {
-    if (!catId) return;
-    setFilter("all");
-    setExpandedId(catId);
-    requestAnimationFrame(() => {
-      document.getElementById(`sa-detail-${catId}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-    });
-  }
+  const runtimePkgs = useMemo(() => depsInfo.items.filter((p) => !p.dev), [depsInfo.items]);
+  const devPkgs = useMemo(() => depsInfo.items.filter((p) => p.dev), [depsInfo.items]);
 
   return (
     <section className="auditPanel flow saSection" id="security-analysis">
@@ -292,7 +280,7 @@ export default function SecurityAnalysis({
           <h3>
             Security Analysis{" "}
             <MetricInfo label="Evidence-based Security Analysis">
-              Evaluates 12 defensive review categories, discovered API routes, and dependencies strictly from verified source metadata, live HTTP/TLS probes, and imported reports. Never fabricates results.
+              Evaluates 12 defensive review domains strictly from verified repository code, HTTP/TLS measurements, and imported reports. Never fabricates security outcomes.
             </MetricInfo>
           </h3>
           <p>
@@ -306,7 +294,6 @@ export default function SecurityAnalysis({
               : ""}
             {apiEndpoints.length ? ` · ${apiEndpoints.length} API route(s)` : ""}
             {report?.analyzedAt ? ` · Updated ${fmtShortTime(report.analyzedAt)}` : ""}
-            {report?.stale ? " · Stale revision" : ""}
           </p>
         </div>
 
@@ -339,21 +326,11 @@ export default function SecurityAnalysis({
           {onRefresh && (
             <button
               type="button"
-              className="btn small secondary"
+              className="btn small"
               disabled={refreshing}
               onClick={onRefresh}
             >
               <RefreshCw size={13} className={refreshing ? "spin" : ""} /> Refresh
-            </button>
-          )}
-          {onReviewWithAi && (
-            <button
-              type="button"
-              className="btn small"
-              onClick={() => onReviewWithAi(expandedCat || null)}
-              title="Analyze full repository code, APIs, headers, and security gaps with Wing AI"
-            >
-              <Sparkles size={13} /> Analyze Full Security with Wing AI
             </button>
           )}
         </div>
@@ -390,141 +367,115 @@ export default function SecurityAnalysis({
         </div>
       )}
 
-      {/* 4 Evidence-Based Summary Metrics (reusing EditorialStatStrip) */}
-      <EditorialStatStrip
-        items={[
-          {
-            id: "sa-pass",
-            value: summary.verifiedPassRate != null ? String(summary.verifiedPassRate) : "—",
-            unit: summary.verifiedPassRate != null ? "%" : "",
-            title: "Verified pass rate",
-            subtitle:
-              summary.verifiedPassRate != null
-                ? `${summary.counts.passed || 0} passed / ${(summary.counts.passed || 0) + (summary.counts.failed || 0)} decided`
-                : "Not measured",
-            chart: (
-              <MiniDotMatrix
-                filled={summary.verifiedPassRate != null ? Math.round((summary.verifiedPassRate / 100) * 24) : 0}
-                total={24}
-              />
-            ),
-          },
-          {
-            id: "sa-cov",
-            value: summary.evidenceCoverage != null ? String(summary.evidenceCoverage) : "—",
-            unit: summary.evidenceCoverage != null ? "%" : "",
-            title: "Evidence coverage",
-            subtitle: `${summary.verifiedApplicable || 0}/${summary.applicable || 0} applicable checks verified`,
-            chart: (
-              <MiniDotMatrix
-                filled={summary.evidenceCoverage != null ? Math.round((summary.evidenceCoverage / 100) * 24) : 0}
-                total={24}
-              />
-            ),
-          },
-          {
-            id: "sa-rev",
-            value: String(summary.reviewCount || 0),
-            unit: "",
-            title: "Needs review",
-            subtitle: `${summary.counts.failed || 0} failed · ${summary.counts.warning || 0} review · ${summary.counts.stale || 0} stale`,
-            chart: <AlertTriangle size={18} className={summary.reviewCount ? "saTone-orange" : "dim"} />,
-          },
-          {
-            id: "sa-apis",
-            value: String(apiEndpoints.length),
-            unit: "",
-            title: "API routes mapped",
-            subtitle: apiEndpoints.length ? "View 07 API Security for details" : "Load repo or capture APIs",
-            onClick: () => focusCategoryFromGraph("api-security"),
-            chart: <Globe size={18} className={apiEndpoints.length ? "saTone-blue" : "dim"} />,
-          },
-        ]}
-      />
-
-      {/* Real Problem & Coverage Visualizer Graph */}
-      <div className="saVisualGrid">
-        <ChartCard
-          title="Security checks by domain"
-          unit="checks"
-          source="Measured HTTP, TLS, source guards & imports"
-          period="Current snapshot"
-        >
-          <div className="saChartWrap">
-            <ResponsiveContainer width="100%" height={210}>
+      {/* Overview-matched 3-column Dashboard Row: Domain BarChart + HalfGauge Coverage + Real Timeline */}
+      <div className="auditDashboardGrid">
+        <section className="auditPanel auditTrend">
+          <div className="auditPanelHead">
+            <div>
+              <h3>Security checks by domain</h3>
+              <p>Click any domain bar to inspect evidence &amp; code</p>
+            </div>
+            <ShieldAlert size={19} />
+          </div>
+          <div className="auditGraph">
+            <ResponsiveContainer width="100%" height="100%">
               <BarChart
                 data={chartData}
-                margin={{ top: 8, right: 8, left: -24, bottom: 0 }}
+                margin={{ top: 8, right: 6, left: -24, bottom: 0 }}
                 onClick={(state) => {
                   const catId = state?.activePayload?.[0]?.payload?.id;
-                  if (catId) focusCategoryFromGraph(catId);
+                  if (catId) jumpToCategory(catId);
                 }}
               >
-                <CartesianGrid stroke="var(--line)" vertical={false} strokeDasharray="3 4" />
+                <CartesianGrid stroke="var(--line)" vertical={false} strokeDasharray="3 5" />
                 <XAxis dataKey="name" tick={{ fontSize: 10, fill: "var(--dim)" }} />
                 <YAxis allowDecimals={false} tick={{ fontSize: 10, fill: "var(--dim)" }} />
                 <Tooltip
-                  cursor={{ fill: "rgba(255,255,255,0.04)" }}
-                  contentStyle={{
-                    background: "var(--tile)",
-                    border: "1px solid var(--line)",
-                    borderRadius: 10,
-                    fontSize: 11.5,
-                  }}
+                  contentStyle={{ background: "var(--tile)", border: "1px solid var(--line)", fontSize: 11.5 }}
                   labelFormatter={(_, payload) => {
                     const p = payload?.[0]?.payload;
-                    return p ? `${p.fullTitle} (${p.coverage}% coverage)` : "";
+                    return p ? `${p.fullTitle} (${p.coverage}% verified)` : "";
                   }}
                 />
-                <Bar dataKey="Passed" stackId="a" fill="#34d399" radius={[0, 0, 0, 0]} />
-                <Bar dataKey="Review" stackId="a" fill="#fb923c" />
-                <Bar dataKey="Failed" stackId="a" fill="#f87171" />
-                <Bar dataKey="Info" stackId="a" fill="#60a5fa" />
-                <Bar dataKey="Unverified" stackId="a" fill="#52525b" radius={[3, 3, 0, 0]} />
+                <Bar dataKey="Passed" stackId="s" fill="#34d399" />
+                <Bar dataKey="Review" stackId="s" fill="#fb923c" />
+                <Bar dataKey="Failed" stackId="s" fill="#f87171" />
+                <Bar dataKey="Info" stackId="s" fill="#60a5fa" />
+                <Bar dataKey="Unverified" stackId="s" fill="#52525b" radius={[4, 4, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
           <div className="saGraphLegend mono">
-            <span><i style={{ background: "#34d399" }} /> Passed</span>
-            <span><i style={{ background: "#fb923c" }} /> Review</span>
-            <span><i style={{ background: "#f87171" }} /> Failed</span>
-            <span><i style={{ background: "#60a5fa" }} /> Info</span>
-            <span><i style={{ background: "#52525b" }} /> Unverified / Not tested</span>
+            <span><i style={{ background: "#34d399" }} /> Passed ({summary.counts.passed || 0})</span>
+            <span><i style={{ background: "#fb923c" }} /> Review ({summary.counts.warning || 0})</span>
+            <span><i style={{ background: "#f87171" }} /> Failed ({summary.counts.failed || 0})</span>
+            <span><i style={{ background: "#60a5fa" }} /> Info ({summary.counts.informational || 0})</span>
+            <span><i style={{ background: "#52525b" }} /> Unverified ({summary.missingCount || 0})</span>
           </div>
-        </ChartCard>
+        </section>
 
-        <section className="surface pad saGapCard">
-          <div className="row spread">
+        <section className="auditPanel auditCoverage">
+          <div className="auditPanelHead">
             <div>
-              <h3>Where gaps &amp; problems sit</h3>
-              <p className="mono dim" style={{ fontSize: 11 }}>
-                Click any item to jump to its full evidence card
-              </p>
+              <h3>Security coverage</h3>
+              <p>Verified applicable checks vs remaining gaps</p>
             </div>
-            <ShieldAlert size={18} className="orange" />
+            <ShieldCheck size={19} />
           </div>
-          <div className="saSpotList">
-            {topProblemSpots.length ? (
-              topProblemSpots.map((spot) => (
-                <button
-                  key={`${spot.catId}:${spot.checkId}`}
-                  type="button"
-                  className="saSpotRow"
-                  onClick={() => focusCategoryFromGraph(spot.catId)}
-                >
-                  <div className="saSpotLeft">
-                    <StatusIcon status={spot.status} size={13} />
-                    <div>
-                      <strong>{spot.title}</strong>
-                      <small>{spot.catTitle}{spot.recorded ? ` · ${spot.recorded}` : ""}</small>
-                    </div>
-                  </div>
-                  <StatusBadge status={spot.status} />
-                </button>
-              ))
-            ) : (
-              <p className="auditEmpty">All measured checks currently pass with no pending review gaps.</p>
-            )}
+          <HalfGaugeTicks
+            percent={summary.evidenceCoverage}
+            label="Evidence coverage"
+            sublabel={`${summary.verifiedApplicable}/${summary.applicable} verified`}
+            warnColor="#52525b"
+          />
+          <div className="auditLedger">
+            {categories.slice(0, 6).map((cat) => (
+              <div key={cat.id} onClick={() => jumpToCategory(cat.id)} style={{ cursor: "pointer" }}>
+                <span>
+                  <StatusIcon status={cat.status} size={14} />
+                  {cat.title}
+                </span>
+                <small>{cat.highlight}</small>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <section className="auditPanel auditActivity">
+          <div className="auditPanelHead">
+            <div>
+              <h3>Security timeline</h3>
+              <p>What ran &amp; what needs attention next</p>
+            </div>
+            <Clock3 size={19} />
+          </div>
+          <div className="auditActivityNumbers">
+            <div>
+              <strong>{summary.verifiedPassRate != null ? `${summary.verifiedPassRate}%` : "—"}</strong>
+              <small>Pass rate</small>
+            </div>
+            <div>
+              <strong>{apiEndpoints.length}</strong>
+              <small>API routes</small>
+            </div>
+            <div>
+              <strong>{summary.reviewCount || 0}</strong>
+              <small>Need review</small>
+            </div>
+          </div>
+          <div className="timelineList">
+            {timeline.map((t) => (
+              <div key={t.id} className="timelineRow">
+                <span
+                  className="timelineDot"
+                  data-tone={t.status === "PASSED" ? "good" : ["FAILED", "ERROR"].includes(t.status) ? "bad" : "neutral"}
+                />
+                <span className="mono dim timelineTime">{fmtShortTime(t.at)}</span>
+                <span className="timelineText">
+                  <strong>{t.step}:</strong> {t.detail}
+                </span>
+              </div>
+            ))}
           </div>
         </section>
       </div>
@@ -543,12 +494,6 @@ export default function SecurityAnalysis({
             {comparison.missingFindingsCount > 0 && (
               <span className="saTone-orange">{comparison.missingFindingsCount} missing (not closed)</span>
             )}
-            {comparison.coverageDelta != null && (
-              <span>
-                Coverage {comparison.coverageDelta >= 0 ? "+" : ""}
-                {comparison.coverageDelta}%
-              </span>
-            )}
           </div>
         </div>
       )}
@@ -556,11 +501,11 @@ export default function SecurityAnalysis({
       {/* Filter Pills */}
       <div className="row spread gap wrap">
         <SegmentedPills
-          ariaLabel="Filter security categories"
+          ariaLabel="Filter security domains"
           value={filter}
           onChange={(v) => {
             setFilter(v);
-            setExpandedId(null);
+            selectCategory(null);
           }}
           options={[
             { value: "all", label: `All (${categories.length})` },
@@ -570,56 +515,39 @@ export default function SecurityAnalysis({
           ]}
         />
         <span className="dim" style={{ fontSize: 11.5 }}>
-          Click any card or graph bar to inspect real evidence, APIs &amp; dependencies
+          Click any card to inspect details, then use AI review for a fix prompt
         </span>
       </div>
 
-      {/* 12-Card Responsive Bento Grid with Feature-Bento Spotlight */}
-      <div className="saCardGrid saSpotlightGrid" onPointerMove={handleSpotlightMove}>
+      {/* 12 Overview-matched Static Bento Cards (no animation, no orange hover effect) */}
+      <div className="saCardGrid">
         {visibleCategories.map((cat) => {
           const Icon = ICON_MAP[cat.icon] || ShieldAlert;
           const isOpen = expandedId === cat.id;
-          const cov = cat.metrics.evidenceCoverage;
           return (
             <button
               key={cat.id}
               type="button"
-              className={`saCard saCard-${cat.statusMeta.tint} ${isOpen ? "is-open" : ""}`}
+              className={`tbCard tint-${cat.statusMeta.tint} saOverviewCard ${isOpen ? "is-open" : ""}`}
               aria-expanded={isOpen}
               aria-controls={`sa-detail-${cat.id}`}
-              onClick={() => setExpandedId((prev) => (prev === cat.id ? null : cat.id))}
+              onClick={() => selectCategory(cat)}
             >
-              <div className="saCardHead">
-                <span className="saCardTitleRow">
-                  <span className="saCardIcon">
-                    <Icon size={15} />
-                  </span>
-                  <span className="saCardCode mono">{cat.code}</span>
+              <div className="tbCardTop">
+                <span className="row gap" style={{ gap: 7 }}>
+                  <Icon size={17} className="tbIcon" />
+                  <span className="mono dim" style={{ fontSize: 11 }}>{cat.code}</span>
                 </span>
                 <StatusBadge status={cat.status} />
               </div>
 
-              <div className="saCardTitle">{cat.title}</div>
-
-              <div className="saCardValueRow">
-                <strong className="saCardValue">
-                  {cat.metrics.verifiedPassRate != null
-                    ? `${cat.metrics.verifiedPassRate}%`
-                    : cat.statusMeta.label}
-                </strong>
-                <span className="saCardCov mono">
-                  {cat.metrics.verifiedApplicable}/{cat.metrics.applicable}
-                </span>
-              </div>
-
-              <p className="saCardDesc">{cat.shortDesc}</p>
-
-              <CategoryMiniGraphic checks={cat.checks} />
+              <div className="tbMetric" style={{ fontSize: 17 }}>{cat.title}</div>
+              <div className="tbLabel mono" style={{ fontSize: 12 }}>{cat.highlight}</div>
+              <div className="tbHint">{cat.shortDesc}</div>
 
               <div className="saCardFoot">
                 <span>
-                  {cov != null ? `${cov}% coverage` : "Not measured"}
-                  {cat.latestAt ? ` · ${fmtShortTime(cat.latestAt)}` : ""}
+                  {cat.metrics.verifiedApplicable}/{cat.metrics.applicable} checked
                 </span>
                 {isOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
               </div>
@@ -628,23 +556,21 @@ export default function SecurityAnalysis({
         })}
       </div>
 
-      {/* Inline Expanded Category Details — Bento Card Redesign */}
+      {/* Expanded Detail Panel */}
       {expandedCat && (
         <div
           id={`sa-detail-${expandedCat.id}`}
-          className="saDetailPanel"
+          className="auditPanel flow"
           role="region"
           aria-label={`${expandedCat.title} details`}
         >
-          <div className="saDetailHead wrap gap">
+          <div className="auditPanelHead wrap gap">
             <div>
-              <div className="row gap" style={{ gap: 8 }}>
-                <span className="mono dim" style={{ fontSize: 11.5 }}>{expandedCat.code}</span>
-                <h4>{expandedCat.title}</h4>
-                <StatusBadge status={expandedCat.status} />
-              </div>
-              <p className="dim" style={{ fontSize: 12.5, marginTop: 4 }}>
-                Reviewed: {expandedCat.whatReviewed.join(" · ")}
+              <h3>
+                {expandedCat.code}. {expandedCat.title} <StatusBadge status={expandedCat.status} />
+              </h3>
+              <p>
+                {expandedCat.highlight} · {expandedCat.whatReviewed.join(" · ")}
               </p>
             </div>
             <div className="row gap wrap">
@@ -658,55 +584,31 @@ export default function SecurityAnalysis({
                   {copiedId === expandedCat.id ? "Copied" : "Copy guidance"}
                 </button>
               )}
-              {onReviewWithAi && (
-                <button
-                  type="button"
-                  className="btn small"
-                  onClick={() => onReviewWithAi(expandedCat)}
-                >
-                  <Sparkles size={12} /> Ask Wing AI about {expandedCat.title}
-                </button>
-              )}
               <button
                 type="button"
                 className="btn small secondary"
-                onClick={() => setExpandedId(null)}
+                onClick={() => selectCategory(null)}
               >
                 Collapse
               </button>
             </div>
           </div>
 
-          {/* Structured Bento Check Cards (replaces cramped HTML table) */}
-          <div className="saCheckGrid saSpotlightGrid" onPointerMove={handleSpotlightMove}>
+          {/* Evidence Cards */}
+          <div className="saCheckGrid">
             {expandedCat.checks.map((chk) => {
               const firstRef = chk.sourceReferences?.[0];
               const meta = STATUS_META[chk.status] || STATUS_META.UNVERIFIED;
               return (
-                <article key={chk.id} className={`saCheckCard saCard-${meta.tint}`}>
-                  <div className="saCheckTop">
+                <article key={chk.id} className={`tbCard tint-${meta.tint} saCheckCard`}>
+                  <div className="tbCardTop">
                     <div>
-                      <strong>{chk.title}</strong>
-                      <span className="saCheckTime mono dim">
-                        <Clock3 size={11} /> {chk.measuredAt ? fmtShortTime(chk.measuredAt) : "Not yet measured"}
-                      </span>
+                      <strong style={{ fontSize: 13 }}>{chk.title}</strong>
+                      <div className="mono dim" style={{ fontSize: 10.5, marginTop: 2 }}>
+                        {chk.measuredAt ? `Updated ${fmtShortTime(chk.measuredAt)}` : "Not yet measured"}
+                      </div>
                     </div>
                     <StatusBadge status={chk.status} />
-                  </div>
-
-                  <div className="saSpecPair">
-                    {chk.expected && (
-                      <div className="saSpecBox">
-                        <small>Expected</small>
-                        <span>{chk.expected}</span>
-                      </div>
-                    )}
-                    {chk.recorded && (
-                      <div className="saSpecBox">
-                        <small>Recorded</small>
-                        <span className="mono">{chk.recorded}</span>
-                      </div>
-                    )}
                   </div>
 
                   <ul className="saEvList">
@@ -720,16 +622,13 @@ export default function SecurityAnalysis({
                       <button
                         type="button"
                         className="saSourceChip mono"
-                        onClick={() => onOpenFile?.(firstRef.file, firstRef.line)}
+                        onClick={() => previewSourceFile(firstRef.file, firstRef.line)}
                       >
                         <FileCode2 size={11} />
-                        <span>
-                          {firstRef.file}
-                          {firstRef.line ? `:${firstRef.line}` : ""}
-                        </span>
+                        <span>{firstRef.file}{firstRef.line ? `:${firstRef.line}` : ""}</span>
                       </button>
                     ) : (
-                      <span className="mono dim" style={{ fontSize: 11 }}>Evidence: {chk.evidenceType}</span>
+                      <span className="mono dim" style={{ fontSize: 11 }}>Source: {chk.evidenceType}</span>
                     )}
                     {firstRef && (
                       <button
@@ -738,7 +637,7 @@ export default function SecurityAnalysis({
                         style={{ fontSize: 11.5 }}
                         onClick={() => onOpenFile?.(firstRef.file, firstRef.line)}
                       >
-                        Open source →
+                        CodeMirror 6 →
                       </button>
                     )}
                   </div>
@@ -747,59 +646,129 @@ export default function SecurityAnalysis({
             })}
           </div>
 
-          {/* Rich Real Ecosystem View inside 02. Dependencies */}
-          {expandedCat.id === "dependencies" && depsInfo.total > 0 && (
+          {/* Inline Error-Highlighted Code Preview (when clicking any source reference) */}
+          {codePreview && (
+            <div className="saCodePreview">
+              <div className="row spread wrap gap">
+                <div className="row gap" style={{ gap: 7 }}>
+                  <FileCode2 size={14} />
+                  <strong className="mono" style={{ fontSize: 12 }}>{codePreview.path}</strong>
+                  {codePreview.highlightLine && (
+                    <span className="tbBadge">Line {codePreview.highlightLine}</span>
+                  )}
+                </div>
+                <div className="row gap">
+                  <button
+                    type="button"
+                    className="btn small secondary"
+                    onClick={() => onOpenFile?.(codePreview.path, codePreview.highlightLine)}
+                  >
+                    Open full file
+                  </button>
+                  <button
+                    type="button"
+                    className="btn small secondary"
+                    onClick={() => setCodePreview(null)}
+                  >
+                    Close preview
+                  </button>
+                </div>
+              </div>
+              {codePreview.loading ? (
+                <p className="dim mono" style={{ fontSize: 12 }}>Loading verified snippet…</p>
+              ) : codePreview.error ? (
+                <p className="dim mono" style={{ fontSize: 12 }}>{codePreview.error}</p>
+              ) : (
+                <pre className="saCodePre mono">
+                  {codePreview.lines.map((l) => (
+                    <div key={l.num} className={`saCodeLine ${l.hit ? "is-hit" : ""}`}>
+                      <span className="saLineNo">{l.num}</span>
+                      <span>{l.text || " "}</span>
+                    </div>
+                  ))}
+                </pre>
+              )}
+            </div>
+          )}
+
+          {/* Code Structure View inside 01. Code Review */}
+          {expandedCat.id === "code-review" && codeStructure.length > 0 && (
             <div className="saSubBento">
               <div className="row spread wrap gap">
-                <div>
-                  <h5>Package Ecosystem &amp; Verification State</h5>
-                  <p className="dim" style={{ fontSize: 11.5 }}>
-                    {depsInfo.imported} actively imported · {Math.max(0, depsInfo.total - depsInfo.imported)} declared only · {depsInfo.runtime} runtime · {depsInfo.dev} dev · Lockfiles: {depsInfo.lockfiles.length ? depsInfo.lockfiles.join(", ") : "none observed"}
-                  </p>
-                </div>
-                <span className="mono dim" style={{ fontSize: 11 }}>
-                  Installed state &amp; CVEs require an audit report
-                </span>
+                <h5><FolderTree size={14} style={{ verticalAlign: "-2px", marginRight: 6 }} />Code Structure ({codeStructure.reduce((a, g) => a + g.count, 0)} indexed files)</h5>
+                <span className="mono dim" style={{ fontSize: 11 }}>Click any file to inspect code inline</span>
               </div>
-              <div className="saPkgVisBar" aria-label="Imported vs declared ratio">
-                <span
-                  className="saPkgSegImported"
-                  style={{ width: `${Math.round((depsInfo.imported / Math.max(1, depsInfo.total)) * 100)}%` }}
-                  title={`${depsInfo.imported} imported`}
-                />
-                <span
-                  className="saPkgSegDeclared"
-                  style={{ width: `${Math.max(0, 100 - Math.round((depsInfo.imported / Math.max(1, depsInfo.total)) * 100))}%` }}
-                  title="Declared in package.json only"
-                />
-              </div>
-              <div className="saPkgChipWrap">
-                {depsInfo.items.slice(0, 24).map((pkg, idx) => (
-                  <span
-                    key={`${pkg.name}-${idx}`}
-                    className={`saPkgChip ${pkg.imported ? "is-imported" : ""}`}
-                    title={`${pkg.file} · ${pkg.dev ? "devDependency" : "runtime"} · ${pkg.imported ? "matched static import" : "not matched in scanned imports"}`}
-                  >
-                    <strong>{pkg.name}</strong>
-                    {pkg.version && <small className="mono">{pkg.version}</small>}
-                    <em>{pkg.imported ? "imported" : pkg.dev ? "dev" : "declared"}</em>
-                  </span>
+              <div className="saStructGrid">
+                {codeStructure.map((grp) => (
+                  <div key={grp.group} className="saStructGroup">
+                    <div className="row spread">
+                      <strong>{grp.group}</strong>
+                      <span className="tbBadge">{grp.count}</span>
+                    </div>
+                    <div className="saStructFiles">
+                      {grp.files.slice(0, 6).map((fp) => (
+                        <button
+                          key={fp}
+                          type="button"
+                          className="saSourceChip mono"
+                          onClick={() => previewSourceFile(fp, 1)}
+                        >
+                          {fp}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 ))}
               </div>
             </div>
           )}
 
-          {/* Rich Real Discovered API Endpoints View inside 07. API Security */}
-          {expandedCat.id === "api-security" && (
+          {/* Clean Package Cards inside 02. Dependencies (matches Overview TechnologyInventory style) */}
+          {expandedCat.id === "dependencies" && depsInfo.total > 0 && (
             <div className="saSubBento">
               <div className="row spread wrap gap">
                 <div>
-                  <h5>Discovered APIs &amp; Real Protection Breakdown ({apiEndpoints.length})</h5>
+                  <h5>Declared &amp; Imported Packages ({depsInfo.total})</h5>
                   <p className="dim" style={{ fontSize: 11.5 }}>
-                    Lists every discovered route from source code &amp; captured traffic with observed guards and exact reasoning.
+                    {depsInfo.runtime} runtime · {depsInfo.dev} dev · {depsInfo.imported} matched static imports · Lockfiles: {depsInfo.lockfiles.length ? depsInfo.lockfiles.join(", ") : "none observed"}
                   </p>
                 </div>
               </div>
+              {runtimePkgs.length > 0 && (
+                <div>
+                  <small className="dim" style={{ display: "block", marginBottom: 6 }}>Runtime packages ({runtimePkgs.length})</small>
+                  <div className="techChipGrid">
+                    {runtimePkgs.slice(0, 24).map((p, i) => (
+                      <div key={`rt-${p.name}-${i}`} className="techPkgChip is-prod">
+                        <span className="techPkgName">{p.name}</span>
+                        {p.version && <span className="techPkgVer mono">{p.version}</span>}
+                        {p.imported && <em className="techPkgTag">imported</em>}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {devPkgs.length > 0 && (
+                <div>
+                  <small className="dim" style={{ display: "block", marginBottom: 6 }}>Dev dependencies ({devPkgs.length})</small>
+                  <div className="techChipGrid">
+                    {devPkgs.slice(0, 18).map((p, i) => (
+                      <div key={`dv-${p.name}-${i}`} className="techPkgChip is-dev">
+                        <span className="techPkgName">{p.name}</span>
+                        {p.version && <span className="techPkgVer mono">{p.version}</span>}
+                        <em className="techPkgTag">dev</em>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Discovered APIs View inside 07. API Security */}
+          {expandedCat.id === "api-security" && (
+            <div className="saSubBento">
+              <h5>Discovered APIs &amp; Real Protection Breakdown ({apiEndpoints.length})</h5>
               {apiEndpoints.length === 0 ? (
                 <p className="auditEmpty">No API routes indexed in source or captured in API Testing / DevTools yet.</p>
               ) : (
@@ -834,7 +803,7 @@ export default function SecurityAnalysis({
                             type="button"
                             className="textLink mono"
                             style={{ fontSize: 11 }}
-                            onClick={() => onOpenFile?.(ep.file, ep.line)}
+                            onClick={() => previewSourceFile(ep.file, ep.line)}
                           >
                             {ep.file}{ep.line ? `:${ep.line}` : ""}
                           </button>
@@ -847,8 +816,8 @@ export default function SecurityAnalysis({
             </div>
           )}
 
-          {/* Recommendations, Verification Steps & Official Documentation Bento Cards */}
-          <div className="saDetailGrid">
+          {/* Recommendations & Official Documentation (Verification Steps live inside AI Prompt) */}
+          <div className="saDetailGridTwo">
             <div className="saDetailBox">
               <h5>Recommended improvements</h5>
               {expandedCat.recommendations.length ? (
@@ -859,19 +828,6 @@ export default function SecurityAnalysis({
                 </ul>
               ) : (
                 <p className="dim" style={{ fontSize: 12 }}>No immediate gaps recorded for current evidence.</p>
-              )}
-            </div>
-
-            <div className="saDetailBox">
-              <h5>Verification steps</h5>
-              {expandedCat.verificationSteps.length ? (
-                <ul>
-                  {expandedCat.verificationSteps.map((step, i) => (
-                    <li key={i}>{step}</li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="dim" style={{ fontSize: 12 }}>Re-run analysis after code or header updates.</p>
               )}
             </div>
 

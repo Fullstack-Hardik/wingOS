@@ -519,7 +519,12 @@ export function analyzeSecurityPosture({
           ],
           expected: "Declared dependencies match lockfiles and active imports; ecosystem-appropriate controls.",
           recorded: `${repo.packages.length} declared · ${importedMatches.length} imported · installed unverified`,
-          sourceReferences: repo.manifests.slice(0, 3).map((m) => safeRef(m, null, "Manifest / lockfile")),
+          sourceReferences: repo.manifests
+            .slice()
+            .sort((a, b) => Number(a.endsWith("package.json")) - Number(b.endsWith("package.json")))
+            .reverse()
+            .slice(0, 3)
+            .map((m) => safeRef(m, null, "Manifest")),
           commitSha: currentCommit,
           measuredAt: now,
           recommendations: repo.isNext
@@ -1176,50 +1181,56 @@ export function analyzeSecurityPosture({
     ]);
   }
 
-  // 11. Logging & Monitoring
+  // 11. Logging & Monitoring (strictly real observed stack, monitors, HTTP TTFB & captured errors)
   {
     const obsPkgs = repo.hasPkg(["@sentry/nextjs", "@sentry/node", "@sentry/react", "winston", "pino", "morgan", "@opentelemetry/api", "@opentelemetry/sdk-node", "dd-trace"]);
-    const monitorCount = Array.isArray(monitors) ? monitors.length : 0;
-    const errorEvents = (Array.isArray(events) ? events : []).filter((e) => e?.level === "error" || ["error", "exception", "rejection"].includes(e?.kind)).length;
-    pushChecks("monitoring", [
+    const monitorList = Array.isArray(monitors) ? monitors : [];
+    const monitorCount = monitorList.length;
+    const latestMon = monitorList[0] || null;
+    const monChecks = [
       makeCheck({
         id: "mon-stack",
         category: "monitoring",
-        title: "Logging & error-tracking stack",
+        title: "Logging, uptime & error-tracking stack",
         status: obsPkgs.length || monitorCount > 0 ? "INFORMATIONAL" : "UNVERIFIED",
         evidenceType: "configuration",
         evidence: [
-          obsPkgs.length ? `Declared observability package(s): ${obsPkgs.join(", ")}` : "No recognized logging/tracing SDK (Sentry, Winston, Pino, OpenTelemetry) declared.",
-          monitorCount ? `${monitorCount} WingOS uptime check sample(s) recorded` : "No WingOS uptime monitor samples recorded yet.",
+          obsPkgs.length ? `Declared observability package(s): ${obsPkgs.join(", ")}` : "No logging/tracing SDK (Sentry, Winston, Pino, OpenTelemetry) declared in package.json.",
+          monitorCount
+            ? `${monitorCount} WingOS uptime check(s) recorded${latestMon?.httpStatus ? ` · latest HTTP ${latestMon.httpStatus}` : ""}${latestMon?.ttfbMs != null ? ` (${latestMon.ttfbMs} ms TTFB)` : ""}`
+            : "No WingOS uptime monitor samples recorded yet.",
+          page?.status ? `Latest origin HTTP check: HTTP ${page.status}${page.ms != null ? ` (${page.ms} ms)` : ""}` : null,
           "Raw production logs and private user payloads are never forwarded to Wing AI.",
         ],
         expected: "Structured auth/error logging with sensitive-data redaction and alerting.",
         recorded: `${obsPkgs.length} SDK(s) · ${monitorCount} uptime sample(s)`,
         commitSha: currentCommit,
-        measuredAt: now,
-        recommendations: ["Redact cookies, tokens, emails, and passwords in structured logs before shipping to external sinks."],
-        verificationSteps: ["Trigger a controlled non-sensitive error in staging and verify redaction."],
+        measuredAt: latestMon?.observedAt || latestMon?.created || pageAt || now,
+        recommendations: ["Redact cookies, tokens, emails, and passwords before shipping logs to external sinks.", "Use Monitoring SDK to stream live heartbeats and runtime error telemetry."],
+        verificationSteps: ["Trigger a controlled non-sensitive error in staging and verify secret redaction."],
       }),
-      makeCheck({
-        id: "mon-runtime-errors",
-        category: "monitoring",
-        title: "Captured browser console errors",
-        status: deep?.console ? (errorEvents > 0 ? "WARNING" : "PASSED") : "NOT_TESTED",
-        severity: errorEvents > 0 ? "medium" : null,
-        evidenceType: "runtime",
-        evidence: [
-          deep?.console
-            ? `${errorEvents} runtime console error(s) observed in latest browser capture.`
-            : "No browser capture recorded; open DevTools to capture runtime errors.",
-        ],
-        expected: "Zero unhandled runtime exceptions on core pages.",
-        recorded: deep?.console ? `${errorEvents} error(s)` : "Not tested",
-        measuredAt: deep?.observedAt || null,
-        verifiedAt: deep?.observedAt || null,
-        recommendations: errorEvents > 0 ? ["Inspect sanitized error messages in DevTools and resolve unhandled exceptions."] : [],
-        verificationSteps: ["Re-run browser capture in DevTools after deploying fixes."],
-      }),
-    ]);
+    ];
+    if (deep?.console) {
+      const errorEvents = (Array.isArray(events) ? events : []).filter((e) => e?.level === "error" || ["error", "exception", "rejection"].includes(e?.kind)).length;
+      monChecks.push(
+        makeCheck({
+          id: "mon-runtime-errors",
+          category: "monitoring",
+          title: "Observed browser console telemetry",
+          status: errorEvents > 0 ? "WARNING" : "PASSED",
+          severity: errorEvents > 0 ? "medium" : null,
+          evidenceType: "runtime",
+          evidence: [`${errorEvents} runtime console error(s) observed in browser capture (${new Date(deep.observedAt).toLocaleString()}).`],
+          expected: "Zero unhandled runtime exceptions on core pages.",
+          recorded: `${errorEvents} error(s)`,
+          measuredAt: deep.observedAt || null,
+          verifiedAt: deep.observedAt || null,
+          recommendations: errorEvents > 0 ? ["Inspect sanitized console messages in DevTools and resolve unhandled exceptions."] : [],
+          verificationSteps: ["Re-run browser capture in DevTools after deploying fixes."],
+        }),
+      );
+    }
+    pushChecks("monitoring", monChecks);
   }
 
   // 12. Security Testing & Coverage
@@ -1329,7 +1340,7 @@ export function analyzeSecurityPosture({
 
   const summary = computeSecurityMetrics(allChecks);
   const apiInventory = checksByCategory.get("api-endpoint-rows") || [];
-  const pkgItems = repo.packages.slice(0, 40).map((p) => ({
+  const pkgItems = repo.packages.slice(0, 60).map((p) => ({
     name: redactText(p.name, 80),
     version: redactText(p.version || "", 32),
     file: redactText(p.file || "package.json", 120),
@@ -1344,6 +1355,100 @@ export function analyzeSecurityPosture({
     lockfiles: repo.manifests.filter((m) => !m.endsWith("package.json")),
     items: pkgItems,
   };
+
+  // Code structure grouping from real repository paths (no invented folders/files)
+  const structureMap = {
+    "API & Server": [],
+    "Pages & Components": [],
+    "Config & Manifests": [],
+    "Tests & Workflows": [],
+    "Other Modules": [],
+  };
+  for (const p of repo.paths.slice(0, 220)) {
+    if (/(?:^|\/)(?:api|server|backend|routes?|controllers?|middleware)\/|route\.[cm]?[jt]sx?$/i.test(p)) {
+      structureMap["API & Server"].push(p);
+    } else if (/(?:^|\/)(?:pages|app|components|features)\//i.test(p)) {
+      structureMap["Pages & Components"].push(p);
+    } else if (/(?:package\.json|next\.config|tsconfig|Dockerfile|\.gitignore|eslint|vercel\.json|render\.yaml)/i.test(p)) {
+      structureMap["Config & Manifests"].push(p);
+    } else if (/(?:^|\/)(?:tests?|__tests__|\.github\/workflows)\/|\.(?:test|spec)\.[cm]?[jt]sx?$/i.test(p)) {
+      structureMap["Tests & Workflows"].push(p);
+    } else {
+      structureMap["Other Modules"].push(p);
+    }
+  }
+  const codeStructure = Object.entries(structureMap)
+    .filter(([, files]) => files.length > 0)
+    .map(([group, files]) => ({ group, count: files.length, files: files.slice(0, 12) }));
+
+  // Real chronological timeline of measured events + what needs attention next
+  const timeline = [];
+  if (repo.loaded) {
+    timeline.push({
+      id: "tl-repo",
+      step: "Source indexed",
+      detail: `${repo.filesRead} file(s) scanned · ${repo.routes.length} routes · ${repo.packages.length} packages${repo.commitSha ? ` (${repo.commitSha.slice(0, 7)})` : ""}`,
+      status: repo.notes.length ? "WARNING" : "PASSED",
+      at: now,
+    });
+  }
+  if (pageAt) {
+    const hdrPass = headerChecks.filter((h) => h.pass).length;
+    timeline.push({
+      id: "tl-http",
+      step: "HTTP & Headers checked",
+      detail: `HTTP ${page?.status || "—"} · ${hdrPass}/${headerChecks.length} response header checks passed`,
+      status: hdrPass === headerChecks.length && headerChecks.length ? "PASSED" : "WARNING",
+      at: pageAt,
+    });
+  }
+  if (sslInfo) {
+    timeline.push({
+      id: "tl-tls",
+      step: "TLS certificate probed",
+      detail: sslInfo.applicable === false ? "HTTP target (no TLS)" : sslInfo.valid ? `${sslInfo.protocol || "TLS"} valid · ${sslInfo.daysRemaining ?? "?"}d left` : sslInfo.error || "Invalid certificate",
+      status: sslInfo.applicable === false ? "NOT_APPLICABLE" : sslInfo.valid ? "PASSED" : sslInfo.error ? "ERROR" : "FAILED",
+      at: pageAt || now,
+    });
+  }
+  for (const rep of importedReports.slice(0, 3)) {
+    timeline.push({
+      id: `tl-imp-${rep.kind}-${rep.importedAt}`,
+      step: `Imported ${rep.label}`,
+      detail: rep.kind === "npm-audit" ? `${rep.vulnerabilities?.total ?? 0} CVE advisory item(s)` : `${rep.passed ?? 0} passed · ${rep.failed ?? 0} failed`,
+      status: (rep.vulnerabilities?.high || 0) + (rep.vulnerabilities?.critical || 0) + (rep.failed || 0) > 0 ? "FAILED" : "PASSED",
+      at: rep.importedAt,
+    });
+  }
+  const openActions = allChecks.filter((c) => ["FAILED", "WARNING", "STALE", "ERROR"].includes(c.status));
+  timeline.push({
+    id: "tl-next",
+    step: openActions.length ? "Action needed next" : "No immediate gaps",
+    detail: openActions.length
+      ? `${openActions.length} item(s) to fix: ${openActions.slice(0, 2).map((c) => c.title).join(", ")}`
+      : "Import test / audit reports to raise overall evidence coverage.",
+    status: openActions.some((c) => c.status === "FAILED") ? "FAILED" : openActions.length ? "WARNING" : "INFORMATIONAL",
+    at: now,
+  });
+
+  // Compact per-category highlight metric (strictly real measured data)
+  const highlights = {
+    "code-review": repo.loaded ? `${repo.filesRead} files · ${repo.routes.length} routes` : "No repo loaded",
+    dependencies: repo.packages.length ? `${repo.packages.length} pkgs · ${dependencyBreakdown.imported} imported` : "No manifest",
+    credentials: repo.sensitivePathCount > 0 ? `${repo.sensitivePathCount} flagged path` : page?.security?.poweredBy ? "Header leak" : "Header hidden",
+    authentication: `${repo.authRoutes.length} auth route(s)`,
+    authorization: `${repo.adminRoutes.length} restricted route(s)`,
+    "input-validation": repo.hasPkg(["zod", "joi", "yup", "ajv", "express-validator", "valibot"]).join(", ") || "Unverified",
+    "api-security": `${apiInventory.length} API route(s)`,
+    database: repo.hasPkg(["mongodb", "mongoose", "pg", "mysql", "mysql2", "redis", "ioredis", "prisma", "@prisma/client"]).join(", ") || "No DB client",
+    encryption: sslInfo?.valid ? `${sslInfo.protocol || "TLS"} · ${sslInfo.daysRemaining ?? "?"}d` : sslInfo?.applicable === false ? "HTTP" : "Unverified",
+    configuration: repo.loaded ? `${repo.configFiles.length} config file(s)` : "Unverified",
+    monitoring: `${monitors?.length || 0} monitor(s)`,
+    "test-coverage": testReports.length ? `${testReports.reduce((a, r) => a + r.passed, 0)} passed` : `${repo.testFiles.length} test file(s)`,
+  };
+  for (const cat of categories) {
+    cat.highlight = highlights[cat.id] || cat.statusMeta.label;
+  }
 
   return {
     version: 1,
@@ -1361,6 +1466,8 @@ export function analyzeSecurityPosture({
           framework: repo.framework,
         }
       : null,
+    codeStructure,
+    timeline,
     stale: isSourceStale,
     analyzedAt: now,
     summary,
@@ -1474,6 +1581,7 @@ export function buildSecurityAiContext(report, focusCategoryId = null) {
           id: focus.id,
           title: focus.title,
           status: focus.status,
+          highlight: focus.highlight || "",
           evidenceCoverage: focus.metrics.evidenceCoverage,
           verifiedPassRate: focus.metrics.verifiedPassRate,
           checks: focus.checks.slice(0, 6).map((c) => ({
@@ -1481,7 +1589,9 @@ export function buildSecurityAiContext(report, focusCategoryId = null) {
             status: c.status,
             recorded: c.recorded,
             evidence: c.evidence[0] || "",
+            verificationSteps: c.verificationSteps || [],
           })),
+          verificationSteps: focus.verificationSteps || [],
         }
       : null,
     priorityChecks,
