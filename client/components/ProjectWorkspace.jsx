@@ -982,10 +982,6 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
               <div className="flatBar overviewActions">
                 <h1>Overview</h1>
                 <div className="row gap wrap">
-                  <button type="button" className="btn secondary small" onClick={() => setSection("security")}>
-                    <ShieldCheck size={15} />
-                    <span>Security</span>
-                  </button>
                   <button className="btn small" disabled={!!busy || !project.url} onClick={runFullAudit}
                     title={project.url ? undefined : "Attach a website URL first"}>
                     <Gauge size={16}/>{busy ? "Analyzing…" : "Run website analysis"}
