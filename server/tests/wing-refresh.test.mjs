@@ -32,3 +32,11 @@ test("observed www redirects stay scoped to the HTTPS host",()=>{
   for (const bad of ["http://www.example.org","https://www.example.org.evil.test","https://www.example.org:8443","https://user@www.example.org","https://www.example.org/?secret=x"])
     assert.equal(observedPage(root,bad),"");
 });
+
+test("compact capture labels filtered resources and retains depth",()=>{
+ const url="https://example.org/";
+ const result=browserSnapshot(url,{url,light:true,partial:true,elements:[{tag:"main",depth:3}]});
+ assert.equal(result.limited,true);
+ assert.equal(result.tags.main,1);
+ assert.equal(result.elements[0].depth,3);
+});

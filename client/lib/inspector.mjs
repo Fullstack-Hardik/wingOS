@@ -68,13 +68,14 @@ export function browserSnapshot(root, result) {
     for (const child of node.children || []) visit(child, depth + 1);
   }
   visit(result.dom?.tree, 0);
+  for (const el of result.elements || []) visit({tag:el.tag,attrs:{role:el.role},computed:{display:el.display}},el.depth);
   const data = readInspector(url, {
     path:new URL(url).pathname, rows:result.network || [], logs:result.console || [],
     elements, tags, limited:result.partial || result.dropped || result.dom?.truncated,
     load:result.performance?.loadEventMs, ttfb:result.performance?.ttfbMs
   });
   if (!data) throw Error("No browser data returned.");
-  return {...data, snapshot:true, image:result.preview?.dataUrl,
+  return {...data, snapshot:true, light:result.light, image:result.preview?.dataUrl,
     caches:result.cacheCount,
     network:data.network.map(row => ({...row,evidenceSource:"Browser CDP"}))};
 }

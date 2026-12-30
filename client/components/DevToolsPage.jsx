@@ -162,6 +162,7 @@ export default function DevToolsPage({project,code,onInspection,onSource}) {
         <button className="btn small secondary"><RefreshCw size={14}/> Inspect</button>
         <a href={url} target="_blank" rel="noreferrer" aria-label="Open page in new tab"><ExternalLink size={16}/></a>
       </form>
+      {live?.light&&<p className="dtAmber">Partial browser capture · images, media and fonts excluded to limit memory. Inspect again for public asset checks.</p>}
       {live?.image&&<details open><summary>Browser snapshot · {new Date(live.at).toLocaleTimeString()}</summary><img alt="Captured viewport" src={live.image} style={{maxWidth:"100%",maxHeight:"54vh",display:"block",margin:"auto"}}/></details>}
       {preview&&<><div className="dtLine"><button className="btn small secondary" aria-pressed={mobile} onClick={()=>size(!mobile)}><Smartphone size={14}/>{mobile?"Full width":"Mobile width"}</button>
         <small>{live?"Inspector connected":"Preview only · If embedding is blocked, open the page in a new tab."}</small></div>

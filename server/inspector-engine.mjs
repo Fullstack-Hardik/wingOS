@@ -49,11 +49,17 @@ function loadAxeSource() {
   }
 }
 
-async function launchInspectorBrowser() {
+async function launchInspectorBrowser(light) {
   const remoteWs = process.env.BROWSER_WS_ENDPOINT?.trim() || "";
   const { chromium } = await import("playwright");
   if (remoteWs) {
     return { browser: await chromium.connectOverCDP(remoteWs), mode: "remote-cdp" };
+  }
+  if (light) {
+    const browser=await chromium.launch({headless:true,timeout:10000,args:[
+      "--disable-dev-shm-usage","--disable-gpu","--renderer-process-limit=1","--js-flags=--max-old-space-size=72"
+    ]});
+    return {browser, mode:"headless-shell"};
   }
   const chromeCandidates = [
     chromium.executablePath(),
@@ -156,7 +162,10 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
   }
 
   try {
-    const launched = await launchInspectorBrowser();
+    const limit = process.constrainedMemory?.() || 0;
+    const light = options.devtools && !process.env.BROWSER_WS_ENDPOINT?.trim() &&
+      (limit ? limit <= 512*1024**2 : Boolean(process.env.RENDER));
+    const launched = await launchInspectorBrowser(light);
     browser = launched.browser;
     stage = "context";
     context = await browser.newContext({
@@ -168,6 +177,7 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
 
     // Block private/metadata IPs on sub-requests too (SSRF protection).
     await context.route("**/*", async (route) => {
+      if (light && ["media","image","font"].includes(route.request().resourceType())) return route.abort("blockedbyclient");
       const reqUrl = route.request().url();
       if (isUrlBlockedForSubrequest(reqUrl, local)) {
         return route.abort("blockedbyclient");
@@ -184,17 +194,19 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
     // Attach Chrome DevTools Protocol session for real timings, WS, JS/CSS coverage.
     stage = "protocol";
     const cdp = await context.newCDPSession(page);
-    await cdp.send("Network.enable");
+    await cdp.send("Network.enable",options.devtools ? {maxTotalBufferSize:1048576,maxResourceBufferSize:65536} : {});
     await cdp.send("Network.setCacheDisabled", { cacheDisabled: Boolean(options.disableCache) });
     const profiles = { fast4g: { offline:false, latency:60, downloadThroughput:500000, uploadThroughput:375000 }, slow4g:{offline:false,latency:150,downloadThroughput:200000,uploadThroughput:93750}, offline:{offline:true,latency:0,downloadThroughput:0,uploadThroughput:0} };
     if (profiles[options.throttle]) await cdp.send("Network.emulateNetworkConditions", profiles[options.throttle]);
     await cdp.send("Page.enable");
+    if (!options.devtools) {
     await cdp.send("DOM.enable").catch(() => {});
     await cdp.send("CSS.enable").catch(() => {});
     await cdp.send("Profiler.enable").catch(() => {});
     await cdp.send("Profiler.startPreciseCoverage", { callCount: false, detailed: false }).catch(() => {});
     await cdp.send("CSS.startRuleUsageTracking").catch(() => {});
 
+    }
     // Install real PerformanceObserver hooks before document scripts execute.
     await page.addInitScript(() => {
       window.__wingPerf = { lcp: null, cls: 0, fcp: null, longTasks: [], errors: [] };
@@ -255,6 +267,7 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
     };
 
     cdp.on("Network.requestWillBeSent", (ev) => {
+      if (light && ["Media","Image","Font"].includes(ev.type)) return;
       if (ev.redirectResponse) {
         const previous=networkMap.get(ev.requestId);
         if(previous){
@@ -437,6 +450,7 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
 
     page.on("console", async (msg) => {
       if (consoleEvents.length >= 250) return;
+      if (light && msg.text().includes("ERR_BLOCKED_BY_CLIENT")) return;
       const loc = msg.location() || {};
       const type = msg.type();
       const level =
@@ -523,6 +537,30 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
       if (image && image.length <= 500000) preview = { dataUrl: "data:image/jpeg;base64," + image.toString("base64"), width: viewport.width, height: viewport.height, capturedAt: Date.now() };
     }
     stage = "snapshot";
+    if (options.devtools) {
+      const data = await page.evaluate(() => {
+        const nav = performance.getEntriesByType("navigation")[0];
+        const nodes = document.querySelectorAll("*");
+        const elements = [];
+        for (let i=0;i<Math.min(nodes.length,200);i++) {
+          const el=nodes[i];
+          let depth=0;
+          for(let p=el.parentElement;p && depth<18;p=p.parentElement) depth++;
+          elements.push({tag:el.localName,role:el.getAttribute("role")?.slice(0,40),depth,display:getComputedStyle(el).display});
+        }
+        return {elements,truncated:nodes.length>200,performance:{
+          ttfbMs:nav?.responseStart || null,loadEventMs:nav?.loadEventEnd || null
+        }};
+      });
+      return {
+        ...data, url:safeUrl.href, finalUrl:page.url(), preview, observedAt:Date.now(),
+        partial:light || data.truncated, light,
+        network:snapshot().map(({url,method,status,failed,resourceType,durationMs,transferSize,startOffsetMs}) =>
+          ({url,method,status,failed,resourceType,durationMs,transferSize,startOffsetMs})),
+        console:consoleEvents.slice(-120).map(({level,kind,message,url,line})=>({level:level || kind,message,url,line})),
+        dropped:dropped || consoleEvents.length>120
+      };
+    }
     // Collect JS/CSS unused byte estimates from CDP coverage.
     const jsCoverage = await cdp.send("Profiler.takePreciseCoverage").catch(() => ({ result: [] }));
     const cssUsage = await cdp.send("CSS.stopRuleUsageTracking").catch(() => ({ ruleUsage: [] }));
@@ -761,7 +799,7 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
 
     // Run axe-core real accessibility checks inside the live DOM.
     let accessibility = { available: false, violations: [], passesCount: 0 };
-    const axeSource = options.devtools ? null : loadAxeSource();
+    const axeSource = loadAxeSource();
     if (axeSource) {
       try {
         await page.addScriptTag({ content: axeSource });
@@ -824,24 +862,6 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
 
     // Strip internal tsStart fields before returning
     const cleanNetwork = snapshot();
-    if (options.devtools) {
-      function outline(node) {
-        if (!node) return null;
-        return {tag:node.tag, attrs:{role:node.attrs?.role}, computed:{display:node.computed?.display},
-          children:(node.children || []).map(outline)};
-      }
-      return {
-        url:safeUrl.href, finalUrl:domAndPerf.finalUrl, preview, observedAt:Date.now(),
-        dom:{tree:outline(domAndPerf.domTree),truncated:domAndPerf.totalDomNodes>200},
-        network:cleanNetwork.slice(-321).map(({url,method,status,failed,resourceType,durationMs,transferSize,startOffsetMs}) =>
-          ({url,method,status,failed,resourceType,durationMs,transferSize,startOffsetMs})),
-        console:consoleEvents.slice(-120).map(({level,message,url,line})=>({level,message,url,line})),
-        dropped: dropped || cleanNetwork.length>321 || consoleEvents.length>120,
-        performance:{ttfbMs:domAndPerf.perf.ttfb,loadEventMs:domAndPerf.perf.loadEvent},
-        cacheCount:domAndPerf.cacheNames?.length
-      };
-    }
-
     return {
       mode: launched.mode,
       measurementType: "laboratory",
