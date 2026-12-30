@@ -99,7 +99,7 @@ export function chooseSourceCandidates(value, selectedSource, question = "") {
       if(found)add(found,1,15);
     }
   }
-  return [...uniq.values()].sort((a,b)=>b.rank-a.rank).slice(0,3);
+  return [...uniq.values()].sort((a,b)=>b.rank-a.rank).slice(0, value?.security ? 5 : 3);
 }
 
 // Preserve line numbers, omit lines containing likely secrets and credential-like strings.

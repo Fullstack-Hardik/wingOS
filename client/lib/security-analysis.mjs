@@ -125,10 +125,16 @@ function collectRepoSignals(code = {}, treeFiles = []) {
   const packages = Array.isArray(code?.packages) ? code.packages : [];
   const routes = Array.isArray(code?.routes) ? code.routes : [];
   const middleware = Array.isArray(code?.middleware) ? code.middleware : [];
+  const guards = Array.isArray(code?.guards) ? code.guards : [];
   const imports = Array.isArray(code?.imports) ? code.imports : [];
   const notes = Array.isArray(code?.notes) ? code.notes : [];
   const paths = (treeFiles.length ? treeFiles.map((f) => f?.path || f) : code?.paths || [])
     .filter((p) => typeof p === "string");
+
+  const guardsByFile = new Map();
+  for (const g of guards) {
+    if (g?.file) guardsByFile.set(g.file, g);
+  }
 
   const pkgByName = new Map();
   for (const p of packages) {
@@ -204,6 +210,8 @@ function collectRepoSignals(code = {}, treeFiles = []) {
     importedPkgs,
     routes,
     middleware,
+    guards,
+    guardsByFile,
     notes,
     paths,
     manifests,
@@ -866,6 +874,132 @@ export function analyzeSecurityPosture({
         }),
       );
     }
+
+    const globalMwStr = repo.middleware.map((m) => String(m?.name || "").toLowerCase()).join(" ");
+    const hasGlobalRateLimit = /ratelimit|limiter|throttle/i.test(globalMwStr);
+    const hasGlobalHelmet = /helmet/i.test(globalMwStr);
+    const hasGlobalAuth = /auth|session|passport|jwt/i.test(globalMwStr);
+    const cspOk = headerChecks.find((h) => h.id === "csp")?.pass;
+    const isHttpsOrigin = String(page?.url || project?.url || "").startsWith("https://");
+    const netList = Array.isArray(network) ? network : [];
+
+    const routeRows = [];
+    const seenRoute = new Set();
+    for (const r of repo.routes) {
+      const key = `${r.method || "ANY"} ${r.path || "/"}`;
+      if (seenRoute.has(key)) continue;
+      seenRoute.add(key);
+      const fg = repo.guardsByFile.get(r.file) || null;
+      const matchingNet = netList.filter((n) => {
+        try {
+          const u = new URL(n.url || n.path || "/", "https://local.invalid");
+          return (!n.method || r.method === "ANY" || n.method === r.method) && u.pathname === r.path;
+        } catch {
+          return false;
+        }
+      });
+      const lastNet = matchingNet.at(-1) || null;
+      const hasCorsErr = matchingNet.some((n) => n.corsError);
+      const has5xx = matchingNet.some((n) => n.status >= 500);
+      const authPresent = Boolean(fg?.auth || hasGlobalAuth);
+      const valPresent = Boolean(fg?.validation);
+      const rlPresent = Boolean(fg?.rateLimit || hasGlobalRateLimit);
+
+      const reasons = [];
+      if (isHttpsOrigin) reasons.push("HTTPS origin verified");
+      else if (project?.url) reasons.push("Plain HTTP target");
+      if (cspOk === true || hasGlobalHelmet) reasons.push("Security header protection observed");
+      else if (cspOk === false) reasons.push("CSP header missing on origin");
+      if (fg) {
+        if (authPresent) reasons.push("Static auth/session guard detected in file");
+        if (valPresent) reasons.push("Input schema validation detected in file");
+        if (rlPresent) reasons.push("Rate-limiting guard detected");
+        if (!authPresent && !valPresent) reasons.push("No auth or schema validation matched in handler file");
+      } else {
+        reasons.push("Handler-level guards not verified in static slice");
+      }
+      if (has5xx || hasCorsErr) reasons.push(has5xx ? "Observed 5xx response in captured traffic" : "CORS failure observed");
+      else if (lastNet?.status) reasons.push(`Observed HTTP ${lastNet.status}`);
+      reasons.push("Runtime auth/pentest not executed");
+
+      let posture = "Unverified";
+      if (has5xx || hasCorsErr || (project?.url && !isHttpsOrigin)) {
+        posture = "Needs review";
+      } else if (authPresent && valPresent && isHttpsOrigin) {
+        posture = "Guarded (static)";
+      } else if (lastNet?.status && lastNet.status < 500 && cspOk) {
+        posture = "Observed OK (static unverified)";
+      }
+
+      routeRows.push({
+        method: r.method || "ANY",
+        path: r.path || "/",
+        file: r.file || null,
+        line: r.line || null,
+        guards: fg,
+        observedCalls: matchingNet.length,
+        lastStatus: lastNet?.status || null,
+        posture,
+        why: reasons.join(" · "),
+      });
+    }
+
+    // If no repo routes are loaded, include real API requests observed via HTTP/DevTools/API Testing
+    if (!routeRows.length && netList.length) {
+      for (const n of netList) {
+        let p = "/";
+        try {
+          p = new URL(n.url || n.path || "/", "https://local.invalid").pathname;
+        } catch {
+          p = String(n.path || "/");
+        }
+        if (!/^\/api\/|json/i.test(p) && n.evidenceSource !== "API Testing") continue;
+        const key = `${n.method || "GET"} ${p}`;
+        if (seenRoute.has(key)) continue;
+        seenRoute.add(key);
+        const fail = Boolean(n.corsError || n.status >= 500 || !n.status);
+        routeRows.push({
+          method: n.method || "GET",
+          path: p,
+          file: null,
+          line: null,
+          guards: null,
+          observedCalls: 1,
+          lastStatus: n.status || null,
+          posture: fail ? "Needs review" : "Observed (runtime only)",
+          why: `${n.status ? `Observed HTTP ${n.status}` : "Unreadable/blocked response"} via ${n.evidenceSource || n.source || "network"} · source code not loaded`,
+        });
+      }
+    }
+
+    list.push(
+      makeCheck({
+        id: "api-endpoint-inventory",
+        category: "api-security",
+        title: `Discovered API routes (${routeRows.length})`,
+        status: routeRows.some((r) => r.posture === "Needs review")
+          ? "WARNING"
+          : routeRows.length
+            ? "INFORMATIONAL"
+            : "UNVERIFIED",
+        severity: routeRows.some((r) => r.posture === "Needs review") ? "medium" : null,
+        evidenceType: routeRows.length && !repo.routes.length ? "runtime" : "static-analysis",
+        evidence: routeRows.length
+          ? routeRows.slice(0, 5).map((r) => `${r.method} ${r.path} — ${r.posture} (${r.why})`)
+          : ["No API route declarations or API Testing captures recorded yet."],
+        expected: "Every API route verified for transport security, input validation, auth/authz, and rate limits.",
+        recorded: routeRows.length ? `${routeRows.length} endpoint(s) mapped` : "None indexed",
+        sourceReferences: routeRows.filter((r) => r.file).slice(0, 4).map((r) => safeRef(r.file, r.line, `${r.method} ${r.path}`)),
+        commitSha: currentCommit,
+        measuredAt: now,
+        recommendations: routeRows.length
+          ? ["Verify each endpoint enforces authentication, object ownership, and schema validation on the server."]
+          : ["Load repository source or capture endpoints in API Testing / DevTools to map route posture."],
+        verificationSteps: ["Run negative auth (unauthenticated/wrong user) and invalid-payload tests per route."],
+      }),
+    );
+
+    checksByCategory.set("api-endpoint-rows", routeRows.slice(0, 40));
     pushChecks("api-security", list);
   }
 
@@ -1194,6 +1328,22 @@ export function analyzeSecurityPosture({
   });
 
   const summary = computeSecurityMetrics(allChecks);
+  const apiInventory = checksByCategory.get("api-endpoint-rows") || [];
+  const pkgItems = repo.packages.slice(0, 40).map((p) => ({
+    name: redactText(p.name, 80),
+    version: redactText(p.version || "", 32),
+    file: redactText(p.file || "package.json", 120),
+    dev: Boolean(p.dev),
+    imported: repo.importedPkgs.has(String(p.name || "").toLowerCase()),
+  }));
+  const dependencyBreakdown = {
+    total: repo.packages.length,
+    runtime: repo.packages.filter((p) => !p.dev).length,
+    dev: repo.packages.filter((p) => p.dev).length,
+    imported: repo.packages.filter((p) => repo.importedPkgs.has(String(p.name || "").toLowerCase())).length,
+    lockfiles: repo.manifests.filter((m) => !m.endsWith("package.json")),
+    items: pkgItems,
+  };
 
   return {
     version: 1,
@@ -1216,6 +1366,8 @@ export function analyzeSecurityPosture({
     summary,
     categories,
     checks: allChecks,
+    apiInventory,
+    dependencyBreakdown,
     importedReports: importedReports.map((r) => ({
       kind: r.kind,
       label: r.label,
@@ -1333,6 +1485,14 @@ export function buildSecurityAiContext(report, focusCategoryId = null) {
         }
       : null,
     priorityChecks,
+    apiEndpoints: (report.apiInventory || []).slice(0, 14).map((e) => ({
+      method: e.method,
+      path: e.path,
+      file: e.file ? `${e.file}${e.line ? `:${e.line}` : ""}` : null,
+      posture: e.posture,
+      why: redactText(e.why, 160),
+      lastStatus: e.lastStatus,
+    })),
     unverifiedCategories: report.categories
       .filter((c) => ["UNVERIFIED", "NOT_TESTED"].includes(c.status))
       .map((c) => c.id),

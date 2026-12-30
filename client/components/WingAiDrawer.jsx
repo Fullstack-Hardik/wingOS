@@ -144,13 +144,14 @@ export default function WingAiDrawer({
 
   useEffect(() => {
     if (open && dialog.current && !dialog.current.open) { dialog.current.showModal(); animatePanel(false); }
-    if (open && section==="security" && !draft.trim()) setDraft("Review source controls, header evidence and TLS. Show what was measured, cite verified configuration locations and suggest defensive checks for unverified items.");
     if (open && details?.seoFocus && !draft.trim()) {
       const f = details.seoFocus;
       setDraft(`Review the current ${f.category} report. Prioritize failures and warnings by impact. Separate measurement errors and manual checks. Suggest minimal fixes with evidence and retest steps. Preserve passing checks.`);
     } else if (open && details?.securityFocus && !draft.trim()) {
       const s = details.securityFocus;
       setDraft(`Perform a defensive security review of "${s.title}" (${s.status}). Separate observed facts, inferences, and missing evidence. Cite only verified files/lines from this project, recommend compatible fixes, and list exact verification steps without breaking existing behavior.`);
+    } else if (open && section === "security" && !draft.trim()) {
+      setDraft("Analyze the scanned repository code, discovered API routes, HTTP headers, TLS health, and Security Analysis categories. Explain which APIs exist, how they are protected, why, and prioritize concrete defensive fixes without breaking passing checks.");
     }
     return () => controller.current?.abort();
   }, [open, details?.seoFocus, details?.securityFocus]);

@@ -13,6 +13,7 @@ import { SECURITY_DOC_REGISTRY, getDocsForCategory } from "../../client/lib/secu
 import { buildProjectKnowledge } from "../../client/lib/project-knowledge.mjs";
 import { boundedKnowledge } from "../ai-project-context.mjs";
 import { runSecurityAnalysisForOwner } from "../security-analysis.mjs";
+import { analyzeCode } from "../../client/lib/inspect.mjs";
 
 test("empty project produces all 12 categories with zero fake pass rates", () => {
   const report = analyzeSecurityPosture({ project: { id: "p1", name: "Empty" } });
@@ -170,4 +171,38 @@ test("backend runSecurityAnalysisForOwner isolates cache per owner and validates
   assert.equal(second.cached, true);
   assert.equal(otherOwner.cached, false);
   assert.throws(() => runSecurityAnalysisForOwner("owner-1", { sourceMode: "invalid-mode" }));
+});
+
+test("apiInventory maps real discovered routes, handler static guards, and honest explanations", () => {
+  const src = "import { z } from 'zod';\napp.post('/api/orders', requireAuth, (req, res) => { try { z.object({}).safeParse(req.body); } catch (e) {} });\n";
+  const parsed = analyzeCode("server/orders.js", src);
+  assert.equal(parsed.routes.length, 1);
+  assert.equal(parsed.guards.auth, true);
+  assert.equal(parsed.guards.validation, true);
+
+  const report = analyzeSecurityPosture({
+    project: { id: "p5", name: "API Test", url: "https://example.org" },
+    code: {
+      files: 1,
+      available: 1,
+      commit: "c".repeat(40),
+      routes: parsed.routes,
+      guards: [parsed.guards],
+      packages: [{ name: "zod", version: "3.24.0", dev: false }],
+      imports: [{ from: "server/orders.js", target: "zod" }],
+      middleware: [],
+      notes: [],
+    },
+    securityHeaders: {
+      score: 100,
+      checks: [{ id: "csp", label: "Content-Security-Policy", pass: true, detail: "default-src 'self'", severity: "high" }],
+    },
+    sourceMode: "github",
+  });
+
+  assert.equal(report.apiInventory.length, 1);
+  assert.equal(report.apiInventory[0].posture, "Guarded (static)");
+  assert.match(report.apiInventory[0].why, /auth\/session guard/i);
+  assert.match(report.apiInventory[0].why, /Runtime auth\/pentest not executed/i);
+  assert.equal(report.dependencyBreakdown.imported, 1);
 });

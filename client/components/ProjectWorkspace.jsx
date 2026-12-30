@@ -1542,7 +1542,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
               </div>
             </div>
           )}
-          {section !== "api-testing" && renderReview()}
+          {!["api-testing", "security"].includes(section) && renderReview()}
         </section>
       </div>
 

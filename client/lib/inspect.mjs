@@ -290,7 +290,18 @@ export function analyzeCode(file, source) {
       });
     }
   }
-  return { routes, notes, middleware };
+  const hasGuard = (re) => re.test(source);
+  const guards = routes.length
+    ? {
+        file: scrub(file),
+        auth: hasGuard(/\b(?:requireAuth|authenticate|authorize|getSession|verifyJwt|jwt\.verify|checkAuth|auth\.api|isAdmin)\b/),
+        validation: hasGuard(/\b(?:safeParse|parseAsync|zod|joi|yup|ajv|validationResult|validateRequest)\b/),
+        rateLimit: hasGuard(/\b(?:rateLimit|rateLimiter|limiter|TooManyRequests|allow\()\b/),
+        errorHandling: hasGuard(/\btry\s*\{/),
+        cors: hasGuard(/\b(?:cors|Access-Control-Allow-Origin)\b/),
+      }
+    : null;
+  return { routes, notes, middleware, guards };
 }
 
 export function matchRoute(r, row) {

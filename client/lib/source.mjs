@@ -5,7 +5,7 @@ async function summarize(list, load, total = list.length) {
   const result = {
     paths:list.map(item=>scrub(item.path)),
     routes: [],
-    notes: [], middleware: [],
+    notes: [], middleware: [], guards: [],
     packages: [],
     imports: [],
     files: 0,
@@ -52,6 +52,7 @@ async function summarize(list, load, total = list.length) {
       result.middleware.push(...part.middleware.slice(0,150-result.middleware.length));
       result.routes.push(...part.routes.slice(0, 300 - result.routes.length));
       result.notes.push(...part.notes.slice(0, 80 - result.notes.length));
+      if (part.guards && result.guards.length < 80) result.guards.push(part.guards);
       for (const m of text.matchAll(/(?:import|from|require)\s*\(?\s*['"]([^'"]+)['"]/g)) {
         if (result.imports.length < 240) {
           result.imports.push({ from: scrub(item.path), target: scrub(m[1]) });

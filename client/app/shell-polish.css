@@ -2363,3 +2363,304 @@ dialog.wingAiChatShell.wingAiDarker {
 @media (prefers-reduced-motion: reduce) {
   .saCard, .saDetailPanel { transition: none; animation: none; }
 }
+
+/* Feature-Bento spotlight glow + Security Graph + Bento Check/API/Dependency cards */
+.saSpotlightGrid > * {
+  position: relative;
+}
+.saSpotlightGrid > *::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(300px circle at var(--mx, -400px) var(--my, -400px), rgba(249, 115, 22, 0.14), transparent 65%);
+  transition: opacity 0.2s ease;
+}
+.saSpotlightGrid > *:hover::before {
+  opacity: 1;
+}
+
+.saVisualGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 12px;
+}
+.saChartWrap {
+  width: 100%;
+  min-height: 210px;
+}
+.saGraphLegend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  font-size: 10.5px;
+  color: var(--dim);
+}
+.saGraphLegend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.saGraphLegend i {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  display: inline-block;
+}
+.saGapCard {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border-radius: 14px;
+}
+.saGapCard h3 { margin: 0; font-size: 14.5px; }
+.saSpotList {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.saSpotRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bg) 68%, transparent);
+  text-align: left;
+  transition: border-color 0.15s ease;
+}
+.saSpotRow:hover { border-color: var(--copper); }
+.saSpotLeft {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+.saSpotLeft strong {
+  display: block;
+  font-size: 12px;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.saSpotLeft small {
+  display: block;
+  font-size: 10.5px;
+  color: var(--dim);
+}
+
+.saCheckGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.saCheckCard {
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  padding: 13px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.saCheckTop {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.saCheckTop strong {
+  display: block;
+  font-size: 13px;
+  color: var(--ink);
+}
+.saCheckTime {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  margin-top: 2px;
+}
+.saSpecPair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.saSpecBox {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 7px 9px;
+  background: color-mix(in srgb, var(--bg) 72%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.saSpecBox small {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--dim);
+}
+.saSpecBox span {
+  font-size: 11.5px;
+  color: var(--ink);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.saCheckFoot {
+  margin-top: auto;
+  padding-top: 6px;
+  border-top: 1px dashed var(--line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.saSourceChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bg) 80%, transparent);
+  font-size: 11px;
+  color: var(--ink);
+}
+.saSourceChip:hover { border-color: var(--copper); color: var(--copper); }
+
+.saSubBento {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 13px 14px;
+  background: color-mix(in srgb, var(--tile) 76%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.saSubBento h5 { margin: 0; font-size: 13px; font-weight: 600; color: var(--ink); }
+.saPkgVisBar {
+  display: flex;
+  height: 7px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--line);
+}
+.saPkgSegImported { background: #34d399; display: block; height: 100%; }
+.saPkgSegDeclared { background: #60a5fa; opacity: 0.55; display: block; height: 100%; }
+.saPkgChipWrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.saPkgChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bg) 74%, transparent);
+  font-size: 11.5px;
+}
+.saPkgChip.is-imported {
+  border-color: color-mix(in srgb, #34d399 42%, var(--line));
+}
+.saPkgChip em {
+  font-style: normal;
+  font-size: 10px;
+  color: var(--dim);
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--line) 45%, transparent);
+}
+.saPkgChip small { font-size: 10.5px; color: var(--dim); }
+
+.saApiGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.saApiRow {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: color-mix(in srgb, var(--bg) 74%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.saApiTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.saMethodPill {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--copper) 16%, transparent);
+  color: var(--copper);
+}
+.saApiPath {
+  font-size: 12px;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.saPosturePill {
+  font-size: 10.5px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+  border: 1px solid var(--line);
+}
+.saPosturePill.is-good { color: #34d399; border-color: rgba(52, 211, 153, 0.35); }
+.saPosturePill.is-warn { color: #fb923c; border-color: rgba(251, 146, 60, 0.4); }
+.saPosturePill.is-muted { color: var(--dim); }
+.saApiWhy {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--dim);
+}
+.saApiFoot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.saGuardPills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 10px;
+  color: var(--dim);
+}
+.saGuardPills span {
+  padding: 1px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+}
+.saGuardPills span.is-on {
+  color: #34d399;
+  border-color: rgba(52, 211, 153, 0.32);
+}
+
+@media (max-width: 980px) {
+  .saVisualGrid, .saCheckGrid, .saApiGrid { grid-template-columns: 1fr; }
+}
+@media (max-width: 600px) {
+  .saSpecPair { grid-template-columns: 1fr; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .saSpotlightGrid > *::before { display: none; }
+}
