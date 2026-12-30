@@ -1,5 +1,4 @@
 "use client";
-import { controlInventory } from "../lib/control-inventory.mjs";
 import QuickReview from "./QuickReview";
 import { buildProjectKnowledge, sameProjectOrigin } from "../lib/project-knowledge.mjs";
 import {scopeFor} from "./ProjectActivity";
@@ -943,9 +942,6 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
                 </button>
               </div>
               <AuditMetrics page={page} seo={seo} ssl={sslInfo} deep={deep} lhAudit={lhAudit} monitors={monitors} checkStates={checkStates} stats={overviewStats} onSelect={setSection}/>
-              <button className="btn secondary" onClick={()=>setSection("security")}>
-                <ShieldCheck size={15}/> Security · {audits.security ? audits.security.score+"% header score" : "Headers unmeasured"} · {controls.middleware} middleware registrations · {controls.routes} indexed routes
-              </button>
               {devNetwork.length > 0 && <div className="twoColCharts">
                 <ChartCard
                   title={
@@ -1318,20 +1314,6 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
                   }}
                 />
 
-                <section className="auditPanel flow">
-                  <h3>Source controls · {controls.files} files indexed {controls.partial && "· partial"} {controls.revision && "· "+controls.revision}</h3>
-                  <p>{controls.routes} routes · {controls.middleware} middleware registrations. Static matches show declarations only. Access tests and credential exposure remain unverified.</p>
-                  <div className="wingControlGrid">
-                    {controls.factors.map(f=><article key={f.name}>
-                      <strong>{f.name}</strong>
-                      <span>{f.declared.length ? "Declared · "+f.declared.join(", ") : "No matching package in indexed files"}</span>
-                      {f.registrations.map((m,i)=><button key={i} className="textLink" onClick={()=>openFileInEditor(m.file,m.line)}>{m.name} · {m.file}:{m.line}</button>)}
-                      <small>{f.check}</small>
-                      <a href={f.reference} target="_blank" rel="noreferrer">{f.name==="HTTP policy"?"Express":"OWASP"} guide ↗</a>
-                    </article>)}
-                  </div>
-                  <button className="btn small secondary" onClick={()=>{setAiDetails({});setWingAiOpen(true)}}>Review controls with Wing AI</button>
-                </section>
                 <section className="auditPanel flow">
                   <div className="auditPanelHead">
                     <div>
