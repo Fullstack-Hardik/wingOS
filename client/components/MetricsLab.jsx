@@ -16,6 +16,9 @@ import {
   CheckCircle2,
   AlertCircle,
   ExternalLink,
+  Sparkles,
+  AlertTriangle,
+  Info,
 } from "lucide-react";
 import { BarChart, Bar, XAxis, YAxis, ResponsiveContainer, Tooltip } from "recharts";
 import { Button } from "./ui/button";
@@ -137,89 +140,204 @@ function Distribution({ category }) {
   );
 }
 
-function Findings({ category }) {
-  const [filter, setFilter] = useState("all");
+function Findings({ category, onAskAi = null }) {
+  const allRows = category.audits || [];
+  const countOf = (st) =>
+    st === "failed"
+      ? allRows.filter((r) => r.status === "failed" || r.status === "error").length
+      : allRows.filter((r) => r.status === st).length;
+
+  const failedCount = countOf("failed");
+  const warningCount = countOf("warning");
+  const passedCount = countOf("passed");
+  const infoCount = countOf("info") + countOf("manual");
+  const totalCount = Math.max(1, allRows.length);
+  const passPct = Math.round((passedCount / totalCount) * 100);
+
+  const initialTab = failedCount > 0 ? "failed" : warningCount > 0 ? "warning" : passedCount > 0 ? "passed" : "all";
+  const [filter, setFilter] = useState(initialTab);
   const [query, setQuery] = useState("");
+  const [expandedId, setExpandedId] = useState(null);
+
   const order = ["error", "failed", "warning", "manual", "info", "passed"];
-  const rows = (category.audits || [])
-    .filter(
-      (row) =>
-        (filter === "all" || row.status === filter) &&
-        [row.id, row.title, row.description].join(" ").toLowerCase().includes(query.trim().toLowerCase()),
-    )
+  const rows = allRows
+    .filter((row) => {
+      const matchTab =
+        filter === "all"
+          ? true
+          : filter === "failed"
+            ? row.status === "failed" || row.status === "error"
+            : filter === "info"
+              ? row.status === "info" || row.status === "manual"
+              : row.status === filter;
+      const matchQ = [row.id, row.title, row.description]
+        .join(" ")
+        .toLowerCase()
+        .includes(query.trim().toLowerCase());
+      return matchTab && matchQ;
+    })
     .sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status));
+
+  const tabs = [
+    { id: "failed", label: "Failed", count: failedCount, pct: Math.round((failedCount / totalCount) * 100), tone: "bad", Icon: AlertCircle },
+    { id: "warning", label: "Warnings", count: warningCount, pct: Math.round((warningCount / totalCount) * 100), tone: "warn", Icon: AlertTriangle },
+    { id: "passed", label: "Passed", count: passedCount, pct: passPct, tone: "ok", Icon: CheckCircle2 },
+    { id: "info", label: "Info", count: infoCount, pct: Math.round((infoCount / totalCount) * 100), tone: "info", Icon: Info },
+    { id: "all", label: "All Checks", count: allRows.length, pct: 100, tone: "neutral", Icon: Gauge },
+  ];
+
+  const topIssueTitles = allRows
+    .filter((r) => r.status === "failed" || r.status === "error" || r.status === "warning")
+    .slice(0, 3)
+    .map((r) => r.title)
+    .join(", ");
+
   return (
-    <section className="auditPanel flow">
+    <section className="auditPanel mlWorkbenchWrap">
       <div className="auditPanelHead wrap gap">
         <div>
-          <h3>{category.label} · {rows.length} checks</h3>
-          <p>Real Lighthouse audit rules filtered by status or keyword.</p>
+          <h3>{category.label} · {allRows.length} checks</h3>
+          <p>Compact master-detail view — select a category on the left to inspect dynamically on the right.</p>
         </div>
-        <div className="row gap wrap">
-          <input
-            type="search"
-            placeholder="Search checks…"
-            aria-label="Search checks"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            style={{ width: 185, fontSize: 12 }}
-          />
-          <select aria-label="Filter checks" value={filter} onChange={(e) => setFilter(e.target.value)} style={{ width: 140, fontSize: 12 }}>
-            <option value="all">All results</option>
-            {order.map((status) => (
-              <option key={status}>{status}</option>
-            ))}
-          </select>
+        <input
+          type="search"
+          placeholder="Search checks…"
+          aria-label="Search checks"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          className="mlSearchInput"
+        />
+      </div>
+
+      <Distribution category={category} />
+
+      <div className="mlMasterDetail">
+        {/* Left column: Categories + % visual bars */}
+        <aside className="mlCatCol" aria-label="Audit status categories">
+          {tabs.map(({ id, label, count, pct, tone, Icon }) => {
+            const activeTab = filter === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={activeTab}
+                className={`mlCatBtn tone-${tone} ${activeTab ? "is-active" : ""}`}
+                onClick={() => {
+                  setFilter(id);
+                  setExpandedId(null);
+                }}
+              >
+                <div className="mlCatTop">
+                  <span className="mlCatLabel">
+                    <Icon size={14} />
+                    {label}
+                  </span>
+                  <span className="mlCatCount">{count}</span>
+                </div>
+                <div className="mlCatBarTrack">
+                  <div className="mlCatBarFill" style={{ width: `${pct}%` }} />
+                </div>
+                <small className="mlCatPct">{pct}% of checks</small>
+              </button>
+            );
+          })}
+        </aside>
+
+        {/* Right column: Clean Apple-iOS-style cards (no left border accent stripes!) */}
+        <div className="mlDetailCol wingAiNoScroll">
+          {!rows.length ? (
+            <p className="auditEmpty">No checks match this filter.</p>
+          ) : (
+            rows.map((row) => {
+              const sev =
+                row.status === "error" || row.status === "failed"
+                  ? "high"
+                  : row.status === "warning"
+                    ? "medium"
+                    : row.status === "passed"
+                      ? "passed"
+                      : "low";
+              const hasDetail = Boolean(row.description || row.items?.length);
+              const isOpen = expandedId === row.id || rows.length <= 3;
+              return (
+                <article key={row.id} className={`mlIosCard tone-${sev}`}>
+                  <button
+                    type="button"
+                    className="mlIosHead"
+                    aria-expanded={isOpen}
+                    onClick={() => hasDetail && setExpandedId(expandedId === row.id ? null : row.id)}
+                  >
+                    <div className="mlIosTitleRow">
+                      <span className={`mlStatusChip tone-${sev}`}>{row.status}</span>
+                      <strong>{row.title}</strong>
+                    </div>
+                    <div className="mlIosRight">
+                      {row.displayValue && <span className="mlIosMetric">{row.displayValue}</span>}
+                      {row.docUrl && (
+                        <a
+                          href={row.docUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="mlDocLink"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          Docs <ExternalLink size={11} />
+                        </a>
+                      )}
+                    </div>
+                  </button>
+
+                  {isOpen && hasDetail && (
+                    <div className="mlIosBody">
+                      {row.description && <p className="mlIosDesc">{row.description}</p>}
+                      {row.itemCount > 0 && (
+                        <small className="mlSampleMeta">
+                          {row.itemCount} item(s) reported · showing {row.items?.length || 0} sample(s)
+                        </small>
+                      )}
+                      {row.items?.length > 0 && (
+                        <div className="mlSampleGrid">
+                          {row.items.map((item, i) => (
+                            <div className="mlSampleCard" key={`${row.id}-s-${i}`}>
+                              {Object.entries(item).map(([key, value]) => (
+                                <div key={key} className="mlSampleField">
+                                  <span className="mlSampleKey">{key.replace(/([A-Z])/g, " $1")}</span>
+                                  <span className="mlSampleVal">{String(value)}</span>
+                                </div>
+                              ))}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </article>
+              );
+            })
+          )}
         </div>
       </div>
-      <Distribution category={category} />
-      {!rows.length && <p className="auditEmpty">No checks match this filter.</p>}
-      <div className="findingCardList">
-        {rows.map((row) => {
-          const sev =
-            row.status === "error" || row.status === "failed"
-              ? "high"
-              : row.status === "warning"
-                ? "medium"
-                : row.status === "passed"
-                  ? "passed"
-                  : "low";
-          return (
-            <article key={row.id} className={`findingCard sev-${sev}`}>
-              <div className="findingCardHead">
-                <div className="row gap wrap">
-                  <span className={"sevTag " + sev}>{row.status}</span>
-                  <strong>{row.title}</strong>
-                  {row.displayValue && <span className="mono dim" style={{ fontSize: 11.5 }}>{row.displayValue}</span>}
-                </div>
-                {row.docUrl && (
-                  <a href={row.docUrl} target="_blank" rel="noreferrer" className="textLink mono" style={{ fontSize: 11 }}>
-                    Guidance <ExternalLink size={11} />
-                  </a>
-                )}
-              </div>
-              {row.description && <p className="findingDesc">{row.description}</p>}
-              {row.itemCount > 0 && (
-                <small className="mono dim">
-                  {row.itemCount} item(s) reported · showing {row.items?.length || 0} sample(s)
-                </small>
-              )}
-              {row.items?.length > 0 && (
-                <div className="mlSamples">
-                  {row.items.map((item, i) => (
-                    <div className="mlSampleRow mono" key={i}>
-                      {Object.entries(item).map(([key, value]) => (
-                        <span key={key}>
-                          <small>{key.replace(/([A-Z])/g, " $1")}:</small> {value}
-                        </span>
-                      ))}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </article>
-          );
-        })}
+
+      {/* Smart Conclusion + Direct Wing AI Handoff */}
+      <div className="mlConclusionBar">
+        <div className="mlConclusionCopy">
+          <strong>
+            {passPct}% passed ({passedCount}/{allRows.length})
+            {failedCount > 0 ? ` · ${failedCount} failing` : " · Zero failures"}
+            {warningCount > 0 ? ` · ${warningCount} warnings` : ""}
+          </strong>
+          <p>
+            {failedCount > 0 || warningCount > 0
+              ? `Focus first on: ${topIssueTitles}. Fixing failed items yields the largest speed and ranking gain.`
+              : `All measured ${category.label} checks passed cleanly. Keep monitoring as content changes.`}
+          </p>
+        </div>
+        {onAskAi && (
+          <button type="button" className="wingAiGenPromptBtn mlAskAiBtn" onClick={onAskAi}>
+            <Sparkles size={13} />
+            <span>Ask Wing AI to fix</span>
+          </button>
+        )}
       </div>
     </section>
   );
@@ -270,7 +388,7 @@ function BrowserFiles({ activity }) {
   );
 }
 
-export default function MetricsLab({ audit, device, setDevice, disabled, busy, runAnalysis, page, seo, security, ssl }) {
+export default function MetricsLab({ audit, device, setDevice, disabled, busy, runAnalysis, page, seo, security, ssl, onAskAi = null }) {
   const [active, setActive] = useState("performance");
   const [localRun, setLocalRun] = useState(null);
   const local = !!audit?.localReport && localRun === audit.fetchedAt;
@@ -424,7 +542,7 @@ export default function MetricsLab({ audit, device, setDevice, disabled, busy, r
             </div>
             {timings.length > 0 && (
               <div data-slot="chart" style={{ minWidth: 0, height: 245 }}>
-                <ResponsiveContainer width="100%" height="100%">
+                <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={180}>
                   <BarChart data={timings} layout="vertical" margin={{ right: 24 }}>
                     <XAxis type="number" unit=" ms" fontSize={11} />
                     <YAxis type="category" dataKey="name" width={82} fontSize={12} />
@@ -438,7 +556,7 @@ export default function MetricsLab({ audit, device, setDevice, disabled, busy, r
         </section>
       )}
 
-      {category && <Findings key={active + local + lab.fetchedAt} category={category} />}
+      {category && <Findings key={active + local + lab.fetchedAt} category={category} onAskAi={onAskAi} />}
 
       {page && (
         <div className="tbCard tint-blue" style={{ padding: "14px 18px", flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
@@ -509,14 +627,25 @@ export default function MetricsLab({ audit, device, setDevice, disabled, busy, r
                         const isBool = typeof v === "boolean";
                         const ok = Boolean(v);
                         const label = isBool ? (ok ? "Present" : "Missing") : String(v || "Missing");
+                        const isImg = /image$/i.test(k) && /^https?:\/\//i.test(String(v || ""));
                         return (
                           <div key={k} className="socialTagRow">
                             <span className="socialTagKey">{k}</span>
-                            <br />
                             <span className={`socialTagVal ${ok ? "is-ok" : "is-miss"}`}>
                               <span className="socialDot" aria-hidden="true" />
                               {label}
                             </span>
+                            {isImg && (
+                              <img
+                                src={String(v)}
+                                alt={`${name} preview`}
+                                className="socialImgPreview"
+                                loading="lazy"
+                                onError={(e) => {
+                                  e.currentTarget.style.display = "none";
+                                }}
+                              />
+                            )}
                           </div>
                         );
                       })}

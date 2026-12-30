@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { Brand, Backdrop } from "../components/Brand";
 import GithubCommitPill from "../components/GithubCommitPill";
+import HeroSolarChart from "../components/HeroSolarChart";
 import { useTheme } from "../components/ThemeProvider";
 import { Spotlight } from "../components/Spotlight";
 import {
@@ -166,6 +167,7 @@ export default function HomePage() {
             </a>
           )}
         </div>
+        <HeroSolarChart />
       </section>
 
       <section className="auditCapabilities" aria-label="Platform capabilities">

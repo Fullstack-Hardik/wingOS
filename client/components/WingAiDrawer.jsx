@@ -12,6 +12,7 @@ import {
   Sparkles,
   ChevronDown,
   ShieldCheck,
+  Wand2,
 } from "lucide-react";
 import { AgentWorkflow, AiSpeedToggle, Markdown, PixelDotsLoader } from "./ui/ai-agent-response";
 import { api } from "../lib/api.mjs";
@@ -85,12 +86,14 @@ export default function WingAiDrawer({
   repoCode,
   linked,
   onOpenSource,
+  onOpenCodeInEditor,
 }) {
   const [threads, setThreads] = useState(() => restore(scope, section));
   const [threadId, setThreadId] = useState(() => threads[0]?.id);
   const [draft, setDraft] = useState("");
   const [speedMode, setSpeedMode] = useState("fast");
   const [copiedIdx, setCopiedIdx] = useState(-1);
+  const [promptBusyIdx, setPromptBusyIdx] = useState(-1);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [contextOpen, setContextOpen] = useState(false);
   const [includeSource, setIncludeSource] = useState(false);
@@ -122,14 +125,17 @@ export default function WingAiDrawer({
     return () => controller.current?.abort();
   }, [open]);
 
-  // Auto-scroll smoothly to the newest message / streaming state
-  useEffect(() => {
+  const scrollToBottom = () => {
     const el = threadRef.current;
     if (!el) return;
-    requestAnimationFrame(() => {
-      el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-    });
-  }, [messages.length, pending, threadId, open]);
+    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+  };
+
+  // Auto-scroll smoothly to the newest message / streaming state
+  useEffect(() => {
+    const raf = requestAnimationFrame(scrollToBottom);
+    return () => cancelAnimationFrame(raf);
+  }, [messages.length, pending, promptBusyIdx, threadId, open]);
 
   function selectFinding(f) {
     setSelectedFinding(f.id);
@@ -208,6 +214,8 @@ export default function WingAiDrawer({
         trace: result.trace || [],
         durationMs: result.durationMs || 0,
         speedMode: result.speedMode || speedMode,
+        latestCommit: result.latestCommit || null,
+        maxTokensUsed: result.maxTokensUsed || 0,
         at: Date.now(),
         revision,
         model: result.model,
@@ -232,6 +240,58 @@ export default function WingAiDrawer({
     } finally {
       controller.current = null;
       if (!request.signal.aborted) setPending(false);
+    }
+  }
+
+  async function generatePromptFor(msg, idx) {
+    if (pending || promptBusyIdx >= 0 || !active) return;
+    setPromptBusyIdx(idx);
+    setError("");
+    try {
+      const result = await api("ai/repair", {
+        mode: "generate-prompt",
+        speedMode: speedMode === "fast" ? "balanced" : speedMode,
+        category: section === "api-testing" ? "API" : label || "Project",
+        title: `Prompt for: ${String(msg.question || "").slice(0, 60)}`,
+        prompt: [
+          `User goal: ${msg.question}`,
+          `Prior analysis summary: ${String(msg.answer || "").slice(0, 1200)}`,
+          "First check the latest commit and verified source excerpts, then analyze this page and cross-check all other project pages before crafting a complete, ready-to-paste engineering prompt with exact logical code changes and a verification checklist.",
+        ].join("\n\n"),
+        project: { name: project.name, envType: project.envType },
+        projectId: project.localOnly ? undefined : project.id,
+        projectKnowledge: { ...knowledge, api: section === "api-testing" ? details : undefined },
+        includeSource: includeSource && canReadSource,
+        repoRevision: canReadSource ? repoCode.commit : undefined,
+        evidence: JSON.stringify({
+          activePage: label || section,
+          latestCommit: msg.latestCommit || null,
+        }),
+      });
+      if (!result.output) throw Error("Could not generate prompt.");
+      save(
+        threads.map((t) =>
+          t.id === active.id
+            ? {
+                ...t,
+                messages: t.messages.map((item, mi) =>
+                  mi === idx
+                    ? {
+                        ...item,
+                        generatedPrompt: result.output,
+                        generatedPromptModel: result.model,
+                        generatedPromptMs: result.durationMs,
+                      }
+                    : item,
+                ),
+              }
+            : t,
+        ),
+      );
+    } catch (err) {
+      setError(err.message || "Prompt generation failed.");
+    } finally {
+      setPromptBusyIdx(-1);
     }
   }
 
@@ -278,7 +338,6 @@ export default function WingAiDrawer({
           </div>
         </div>
         <div className="wingAiHeadActions">
-          <AiSpeedToggle value={speedMode} onChange={setSpeedMode} disabled={pending} />
           <button
             type="button"
             className="wingAiIconBtn"
@@ -427,10 +486,12 @@ export default function WingAiDrawer({
                 <AgentWorkflow
                   phases={[{ trace: m.trace, message: m.answer }]}
                   stream={i === messages.length - 1 && !pending}
+                  onOpenInEditor={onOpenCodeInEditor}
+                  onProgress={scrollToBottom}
                   defaultExpanded={false}
                 />
               ) : (
-                <Markdown text={m.answer} />
+                <Markdown text={m.answer} onOpenInEditor={onOpenCodeInEditor} />
               )}
               {!!m.sourceReads?.length && (
                 <div className="wingAiSources">
@@ -449,20 +510,55 @@ export default function WingAiDrawer({
               )}
               <div className="wingAiMsgMeta">
                 <span>
+                  {m.latestCommit?.shortSha ? `${m.latestCommit.shortSha} · ` : ""}
                   {m.model || "Wing AI"}
                   {m.durationMs ? ` · ${m.durationMs}ms` : ""}
+                  {m.maxTokensUsed ? ` · ${m.maxTokensUsed}t` : ""}
                   {m.at ? ` · ${fmtTime(m.at)}` : ""}
                 </span>
-                <button
-                  type="button"
-                  className="wingAiCopyBtn"
-                  aria-label="Copy answer"
-                  onClick={() => copy(m.answer, i)}
-                >
-                  {copiedIdx === i ? <Check size={11} /> : <Copy size={11} />}
-                  {copiedIdx === i ? "Copied" : "Copy"}
-                </button>
+                <div className="wingAiMetaBtns">
+                  <button
+                    type="button"
+                    className="wingAiGenPromptBtn"
+                    disabled={pending || promptBusyIdx >= 0}
+                    onClick={() => generatePromptFor(m, i)}
+                    title="Generate a detailed, ready-to-paste coding prompt based on latest commit, code & all page evidence"
+                  >
+                    {promptBusyIdx === i ? <PixelDotsLoader /> : <Wand2 size={11} />}
+                    <span>{m.generatedPrompt ? "Regenerate Prompt" : "Generate Prompt"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="wingAiCopyBtn"
+                    aria-label="Copy answer"
+                    onClick={() => copy(m.answer, i)}
+                  >
+                    {copiedIdx === i ? <Check size={11} /> : <Copy size={11} />}
+                    {copiedIdx === i ? "Copied" : "Copy"}
+                  </button>
+                </div>
               </div>
+              {m.generatedPrompt && (
+                <div className="wingAiPromptCard">
+                  <div className="wingAiPromptCardHead">
+                    <span>
+                      <Wand2 size={11} /> Engineered Prompt
+                      {m.generatedPromptMs ? ` · ${m.generatedPromptMs}ms` : ""}
+                    </span>
+                    <button
+                      type="button"
+                      className="wingAiCopyBtn"
+                      onClick={() => copy(m.generatedPrompt, 1000 + i)}
+                    >
+                      {copiedIdx === 1000 + i ? <Check size={11} /> : <Copy size={11} />}
+                      {copiedIdx === 1000 + i ? "Copied" : "Copy Prompt"}
+                    </button>
+                  </div>
+                  <div className="wingAiPromptCardBody wingAiNoScroll">
+                    <Markdown text={m.generatedPrompt} onOpenInEditor={onOpenCodeInEditor} />
+                  </div>
+                </div>
+              )}
             </div>
           </article>
         ))}
@@ -501,22 +597,25 @@ export default function WingAiDrawer({
             }}
           />
           <div className="wingAiComposerFoot">
-            <label className="wingAiSourceCheck">
-              <input
-                type="checkbox"
-                checked={includeSource && canReadSource}
-                disabled={!canReadSource || pending}
-                onChange={(e) => setIncludeSource(e.target.checked)}
-              />
-              <span>Include source</span>
-            </label>
+            <div className="wingAiComposerLeft">
+              <AiSpeedToggle value={speedMode} onChange={setSpeedMode} disabled={pending} />
+              <label className="wingAiSourceCheck" title="Read up to 3 relevant repository excerpts">
+                <input
+                  type="checkbox"
+                  checked={includeSource && canReadSource}
+                  disabled={!canReadSource || pending}
+                  onChange={(e) => setIncludeSource(e.target.checked)}
+                />
+                <span>Code</span>
+              </label>
+            </div>
             <button
               type="submit"
               className="wingAiSendBtn"
               disabled={pending || !draft.trim()}
               aria-label="Send message"
             >
-              <Send size={13} /> Send
+              <Send size={12} /> Send
             </button>
           </div>
         </div>

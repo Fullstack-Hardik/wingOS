@@ -555,16 +555,20 @@ const server = createServer(async (req, res) => {
         const evidence = String(body?.evidence || "").slice(0, 2000);
         const targetRef = scrub(body?.target || "").slice(0, 300);
         const isShortQa = body?.mode === "short-qa";
+        const isPromptEngineer = body?.mode === "generate-prompt";
         const speedMode = ["fast", "balanced", "deep"].includes(body?.speedMode)
           ? body.speedMode
           : isShortQa
             ? "fast"
-            : "balanced";
-        const modeModelMap = {
-          fast: "openai/gpt-oss-20b",
-          balanced: process.env.GROQ_WRITER_MODEL?.trim() || "qwen/qwen3.8-27b",
-          deep: process.env.GROQ_PLANNER_MODEL?.trim() || "openai/gpt-oss-120b",
+            : isPromptEngineer
+              ? "deep"
+              : "balanced";
+        const modeConfigMap = {
+          fast: { model: "openai/gpt-oss-20b", maxTokens: 520 },
+          balanced: { model: process.env.GROQ_WRITER_MODEL?.trim() || "qwen/qwen3.8-27b", maxTokens: 1050 },
+          deep: { model: process.env.GROQ_PLANNER_MODEL?.trim() || "openai/gpt-oss-120b", maxTokens: 1850 },
         };
+        const chosenCfg = modeConfigMap[speedMode];
         const sourceContext = body?.mode === "project-chat" ? [] : Array.isArray(body?.sourceContext) ? body.sourceContext.slice(0, 10) : [];
         if (body?.mode !== "project-chat" && body?.activeFile?.path && body?.activeFile?.content) {
           sourceContext.unshift({
@@ -584,36 +588,54 @@ const server = createServer(async (req, res) => {
         if (cached && Date.now() - cached.generatedAt < 300000) return sendJson(res, { ...cached, cached: true });
         const knowledge = boundedKnowledge(body?.projectKnowledge);
         let sourceReads = [];
+        let latestCommit = null;
         if (knowledge) sourceContext.unshift({ type: "current-project-evidence", summary: knowledge });
-        if (body?.includeSource === true && /^[a-f0-9-]{36}$/.test(String(body?.projectId || "")) && /^[a-f0-9]{40}$/i.test(String(body?.repoRevision || ""))) {
-          // Resolve the owned project, never trust a caller-supplied repository slug.
-          const owned = await db.projects.get(owner, body.projectId);
+
+        // Fetch latest commit for the owned project's repo (zero hallucination: real git metadata!)
+        if (/^[a-f0-9-]{36}$/.test(String(body?.projectId || ""))) {
+          const owned = await db.projects.get(owner, body.projectId).catch(() => null);
           if (owned?.repo) {
-            const revision = body.repoRevision;
             const token = await githubToken();
-            const candidates = chooseSourceCandidates(body.projectKnowledge, body.selectedSource, promptText);
-            const files = await Promise.allSettled(candidates.map(async candidate => {
-              const file = await fetchGitHubFileContent(owned.repo, candidate.file, revision, token);
-              return sourceExcerpt(file, candidate.line);
-            }));
-            sourceReads = files.flatMap(result => result.status === "fulfilled" && result.value ? [result.value] : []);
-            sourceContext.splice(knowledge ? 1 : 0, 0, ...sourceReads.map(file => ({type:"verified-repository-excerpt", ...file})));
+            latestCommit = await getLatestCommit(owned.repo, token).catch(() => null);
+            if (latestCommit?.sha) {
+              sourceContext.unshift({
+                type: "latest-commit",
+                repo: latestCommit.repo,
+                shortSha: latestCommit.shortSha,
+                message: latestCommit.message,
+                author: latestCommit.author,
+                date: latestCommit.date,
+              });
+            }
+            if (body?.includeSource === true && /^[a-f0-9]{40}$/i.test(String(body?.repoRevision || ""))) {
+              const revision = body.repoRevision;
+              const candidates = chooseSourceCandidates(body.projectKnowledge, body.selectedSource, promptText);
+              const files = await Promise.allSettled(candidates.map(async candidate => {
+                const file = await fetchGitHubFileContent(owned.repo, candidate.file, revision, token);
+                return sourceExcerpt(file, candidate.line);
+              }));
+              sourceReads = files.flatMap(result => result.status === "fulfilled" && result.value ? [result.value] : []);
+              sourceContext.splice(latestCommit?.sha ? 1 : 0, 0, ...sourceReads.map(file => ({type:"verified-repository-excerpt", ...file})));
+            }
           }
         }
+
         const reqT0 = performance.now();
         const workspaceReview = body?.mode === "workspace-review" || body?.mode === "project-chat";
-        const runPlanner = speedMode === "deep" && !isShortQa;
+        const runPlanner = speedMode === "deep" && !isShortQa && !isPromptEngineer;
         const internalPlan = !runPlanner
           ? workspaceReview
-            ? { plan: "Review current checkpoints. Separate missing evidence from failures.", model: "", durationMs: 0 }
+            ? { plan: "1) Check latest commit & verified code first. 2) Review active page evidence. 3) Cross-check other pages (HTTP/SEO/Security/DevTools/Monitoring).", model: "", durationMs: 0 }
             : category === "API"
               ? { plan: "Use the supplied HTTP measurements and check results.", model: "", durationMs: 0 }
               : isShortQa
                 ? { plan: "Answer concisely in 3-6 short lines using only the provided repository summary and open file code. Reply in the same language as the question.", model: "", durationMs: 0 }
-                : { plan: "Fast direct review using supplied evidence only.", model: "", durationMs: 0 }
+                : isPromptEngineer
+                  ? { plan: "Architect a detailed, grounded, ready-to-paste coding prompt from latest commit + code + all page evidence.", model: "", durationMs: 0 }
+                  : { plan: "Fast direct review using supplied evidence only.", model: "", durationMs: 0 }
           : await askAiPlanner({
               project: body?.project || { name: "WingOS Project" },
-              telemetrySummary: { category, targetRef, evidence },
+              telemetrySummary: { category, targetRef, evidence, latestCommit: latestCommit?.shortSha || "" },
               findings: [],
               missingInfo: [],
               modelOverride: "openai/gpt-oss-120b",
@@ -622,10 +644,12 @@ const server = createServer(async (req, res) => {
         const exec = await askAiExecutor({
           workspaceReview,
           apiReview: category === "API",
+          promptEngineer: isPromptEngineer,
           project: body?.project || { name: "WingOS Project" },
           plan: internalPlan.plan || "",
           sourceContext,
-          modelOverride: modeModelMap[speedMode],
+          modelOverride: chosenCfg.model,
+          maxTokensOverride: isPromptEngineer ? Math.max(chosenCfg.maxTokens, 1400) : chosenCfg.maxTokens,
           findings: isShortQa
             ? []
             : [
@@ -641,6 +665,19 @@ const server = createServer(async (req, res) => {
         const totalDurationMs = Math.round(performance.now() - reqT0);
 
         const trace = [];
+        if (latestCommit?.shortSha) {
+          trace.push({
+            id: "commit",
+            type: "tool",
+            toolName: "glob",
+            primary: "Commit",
+            secondary: `${latestCommit.shortSha} · ${String(latestCommit.message || "").slice(0, 60)}`,
+            details: [
+              { text: `Repo: ${latestCommit.repo}`, tone: "ctx" },
+              { text: `Author: ${latestCommit.author || "unknown"} · ${latestCommit.date || ""}`, tone: "muted" },
+            ],
+          });
+        }
         if (internalPlan.plan && runPlanner) {
           trace.push({
             id: "plan",
@@ -652,34 +689,39 @@ const server = createServer(async (req, res) => {
         trace.push({
           id: "ctx",
           type: "tool",
-          toolName: body?.activeFile?.path ? "read_file" : "search",
-          primary: body?.activeFile?.path ? "Read" : "Inspect",
-          args: body?.activeFile?.path
-            ? { path: String(body.activeFile.path).slice(0, 120) }
-            : { pattern: `${category} evidence` },
+          toolName: sourceReads.length || body?.activeFile?.path ? "read_file" : "search",
+          primary: sourceReads.length || body?.activeFile?.path ? "Read" : "Inspect",
+          args: sourceReads.length
+            ? { path: sourceReads[0].path }
+            : body?.activeFile?.path
+              ? { path: String(body.activeFile.path).slice(0, 120) }
+              : { pattern: `${category} evidence` },
           secondary: targetRef || `${category} telemetry`,
           details: [
-            { text: `Category: ${category} · Mode: ${speedMode}`, tone: "ctx" },
-            { text: `Evidence size: ${evidence.length} chars${sourceContext.length ? ` · ${sourceContext.length} source ctx` : ""}`, tone: "muted" },
+            { text: `Category: ${category} · Mode: ${speedMode} (max ${exec.maxTokensUsed || chosenCfg.maxTokens} tok)`, tone: "ctx" },
+            { text: `Evidence: ${evidence.length} chars · ${sourceReads.length} code excerpt(s)${knowledge ? " · cross-page snapshot" : ""}`, tone: "muted" },
           ],
         });
         trace.push({
           id: "exec",
           type: "tool",
           toolName: "agent",
-          primary: "Generate",
+          primary: isPromptEngineer ? "Prompt" : "Generate",
           secondary: `${exec.model}${exec.fallbackUsed ? " (fallback)" : ""} · ${exec.durationMs || totalDurationMs}ms`,
           status: "completed",
         });
 
         const answer = {
           category,
+          mode: isPromptEngineer ? "generate-prompt" : body?.mode || "repair",
           output: exec.answer,
           model: exec.model,
           knowledgeRevision: knowledge?.revision || null,
+          latestCommit: latestCommit?.shortSha ? { shortSha: latestCommit.shortSha, message: latestCommit.message, repo: latestCommit.repo } : null,
           sourceReads: sourceReads.map(({path,ref,startLine,endLine}) => ({path,ref,startLine,endLine})),
           plannerModel: internalPlan.model || "",
           speedMode,
+          maxTokensUsed: exec.maxTokensUsed || chosenCfg.maxTokens,
           durationMs: totalDurationMs,
           plannerDurationMs: internalPlan.durationMs || 0,
           executorDurationMs: exec.durationMs || totalDurationMs,

@@ -771,8 +771,26 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
               <button type="button" className="toastClose" aria-label="Dismiss error" onClick={()=>setError("")}>×</button>
             </div>
           )}
-          {busy && <div role="status" className="wingToast"><Loader2 size={14} className="spin orange" /><strong>{lifecycle.status}</strong><span className="dim">{lifecycle.stage || busy}</span></div>}
-          {notice && !error && !busy && <div {...swipeDismiss(setNotice)} role="status" className={"wingToast "+(error||lifecycle.status!=="COMPLETED"?"auditWarning":"auditSuccess")}>{error||lifecycle.status!=="COMPLETED"?<AlertCircle size={18}/>:<CheckCircle2 size={18}/>}<span>{notice}</span><button type="button" className="toastClose" aria-label="Dismiss status" onClick={()=>setNotice("")}>×</button></div>}
+          {busy && (
+            <div role="status" className="wingToast auditSuccess is-loading">
+              <Loader2 size={15} className="spin" />
+              <strong>{lifecycle.status}</strong>
+              <span className="dim">{lifecycle.stage || busy}</span>
+            </div>
+          )}
+          {notice && !error && !busy && (
+            <div
+              {...swipeDismiss(setNotice)}
+              role="status"
+              className={"wingToast " + (lifecycle.status === "FAILED" ? "auditWarning" : "auditSuccess")}
+            >
+              {lifecycle.status === "FAILED" ? <AlertCircle size={17} /> : <CheckCircle2 size={17} />}
+              <span>{notice}</span>
+              <button type="button" className="toastClose" aria-label="Dismiss status" onClick={() => setNotice("")}>
+                ×
+              </button>
+            </div>
+          )}
 
           {section!=="api-testing" && section!=="overview" && section!=="devtools" && section!=="performance" && section!=="traffic-testing" && <div className="auditPageGuide">{{ "api-testing":"Send real API requests and inspect response status, body and latency.", security:"Review imported modules, registered handlers and public response checks.", "monitoring-sdk":"View recorded checks and connect authorized runtime telemetry. Automatic checks run while this page is open.", "source-mindmap":"Inspect repository files, declared packages and static routes.", reports:"Export saved evidence and measured findings."}[section]}</div>}
           {/* 1. OVERVIEW */}
@@ -962,7 +980,8 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
               <div className="flow">
                 <MetricsLab audit={lhAudit} device={device} setDevice={setDevice}
                   disabled={!!busy || !project.url} busy={!!busy} runAnalysis={runMetrics}
-                  page={page} seo={seo} security={audits.security} ssl={sslInfo} />
+                  page={page} seo={seo} security={audits.security} ssl={sslInfo}
+                  onAskAi={() => setWingAiOpen(true)} />
                 <section className="auditPanel flow">
                   <div className="auditPanelHead wrap gap">
                     <div>
@@ -1386,6 +1405,18 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
           activeFile={activeFile} highlightLines={highlightLines}
           repoCode={code} linked={linked}
           onOpenSource={(path,line)=>{setWingAiOpen(false);openFileInEditor(path,line)}}
+          onOpenCodeInEditor={(snippet, lang) => {
+            const extMap = { javascript: "js", js: "js", jsx: "jsx", typescript: "ts", ts: "ts", tsx: "tsx", css: "css", json: "json", html: "html", python: "py", sql: "sql", bash: "sh", sh: "sh" };
+            const ext = extMap[String(lang || "").toLowerCase()] || "txt";
+            const scratchPath = `wing-ai-snippet.${ext}`;
+            setWingAiOpen(false);
+            setSection("source-mindmap");
+            setSourceSubTab("editor");
+            setHighlightLines([]);
+            setOpenTabs((tabs) => (tabs.includes(scratchPath) ? tabs : [...tabs.slice(-8), scratchPath]));
+            setActiveFile({ path: scratchPath, content: String(snippet || "") });
+            setNotice(`Opened snippet in CodeMirror (${scratchPath})`);
+          }}
         />
       )}
       <CommandPalette open={cmdOpen} onOpenChange={setCmdOpen} modules={PROJECT_SECTIONS.map((s) => ({ id: s.id, title: s.label, icon: s.icon }))} actions={cmdActions} onSelectModule={setSection} />

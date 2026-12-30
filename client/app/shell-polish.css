@@ -365,28 +365,54 @@
   justify-content: center !important;
 }
 
-/* 4. Button-matched Wing AI Chat Drawer (clean, auto-scroll, hidden scrollbar) */
+/* 4. Wing AI Chat Drawer — EXACT match to .wingNextToggle AI button aesthetic */
 dialog.wingAiChatShell {
   position: fixed;
   inset: 10px 10px 10px auto;
   margin: 0;
-  width: min(450px, calc(100vw - 20px));
+  width: min(470px, calc(100vw - 20px));
   max-width: calc(100vw - 20px);
   height: calc(100dvh - 20px);
   max-height: calc(100dvh - 20px);
   padding: 0;
-  border-radius: 18px;
-  border: 1px solid transparent;
+  border-radius: 20px;
+  border: 0;
+  isolation: isolate;
+  color: #f4f4f5;
   background:
-    radial-gradient(ellipse at 32% 0%, rgba(255, 255, 255, 0.08), transparent 58%) padding-box,
-    linear-gradient(180deg, #27272b 0%, #17181c 100%) padding-box,
-    radial-gradient(ellipse at 30% 0%, rgba(255, 255, 255, 0.52), rgba(249, 115, 22, 0.35) 38%, rgba(255, 255, 255, 0.14) 75%) border-box;
+    radial-gradient(120% 80% at 15% 108%, rgba(236, 72, 153, 0.2), transparent 56%),
+    radial-gradient(120% 80% at 55% 108%, rgba(6, 182, 212, 0.18), transparent 58%),
+    radial-gradient(120% 80% at 92% 108%, rgba(245, 158, 11, 0.22), transparent 56%),
+    rgba(20, 21, 25, 0.96);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.09),
-    0 24px 64px rgba(0, 0, 0, 0.62);
-  color: var(--ink);
+    0 24px 68px rgba(0, 0, 0, 0.62),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
   overflow: hidden;
   animation: wingAiDrawerIn 210ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+dialog.wingAiChatShell::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  padding: 1.25px;
+  border-radius: 20px;
+  background: conic-gradient(
+    from var(--wing-shine-angle),
+    rgba(255, 255, 255, 0.1) 0deg,
+    rgba(255, 255, 255, 0.1) 210deg,
+    rgba(236, 72, 153, 0.72) 255deg,
+    rgba(56, 189, 248, 0.78) 300deg,
+    rgba(251, 146, 60, 0.85) 338deg,
+    rgba(255, 255, 255, 0.1) 360deg
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+  z-index: 2;
+  animation: wingBorderShine 6s linear infinite;
 }
 dialog.wingAiChatShell[open] {
   display: flex;
@@ -401,9 +427,12 @@ dialog.wingAiChatShell::backdrop {
   to { opacity: 1; transform: translateX(0) scale(1); }
 }
 :root[data-theme="light"] dialog.wingAiChatShell {
+  color: #18181b;
   background:
-    linear-gradient(180deg, #ffffff 0%, #f7f7f8 100%) padding-box,
-    linear-gradient(135deg, rgba(249, 115, 22, 0.45), rgba(15, 23, 42, 0.14)) border-box;
+    radial-gradient(120% 80% at 15% 108%, rgba(236, 72, 153, 0.12), transparent 56%),
+    radial-gradient(120% 80% at 55% 108%, rgba(6, 182, 212, 0.13), transparent 58%),
+    radial-gradient(120% 80% at 92% 108%, rgba(245, 158, 11, 0.14), transparent 56%),
+    rgba(255, 255, 255, 0.96);
   box-shadow: 0 22px 54px rgba(15, 23, 42, 0.18);
 }
 
@@ -693,11 +722,80 @@ dialog.wingAiChatShell::backdrop {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
   font-family: var(--mono);
   font-size: 10px;
   color: var(--muted);
-  margin-top: 2px;
+  margin-top: 4px;
+  padding-top: 5px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+.wingAiMetaBtns {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.wingAiGenPromptBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 560;
+  color: #f4f4f5;
+  background:
+    radial-gradient(120% 100% at 15% 110%, rgba(236, 72, 153, 0.2), transparent 60%),
+    radial-gradient(120% 100% at 92% 110%, rgba(245, 158, 11, 0.22), transparent 60%),
+    rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(251, 146, 60, 0.35);
+  transition: filter 130ms ease, border-color 130ms ease;
+}
+.wingAiGenPromptBtn:hover:not(:disabled) {
+  filter: brightness(1.18);
+  border-color: rgba(251, 146, 60, 0.65);
+}
+:root[data-theme="light"] .wingAiGenPromptBtn {
+  color: #18181b;
+  background: rgba(249, 115, 22, 0.1);
+}
+.wingAiPromptCard {
+  margin-top: 6px;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid rgba(56, 189, 248, 0.32);
+  background: rgba(12, 14, 18, 0.72);
+}
+:root[data-theme="light"] .wingAiPromptCard {
+  background: #f8fafc;
+  border-color: rgba(2, 132, 199, 0.28);
+}
+.wingAiPromptCardHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #7dd3fc;
+  background: rgba(56, 189, 248, 0.08);
+  border-bottom: 1px solid rgba(56, 189, 248, 0.2);
+}
+.wingAiPromptCardHead span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+:root[data-theme="light"] .wingAiPromptCardHead {
+  color: #0369a1;
+}
+.wingAiPromptCardBody {
+  padding: 10px 12px;
+  max-height: 360px;
+  overflow-y: auto;
 }
 .wingAiCopyBtn {
   display: inline-flex;
@@ -735,43 +833,111 @@ dialog.wingAiChatShell::backdrop {
   border: 1px solid rgba(239, 68, 68, 0.3);
 }
 
-/* Button-matched Floating Composer */
+/* Composer box — EXACT .wingNextToggle rotating conic-gradient border & surface */
 .wingAiComposerBox {
   padding: 10px 12px 12px;
   flex: none;
+  position: relative;
+  z-index: 3;
 }
 .wingAiComposerInner {
-  border-radius: 14px;
-  padding: 8px 10px 7px;
+  position: relative;
+  isolation: isolate;
+  border-radius: 16px;
+  padding: 9px 11px 8px;
   background:
-    radial-gradient(ellipse at 35% 0%, rgba(255, 255, 255, 0.08), transparent 65%) padding-box,
-    linear-gradient(#26262a, #1d1d21) padding-box,
-    radial-gradient(ellipse at 35% 0%, rgba(255, 255, 255, 0.45), rgba(249, 115, 22, 0.28) 48%, rgba(255, 255, 255, 0.12)) border-box;
-  border: 1px solid transparent;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    radial-gradient(120% 100% at 15% 110%, rgba(236, 72, 153, 0.18), transparent 55%),
+    radial-gradient(120% 100% at 55% 110%, rgba(6, 182, 212, 0.18), transparent 58%),
+    radial-gradient(120% 100% at 92% 110%, rgba(245, 158, 11, 0.2), transparent 56%),
+    rgba(20, 21, 25, 0.94);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+.wingAiComposerInner::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  padding: 1.25px;
+  border-radius: 16px;
+  background: conic-gradient(
+    from var(--wing-shine-angle),
+    rgba(255, 255, 255, 0.12) 0deg,
+    rgba(255, 255, 255, 0.12) 210deg,
+    rgba(236, 72, 153, 0.78) 255deg,
+    rgba(56, 189, 248, 0.85) 300deg,
+    rgba(251, 146, 60, 0.92) 338deg,
+    rgba(255, 255, 255, 0.12) 360deg
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+  z-index: -1;
+  animation: wingBorderShine 4.8s linear infinite;
 }
 :root[data-theme="light"] .wingAiComposerInner {
-  background: #ffffff;
-  border-color: rgba(15, 23, 42, 0.14);
+  background:
+    radial-gradient(120% 100% at 15% 110%, rgba(236, 72, 153, 0.1), transparent 55%),
+    radial-gradient(120% 100% at 55% 110%, rgba(6, 182, 212, 0.12), transparent 58%),
+    radial-gradient(120% 100% at 92% 110%, rgba(245, 158, 11, 0.13), transparent 56%),
+    rgba(255, 255, 255, 0.97);
 }
 .wingAiComposerInner textarea {
   width: 100%;
   resize: none;
   border: 0 !important;
   background: transparent !important;
-  padding: 2px !important;
-  font-size: 12.5px !important;
-  line-height: 1.45;
+  padding: 2px 2px 4px !important;
+  font-size: 13px !important;
+  line-height: 1.5;
   color: var(--ink);
   outline: none !important;
   box-shadow: none !important;
+  scrollbar-width: none;
 }
+.wingAiComposerInner textarea::-webkit-scrollbar { display: none; }
 .wingAiComposerFoot {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   margin-top: 6px;
+}
+.wingAiComposerLeft {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* Unified Green Processing / Loading Toast across ALL pages (incl. SEO!) */
+.flatWorkspace.wsShell .wingToast,
+.flatWorkspace.wsShell .wingToast.auditSuccess,
+.flatWorkspace.wsShell .wingToast.is-loading {
+  position: fixed !important;
+  inset: auto 18px 86px auto !important;
+  translate: none !important;
+  z-index: 1000 !important;
+  display: flex !important;
+  align-items: center !important;
+  gap: 9px !important;
+  max-width: min(400px, calc(100vw - 36px)) !important;
+  padding: 10px 14px !important;
+  border-radius: 13px !important;
+  color: #e6fff3 !important;
+  background: rgba(15, 74, 54, 0.92) !important;
+  border: 1px solid rgba(52, 211, 153, 0.42) !important;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.08) !important;
+  backdrop-filter: blur(16px) saturate(135%) !important;
+  font-size: 12.5px !important;
+}
+.flatWorkspace.wsShell .wingToast.is-loading .dim,
+.flatWorkspace.wsShell .wingToast.auditSuccess .dim {
+  color: #bbf7d0 !important;
+}
+.flatWorkspace.wsShell .wingToast.auditWarning {
+  color: #ffebeb !important;
+  background: rgba(110, 36, 41, 0.92) !important;
+  border-color: rgba(251, 113, 133, 0.45) !important;
 }
 .wingAiSourceCheck {
   display: inline-flex;
@@ -856,11 +1022,23 @@ dialog.wingAiChatShell::backdrop {
   gap: 8px;
 }
 .socialTagRow {
-  padding: 8px 10px;
-  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 9px 11px;
+  border-radius: 10px;
   background: color-mix(in srgb, var(--bg) 68%, transparent);
-  border: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+  border: 1px solid color-mix(in srgb, var(--line) 78%, transparent);
   line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.socialImgPreview {
+  margin-top: 6px;
+  width: 100%;
+  max-height: 120px;
+  object-fit: cover;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
 }
 .socialTagKey {
   font-family: var(--mono);
@@ -1046,4 +1224,324 @@ dialog.wingAiChatShell::backdrop {
     grid-template-columns: 1fr !important;
   }
   .socialTagList { grid-template-columns: 1fr; }
+  .mlMasterDetail { grid-template-columns: 1fr !important; }
+  .mlCatCol { flex-direction: row !important; overflow-x: auto; scrollbar-width: none; }
+  .mlCatBtn { min-width: 132px; flex-shrink: 0; }
+}
+
+/* 8. Apple-iOS-style Compact 2-Column Analytics Master-Detail Workbench */
+.mlWorkbenchWrap {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.mlSearchInput {
+  width: min(210px, 100%) !important;
+  padding: 6px 11px !important;
+  border-radius: 999px !important;
+  font-size: 12px !important;
+}
+.mlMasterDetail {
+  display: grid;
+  grid-template-columns: 215px minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+.mlCatCol {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.mlCatBtn {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  text-align: left;
+  background: color-mix(in srgb, var(--tile) 82%, transparent);
+  border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+  transition: background 140ms ease, border-color 140ms ease, transform 120ms ease;
+}
+.mlCatBtn:hover {
+  background: color-mix(in srgb, var(--elevated) 78%, transparent);
+}
+.mlCatBtn.is-active {
+  background: color-mix(in srgb, var(--elevated) 95%, transparent);
+  border-color: color-mix(in srgb, var(--ink) 28%, var(--line));
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
+}
+.mlCatTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.mlCatLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 560;
+  color: var(--ink);
+}
+.mlCatCount {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-weight: 650;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bg) 70%, transparent);
+  color: var(--ink);
+}
+.mlCatBarTrack {
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bg) 75%, transparent);
+  overflow: hidden;
+}
+.mlCatBarFill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.mlCatBtn.tone-bad .mlCatBarFill { background-color: #ef4444; }
+.mlCatBtn.tone-bad .mlCatLabel svg { color: #fb7185; }
+.mlCatBtn.tone-warn .mlCatBarFill { background-color: #f59e0b; }
+.mlCatBtn.tone-warn .mlCatLabel svg { color: #fbbf24; }
+.mlCatBtn.tone-ok .mlCatBarFill { background-color: #22c55e; }
+.mlCatBtn.tone-ok .mlCatLabel svg { color: #34d399; }
+.mlCatBtn.tone-info .mlCatBarFill { background-color: #60a5fa; }
+.mlCatBtn.tone-info .mlCatLabel svg { color: #60a5fa; }
+.mlCatBtn.tone-neutral .mlCatBarFill { background-color: var(--copper); }
+.mlCatBtn.tone-neutral .mlCatLabel svg { color: var(--copper); }
+.mlCatPct {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.mlDetailCol {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 490px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+/* Apple-iOS-inspired uniform hairline rounded cards (NO left-border stripes!) */
+.mlIosCard {
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--line) 88%, transparent);
+  background: color-mix(in srgb, var(--bg) 52%, var(--tile));
+  overflow: hidden;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+.mlIosCard:hover {
+  border-color: color-mix(in srgb, var(--dim) 45%, var(--line));
+}
+.mlIosHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 11px 14px;
+  text-align: left;
+  flex-wrap: wrap;
+}
+.mlIosTitleRow {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  flex: 1;
+}
+.mlIosTitleRow strong {
+  font-size: 13px;
+  font-weight: 580;
+  color: var(--ink);
+  line-height: 1.35;
+}
+.mlStatusChip {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 620;
+  text-transform: capitalize;
+  letter-spacing: 0.01em;
+  flex-shrink: 0;
+}
+.mlStatusChip.tone-high { background: rgba(239, 68, 68, 0.16); color: #fca5a5; }
+.mlStatusChip.tone-medium { background: rgba(245, 158, 11, 0.16); color: #fde68a; }
+.mlStatusChip.tone-passed { background: rgba(34, 197, 94, 0.16); color: #86efac; }
+.mlStatusChip.tone-low { background: rgba(96, 165, 250, 0.15); color: #93c5fd; }
+:root[data-theme="light"] .mlStatusChip.tone-high { color: #b91c1c; }
+:root[data-theme="light"] .mlStatusChip.tone-medium { color: #b45309; }
+:root[data-theme="light"] .mlStatusChip.tone-passed { color: #15803d; }
+:root[data-theme="light"] .mlStatusChip.tone-low { color: #1d4ed8; }
+.mlIosRight {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+.mlIosMetric {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--dim);
+}
+.mlDocLink {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--copper);
+}
+.mlIosBody {
+  padding: 0 14px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+  padding-top: 9px;
+}
+.mlIosDesc {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--dim);
+}
+.mlSampleMeta {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.mlSampleGrid {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.mlSampleCard {
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--bg) 78%, transparent);
+  border: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.mlSampleField {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 8px;
+  font-size: 11px;
+  line-height: 1.4;
+}
+.mlSampleKey {
+  font-family: var(--mono);
+  color: var(--muted);
+  text-transform: capitalize;
+}
+.mlSampleVal {
+  font-family: var(--mono);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.mlConclusionBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 13px 15px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--elevated) 60%, transparent);
+  border: 1px solid color-mix(in srgb, var(--line) 90%, transparent);
+}
+.mlConclusionCopy strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.mlConclusionCopy p {
+  margin: 2px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--dim);
+}
+.mlAskAiBtn {
+  height: 32px;
+  padding: 0 13px;
+  font-size: 12px;
+}
+
+/* 9. Hero Solar Area Chart (draggable time crosshair) */
+.heroSolarWrap {
+  width: min(960px, 94%);
+  margin: 34px auto 0;
+  padding: 14px 16px 10px;
+  border-radius: 18px;
+  border: 1px solid color-mix(in srgb, var(--line) 90%, transparent);
+  background: color-mix(in srgb, var(--sidebar) 76%, transparent);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.34);
+  text-align: left;
+}
+.heroSolarMeta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+.heroSolarTag {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+.heroSolarStats {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 12px;
+}
+.heroSolarStats small {
+  color: var(--muted);
+  margin-right: 4px;
+  font-size: 11px;
+}
+.heroSolarStats strong {
+  font-family: var(--mono);
+  font-weight: 600;
+  color: var(--ink);
+}
+.heroSolarSvg {
+  width: 100%;
+  height: auto;
+  display: block;
+  cursor: ew-resize;
+  touch-action: none;
+  user-select: none;
+}
+.heroSolarSvg.is-dragging { cursor: grabbing; }
+.heroSolarGrid {
+  stroke: color-mix(in srgb, var(--line) 75%, transparent);
+  stroke-dasharray: 3 5;
+  stroke-width: 1;
+}
+.heroSolarCrosshair {
+  stroke: rgba(251, 146, 60, 0.65);
+  stroke-width: 1.25;
+  stroke-dasharray: 4 3;
+}
+.heroSolarAxis {
+  fill: var(--muted);
+  font-family: var(--mono);
+  font-size: 11px;
 }

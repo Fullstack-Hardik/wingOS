@@ -354,24 +354,41 @@ function OutputDetail({ lines: raw }) {
   );
 }
 
-export function CodeBlock({ code, lineStart = 1, className = "" }) {
+export function CodeBlock({ code, lineStart = 1, lang = "", onOpenInEditor = null, className = "" }) {
   const [copied, setCopied] = React.useState(false);
   const text = String(code || "").replace(/\n+$/, "");
   const lines = text.split("\n");
+  const displayLang = String(lang || "code").toLowerCase();
   return (
     <div className={cx("aar-code-block", className)}>
-      <button
-        type="button"
-        className="aar-code-copy"
-        aria-label="Copy code"
-        onClick={() => {
-          navigator.clipboard?.writeText(text).catch(() => {});
-          setCopied(true);
-          setTimeout(() => setCopied(false), 1400);
-        }}
-      >
-        {copied ? <CheckCheck size={12} /> : <Copy size={12} />}
-      </button>
+      <div className="aar-code-head">
+        <span className="aar-code-lang">{displayLang}</span>
+        <div className="aar-code-actions">
+          {onOpenInEditor && (
+            <button
+              type="button"
+              className="aar-code-action"
+              onClick={() => onOpenInEditor(text, displayLang)}
+              title="Open code in CodeMirror editor"
+            >
+              Open in CodeMirror
+            </button>
+          )}
+          <button
+            type="button"
+            className="aar-code-action"
+            aria-label="Copy code"
+            onClick={() => {
+              navigator.clipboard?.writeText(text).catch(() => {});
+              setCopied(true);
+              setTimeout(() => setCopied(false), 1400);
+            }}
+          >
+            {copied ? <CheckCheck size={12} /> : <Copy size={12} />}
+            <span>{copied ? "Copied" : "Copy"}</span>
+          </button>
+        </div>
+      </div>
       <div className="aar-code-scroll" style={{ lineHeight: `${OUTPUT_LINE_HEIGHT}px` }}>
         {lines.map((line, i) => (
           <div key={i} className="aar-code-row">
@@ -591,8 +608,10 @@ function parseBlocks(src) {
   let i = 0;
   while (i < lines.length) {
     const line = lines[i];
-    if (/^```[^`]*$/.test(line)) {
+    const fence = line.match(/^```([a-zA-Z0-9_+-]*)\s*$/);
+    if (fence) {
       flush();
+      const lang = fence[1] || "";
       const buf = [];
       i++;
       while (i < lines.length && !/^```/.test(lines[i])) {
@@ -600,7 +619,7 @@ function parseBlocks(src) {
         i++;
       }
       i++;
-      blocks.push({ kind: "code", text: buf.join("\n") });
+      blocks.push({ kind: "code", text: buf.join("\n"), lang });
       continue;
     }
     const tbl = parseTable(lines, i);
@@ -654,7 +673,7 @@ function parseBlocks(src) {
   return blocks;
 }
 
-export function Markdown({ text, className = "" }) {
+export function Markdown({ text, onOpenInEditor = null, className = "" }) {
   const blocks = React.useMemo(() => parseBlocks(text), [text]);
   return (
     <div className={cx("aar-md", className)}>
@@ -667,7 +686,7 @@ export function Markdown({ text, className = "" }) {
               </p>
             );
           case "code":
-            return <CodeBlock key={i} code={b.text} />;
+            return <CodeBlock key={i} code={b.text} lang={b.lang} onOpenInEditor={onOpenInEditor} />;
           case "quote":
             return (
               <blockquote key={i} className="aar-md-quote">
@@ -733,15 +752,20 @@ export function Markdown({ text, className = "" }) {
 
 export function StreamingText({
   text = "",
-  speed = 12,
-  chunkSize = 6,
+  speed = 16,
+  chunkSize = 10,
+  onOpenInEditor = null,
+  onProgress,
   className = "",
   onComplete,
   ...props
 }) {
   const [shown, setShown] = React.useState("");
   const onCompleteRef = React.useRef(onComplete);
+  const onProgressRef = React.useRef(onProgress);
   onCompleteRef.current = onComplete;
+  onProgressRef.current = onProgress;
+
   React.useEffect(() => {
     const str = String(text || "");
     if (!str) {
@@ -749,26 +773,31 @@ export function StreamingText({
       onCompleteRef.current?.();
       return undefined;
     }
-    let i = chunkSize;
-    setShown(str.slice(0, i));
-    if (i >= str.length) {
-      onCompleteRef.current?.();
-      return undefined;
-    }
-    const id = setInterval(() => {
-      i += chunkSize;
-      setShown(str.slice(0, i));
-      if (i >= str.length) {
-        clearInterval(id);
-        onCompleteRef.current?.();
+    let idx = 0;
+    let lastTick = 0;
+    let rafId = 0;
+    const step = (ts) => {
+      if (!lastTick || ts - lastTick >= speed) {
+        lastTick = ts;
+        // Scale chunk cleanly so long answers still finish briskly (~1.2s max)
+        const dynamicStep = Math.max(chunkSize, Math.ceil(str.length / 70));
+        idx = Math.min(str.length, idx + dynamicStep);
+        setShown(str.slice(0, idx));
+        onProgressRef.current?.();
+        if (idx >= str.length) {
+          onCompleteRef.current?.();
+          return;
+        }
       }
-    }, speed);
-    return () => clearInterval(id);
+      rafId = requestAnimationFrame(step);
+    };
+    rafId = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(rafId);
   }, [text, speed, chunkSize]);
 
   return (
     <div aria-live="polite" className={cx("aar-stream", className)} {...props}>
-      <Markdown text={shown} />
+      <Markdown text={shown} onOpenInEditor={onOpenInEditor} />
     </div>
   );
 }
@@ -1168,6 +1197,8 @@ export function AgentWorkflow({
   workingLabel,
   stream = false,
   defaultExpanded = false,
+  onOpenInEditor = null,
+  onProgress,
   onComplete,
   className = "",
   ...props
@@ -1188,9 +1219,14 @@ export function AgentWorkflow({
           {phase.message && (
             <div className="aar-phase-msg">
               {stream && idx === phases.length - 1 ? (
-                <StreamingText text={phase.message} onComplete={onComplete} />
+                <StreamingText
+                  text={phase.message}
+                  onOpenInEditor={onOpenInEditor}
+                  onProgress={onProgress}
+                  onComplete={onComplete}
+                />
               ) : (
-                <Markdown text={phase.message} />
+                <Markdown text={phase.message} onOpenInEditor={onOpenInEditor} />
               )}
             </div>
           )}
@@ -1203,12 +1239,12 @@ export function AgentWorkflow({
 /* ═══════════════ WingOS AI Speed Mode Switcher ═══════════════ */
 export function AiSpeedToggle({ value = "fast", onChange, disabled = false }) {
   const options = [
-    { id: "fast", label: "Fast", title: "openai/gpt-oss-20b — lowest latency" },
-    { id: "balanced", label: "Balanced", title: "qwen/qwen3.8-27b — crisp quality & speed" },
-    { id: "deep", label: "Deep", title: "gpt-oss-120b planner + writer — deepest analysis" },
+    { id: "fast", label: "Fast", meta: "~520 tok", title: "Fast · openai/gpt-oss-20b (~520 tokens max, lowest latency)" },
+    { id: "balanced", label: "Smart", meta: "~1k tok", title: "Balanced · qwen/qwen3.8-27b (~1,050 tokens max)" },
+    { id: "deep", label: "Deep", meta: "~1.8k tok", title: "Deep Planning · gpt-oss-120b planner + writer (~1,850 tokens max)" },
   ];
   return (
-    <div className="aar-speed-toggle" role="radiogroup" aria-label="AI speed mode">
+    <div className="aar-speed-toggle" role="radiogroup" aria-label="AI speed and token mode">
       {options.map((opt) => (
         <button
           key={opt.id}
@@ -1220,7 +1256,7 @@ export function AiSpeedToggle({ value = "fast", onChange, disabled = false }) {
           className={cx("aar-speed-btn", value === opt.id && "is-active")}
           onClick={() => onChange(opt.id)}
         >
-          {opt.label}
+          <span>{opt.label}</span>
         </button>
       ))}
     </div>
