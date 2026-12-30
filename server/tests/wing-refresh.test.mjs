@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {browserSnapshot} from "../../client/lib/inspector.mjs";
+import {observedPage,browserSnapshot} from "../../client/lib/inspector.mjs";
 import {chooseSourceCandidates,sourceExcerpt} from "../ai-project-context.mjs";
 
 test("snapshot retains measured evidence without query strings or headers",()=>{
@@ -22,4 +22,13 @@ test("source review selects a real entry point and masks credential lines",()=>{
   const result=sourceExcerpt({content:"const db='mongodb+srv://user:private@example.org'\nconst pwd='private'\nconst size=2"},1);
   assert.doesNotMatch(result.snippet,/private/);
   assert.match(result.snippet,/size=2/);
+});
+
+test("observed www redirects stay scoped to the HTTPS host",()=>{
+  const root="https://example.org/";
+  const www="https://www.example.org/a";
+  assert.equal(observedPage(root,www),www);
+  assert.equal(browserSnapshot(root,{finalUrl:www}).url,www);
+  for (const bad of ["http://www.example.org","https://www.example.org.evil.test","https://www.example.org:8443","https://user@www.example.org","https://www.example.org/?secret=x"])
+    assert.equal(observedPage(root,bad),"");
 });

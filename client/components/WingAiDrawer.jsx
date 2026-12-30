@@ -309,7 +309,7 @@ export default function WingAiDrawer({
           (msg.revision !== revision || section === "performance")
             ? "Use only the current report and source evidence. Treat any measurements in the old question as historical. Prioritize actionable checks, preserve passes and give a retest for each change."
             : `Prior analysis summary: ${String(msg.answer || "").slice(0, 1000)}`,
-          "Create a ready-to-paste engineering prompt with minimal edits and verification steps.",
+          "Address the implementing engineer directly. State the actual task, constraints and verification steps.",
         ].join("\n\n"),
         project: { name: project.name, envType: project.envType },
         projectId: project.localOnly ? undefined : project.id,

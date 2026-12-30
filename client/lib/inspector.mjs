@@ -46,8 +46,19 @@ export function reviewPage(project,code,url,doc,live,rows,paths) {
   return {findings,knowledge};
 }
 
+// Only for final URLs observed by the server. Never widen the live message origin.
+export function observedPage(root, finalUrl) {
+  if (projectPage(root, finalUrl)) return projectPage(root, finalUrl);
+  try {
+    const a = new URL(root), b = new URL(finalUrl);
+    if (a.protocol !== "https:" || b.protocol !== a.protocol || a.port !== b.port) return "";
+    if (a.hostname !== "www."+b.hostname && b.hostname !== "www."+a.hostname) return "";
+    return projectPage(b.origin, finalUrl);
+  } catch { return ""; }
+}
+
 export function browserSnapshot(root, result) {
-  const url = projectPage(root, result.finalUrl || result.url);
+  const url = observedPage(root, result.finalUrl || result.url);
   if (!url) throw Error("The browser left the connected origin. Connect the final page first.");
   const tags = Object.create(null), elements = [];
   function visit(node, depth) {
@@ -57,7 +68,7 @@ export function browserSnapshot(root, result) {
     for (const child of node.children || []) visit(child, depth + 1);
   }
   visit(result.dom?.tree, 0);
-  const data = readInspector(root, {
+  const data = readInspector(url, {
     path:new URL(url).pathname, rows:result.network || [], logs:result.console || [],
     elements, tags, limited:result.partial || result.dropped || result.dom?.truncated,
     load:result.performance?.loadEventMs, ttfb:result.performance?.ttfbMs

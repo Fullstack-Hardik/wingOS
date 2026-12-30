@@ -2,7 +2,7 @@
 import {useEffect,useMemo,useRef,useState} from "react";
 import {Globe,Network,TerminalSquare,Code2,ExternalLink,RefreshCw,Monitor,Smartphone} from "lucide-react";
 import {api,analysisJob} from "../lib/api.mjs";
-import {browserSnapshot,projectPage,readInspector,reviewPage} from "../lib/inspector.mjs";
+import {observedPage,browserSnapshot,projectPage,readInspector,reviewPage} from "../lib/inspector.mjs";
 import "./devtools.css";
 
 const tabs=["Network","Console","Elements","Routes","Media","Sources","Performance","Application","Security"];
@@ -40,7 +40,8 @@ function NetworkView({rows}) {
 }
 
 export default function DevToolsPage({project,code,onInspection,onSource}) {
-  const root=projectPage(project.url,project.url?.split(/[?#]/)[0]);
+  const initialRoot=projectPage(project.url,project.url?.split(/[?#]/)[0]);
+  const [root,setRoot]=useState(initialRoot);
   const [target,setTarget]=useState(root), [address,edit]=useState(root), [preview,show]=useState(false);
   const [mobile,size]=useState(false), [reload,bump]=useState(0), [tab,select]=useState("Network");
   const [live,connect]=useState(null), [docs,save]=useState({}), [scan,setScan]=useState(null);
@@ -80,10 +81,14 @@ export default function DevToolsPage({project,code,onInspection,onSource}) {
       if(controller.signal.aborted) return;
       const first=result.pages?.[0];
       if (!first) throw Error("No HTML document returned. Try Capture browser.");
-      if(!projectPage(root,first?.url)) throw Error("Redirected outside this project. Connect the final URL to inspect it.");
+      const finalPage=observedPage(root,first.url);
+      if(!finalPage) throw Error("Redirected outside this project. Connect the final URL to inspect it.");
+      if (!projectPage(root,finalPage)) {
+        resetFrame();setRoot(finalPage);setTarget(finalPage);edit(finalPage);
+      }
       const next={};
       result.pages.forEach((p,i)=>{
-        if(projectPage(root,p.url)) next[p.url]={...p,at:result.scannedAt,ms:i?null:result.documentMs,policy:i?null:result.policy};
+        if(projectPage(finalPage,p.url)) next[p.url]={...p,at:result.scannedAt,ms:i?null:result.documentMs,policy:i?null:result.policy};
       });
       save(old=>({...old,...next,[value]:next[first.url]}));
     } catch(e){if(!controller.signal.aborted) {save(old=>{const next={...old};delete next[value];return next});fail(e.message)}}
@@ -98,7 +103,7 @@ export default function DevToolsPage({project,code,onInspection,onSource}) {
     setHost(location.origin);
     const timer=setTimeout(()=>{if(root && !request.current) inspect(root)},50);
     return ()=>{clearTimeout(timer);channel.current?.close();request.current?.abort();run.current++};
-  },[root]);
+  },[initialRoot]);
   useEffect(()=>{
     edit(url);setScan(null);sample(false);run.current++;
     if(url!==target) {request.current?.abort();wait(false);fail("")}
@@ -114,6 +119,7 @@ export default function DevToolsPage({project,code,onInspection,onSource}) {
       const result=await api("inspect/deep",{url,devtools:true,device:mobile?"mobile":"desktop"});
       if (id!==run.current) return;
       const snapshot=browserSnapshot(root,result);
+      if (!projectPage(root,snapshot.url)) { setRoot(snapshot.url); setTarget(snapshot.url); }
       connect(snapshot);
       if (result.warning) fail(result.warning);
       else if (!snapshot.image) fail("Viewport unavailable. Captured data is shown below.");
@@ -145,7 +151,7 @@ export default function DevToolsPage({project,code,onInspection,onSource}) {
   return <div className="flow wingDT">
     <div className="flatBar overviewActions"><h1>DevTools</h1>
       <button className="btn small secondary" disabled={sampling} onClick={()=>size(!mobile)}>{mobile?"Mobile":"Desktop"}</button>
-      <button className="btn small" disabled={sampling} onClick={capture}>{sampling?"Measuring…":"Capture browser"}</button>
+      <button className="btn small" disabled={sampling||waiting} onClick={capture}>{sampling?"Measuring…":"Capture browser"}</button>
       <button className="btn small secondary" disabled={waiting} onClick={()=>inspect(url,true)}>Scan linked pages</button>
       <button className="btn small" disabled={sampling||host===new URL(root).origin} onClick={()=>{resetFrame();show(!preview)}}><Monitor size={15}/>{preview?"Close preview":"Open preview"}</button>
     </div>
