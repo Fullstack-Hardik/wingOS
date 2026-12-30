@@ -1,7 +1,3 @@
-.wingNextToggle,.wingAiChatShell.wingAiDarker .wingAiChatHead{
- background: radial-gradient(ellipse at 12% 0%,#92432688,transparent 65%),linear-gradient(115deg,#38231e,#211d24 68%,#392829) !important;
- color:#fff4e9!important;border:1px solid #ff995a40!important
-}
 dialog.wingAiChatShell.wingAiDarker{animation:none!important;transform-origin:center;border-radius:20px;max-width:calc(100vw - 12px);box-shadow:0 24px 90px #0008}
 .wingAiChatShell::backdrop{background:#08090c80;backdrop-filter:blur(3px)}
 .wingAiChatShell .wingAiWelcome{display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center;padding:20px}
@@ -29,3 +25,25 @@ dialog.wingAiChatShell.wingAiDarker{animation:none!important;transform-origin:ce
  @keyframes wingModeRise{from{opacity:0;transform:translateY(7px) scale(.97)}}
 }
 @media(max-width:600px){.wingAddress input{font-size:16px}.wingAiChatShell .wingAiHeadActions{gap:3px}.wingDT .dtLine input{flex-basis:100%}}
+
+dialog.wingAiChatShell.wingAiDarker .wingInlineTools{
+ background:transparent!important;border:0!important;box-shadow:none!important;backdrop-filter:none!important;padding:16px 18px 6px
+}
+.wingAiChatShell .wingAiComposerFoot .wingAiSendBtn{
+ display:grid!important;place-items:center;flex:0 0 38px;width:38px!important;height:38px!important;
+ padding:0!important;border:0!important;border-radius:50%!important;background:#fff1df!important;color:#171517!important;
+ transition:transform .2s ease,opacity .2s ease
+}
+.wingAiChatShell .wingAiSendBtn:disabled{opacity:.38}
+.wingAiChatShell .wingAiSendBtn:enabled:hover{transform:translateY(-2px)}
+.wingMode>button{display:inline-flex;align-items:center;gap:5px;border-radius:24px;background:transparent}
+.wingMode>button svg{color:#ffab70;transition:transform .24s}
+.wingMode>button[aria-expanded=true] svg{transform:rotate(-14deg) scale(1.12)}
+.wingDepth{padding:10px;display:grid;gap:8px;font-size:12px;color:#fff}
+.wingDepth input{accent-color:#ff995d;width:100%}
+.wingControlGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr));gap:12px}
+.wingControlGrid article{border:1px solid #8884;border-radius:14px;padding:14px;display:grid;align-content:start;gap:8px;overflow-wrap:anywhere}
+.wingControlGrid small{opacity:.76;line-height:1.5}
+.wingControlGrid a{color:inherit;text-decoration:underline;text-underline-offset:3px}
+.wingControlGrid button{text-align:left;overflow-wrap:anywhere}
+@media(max-width:420px){.wingMode>button span{display:none}}

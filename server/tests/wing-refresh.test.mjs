@@ -40,3 +40,12 @@ test("compact capture labels filtered resources and retains depth",()=>{
  assert.equal(result.tags.main,1);
  assert.equal(result.elements[0].depth,3);
 });
+
+import {controlInventory} from "../../client/lib/control-inventory.mjs";
+test("declared controls and observed registrations stay separate",()=>{
+  const inventory=controlInventory({packages:[{name:"helmet"}],middleware:[{name:"cors",file:"app.js",line:7}],routes:[{}]});
+  assert.deepEqual(inventory.factors[0].declared,["helmet"]);
+  assert.equal(inventory.factors[0].registrations[0].line,7);
+  assert.match(inventory.verification,/unverified/);
+  assert.equal(controlInventory().routes,0);
+});

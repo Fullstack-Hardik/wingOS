@@ -407,25 +407,33 @@ export async function analyzeSiteContent(rawUrl, { single = false } = {}) {
   const origin = new URL(home.url).origin;
   const homeParsed = parseSinglePageContent(home.text, home.url, home.status);
   const visited = new Set([home.url.replace(/\/+$/, "")]);
-  const toCrawl = single ? [] : homeParsed.discoveredLinks
-    .filter((l) => !visited.has(l.replace(/\/+$/, "")))
-    .slice(0, 7);
-
   const pages = [homeParsed];
-  await Promise.all(
-    toCrawl.map(async (linkUrl) => {
+  const queue = [];
+  function discover(page) {
+    for (const link of page.discoveredLinks || []) {
+      if (visited.size >= 30) break;
+      const url = new URL(link,home.url);
+      const key = url.href.replace(/\/+$/, "");
+      if (url.origin !== origin || url.search || url.hash || visited.has(key)) continue;
+      visited.add(key);
+      queue.push(url.href);
+    }
+  }
+  if (!single) discover(homeParsed);
+  const complete = new Set([home.url]);
+  while (queue.length && performance.now()-start < 18000) {
+    await Promise.all(queue.splice(0,4).map(async link => {
       try {
-        const res = await safeFetchText(linkUrl, 200000, 6500);
-        if (res.status >= 200 && res.status < 300 && res.contentType.toLowerCase().includes("html")) {
-          const norm = res.url.replace(/\/+$/, "");
-          if (!visited.has(norm)) {
-            visited.add(norm);
-            pages.push(parseSinglePageContent(res.text, res.url, res.status));
-          }
-        }
-      } catch {}
-    }),
-  );
+        const res = await safeFetchText(link,200000,6000);
+        if (new URL(res.url).origin !== origin || complete.has(res.url) || res.status < 200 || res.status >= 300 ||
+            !res.contentType.toLowerCase().includes("html")) return;
+        const page = parseSinglePageContent(res.text,res.url,res.status);
+        complete.add(res.url);
+        pages.push(page);
+        discover(page);
+      } catch { /* Leave unreachable links listed as discovered only. */ }
+    }));
+  }
 
   // Aggregate unique fonts & images across all crawled pages
   const fontMap = new Map();

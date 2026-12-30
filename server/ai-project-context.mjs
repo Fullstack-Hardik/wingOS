@@ -17,7 +17,7 @@ const plain = (v, depth = 0) => {
 
 export function boundedKnowledge(value) {
   if (!value || typeof value !== "object") return null;
-  const fields = ["audit","threadGoals","revision","http","browser","network","console","seo","tls","lighthouse","latestMonitor","content","source","findings","api"];
+  const fields = ["controls","audit","threadGoals","revision","http","browser","network","console","seo","tls","lighthouse","latestMonitor","content","source","findings","api"];
   const obj = Object.fromEntries(fields.filter(k => k in value).map(k => [k,plain(value[k])]));
   if (JSON.stringify(obj.audit || {}).length > 8500) {
     delete obj.audit.examples;
@@ -37,7 +37,7 @@ export function boundedKnowledge(value) {
   }
   if (JSON.stringify(obj).length <= max) return obj;
   const reduced = { audit: obj.audit, revision: text(obj.revision), partial: true };
-  for (const key of ["seo", "http", "browser", "findings"]) {
+  for (const key of ["controls", "seo", "http", "browser", "findings"]) {
     if (JSON.stringify({ ...reduced, [key]: obj[key] }).length <= max) reduced[key] = obj[key];
   }
   return reduced;

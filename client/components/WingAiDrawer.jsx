@@ -5,7 +5,7 @@ import {
   Copy,
   Check,
   Plus,
-  Send,
+  ArrowUp,
   History,
   FileCode2,
   Sparkles,
@@ -96,7 +96,7 @@ export default function WingAiDrawer({
   const dialog = useRef(null);
   const closing = useRef(false);
   const [picker, setPicker] = useState(false);
-  const modes = { fast: "Quick answer", balanced: "Code review", deep: "Deep analysis" };
+  const modes = { fast: "Quick", balanced: "Balanced", deep: "Deep" };
   function animatePanel(reverse) {
     const el = dialog.current;
     if (!el?.animate || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
@@ -142,6 +142,7 @@ export default function WingAiDrawer({
 
   useEffect(() => {
     if (open && dialog.current && !dialog.current.open) { dialog.current.showModal(); animatePanel(false); }
+    if (open && section==="security" && !draft.trim()) setDraft("Review source controls, header evidence and TLS. Show what was measured, cite verified configuration locations and suggest defensive checks for unverified items.");
     if (open && details?.seoFocus && !draft.trim()) {
       const f = details.seoFocus;
       setDraft(`Review the current ${f.category} report. Prioritize failures and warnings by impact. Separate measurement errors and manual checks. Suggest minimal fixes with evidence and retest steps. Preserve passing checks.`);
@@ -374,8 +375,8 @@ export default function WingAiDrawer({
       }}
       aria-label="Wing AI"
     >
-      {/* Clean Header: Label pill "Wing AI" + Auto sense button on the right */}
-      <header className="wingAiChatHead">
+
+      <div className="wingAiChatHead wingInlineTools">
         <div className="wingAiHeaderLabel">
 
           <strong>Wing AI</strong>
@@ -416,7 +417,7 @@ export default function WingAiDrawer({
             <X size={15} />
           </button>
         </div>
-      </header>
+      </div>
 
       {/* Expandable Chat History popover */}
       {historyOpen && (
@@ -628,8 +629,11 @@ export default function WingAiDrawer({
           <div className="wingAiComposerFoot">
             <div className="wingAiComposerLeft">
               <div className="wingMode" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setPicker(false)}}>
-                <button type="button" disabled={pending} aria-expanded={picker} onClick={()=>setPicker(!picker)}>{modes[speedMode]} ⌄</button>
-                {picker && <div role="group" aria-label="Model mode">{Object.entries(modes).map(([id,name])=>
+                <button type="button" disabled={pending} aria-label={"Analysis depth · "+modes[speedMode]} title="Adjust analysis depth" aria-expanded={picker} onClick={()=>setPicker(!picker)}>
+                  <svg width="26" height="21" viewBox="0 0 30 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                    <path d="M3 17C6 6 14 5 11 12S4 21 6 14Q14 0 18 7Q21 12 14 17Q8 21 13 12Q23 0 24 9Q24 15 19 17Q16 18 20 13T28 10"/>
+                  </svg><span>{modes[speedMode]}</span> ⌃</button>
+                {picker && <div role="group" aria-label="Model mode"><label className="wingDepth">Analysis depth<input type="range" min="0" max="2" step="1" value={Object.keys(modes).indexOf(speedMode)} aria-valuetext={modes[speedMode]} onChange={e=>setSpeedMode(Object.keys(modes)[Number(e.target.value)])}/></label>{Object.entries(modes).map(([id,name])=>
                   <button type="button" key={id} aria-pressed={speedMode===id} onClick={()=>{setSpeedMode(id);setPicker(false);input.current?.focus()}}>
                     {name}<small>{id==="fast"?"GPT-OSS 20B":id==="balanced"?"Writer · evidence and fixes":"Planner + writer"}</small>
                   </button>)}</div>}
@@ -662,7 +666,7 @@ export default function WingAiDrawer({
               disabled={syncing || pending || !draft.trim()}
               aria-label="Send message"
             >
-              <Send size={12} /> Send
+              <ArrowUp size={19} strokeWidth={2.5} />
             </button>
           </div>
         </div>
