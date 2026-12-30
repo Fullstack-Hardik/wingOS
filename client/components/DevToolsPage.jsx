@@ -1,7 +1,7 @@
 "use client";
 import {useEffect,useMemo,useRef,useState} from "react";
 import {Globe,Network,TerminalSquare,Code2,ExternalLink,RefreshCw,Monitor,Smartphone} from "lucide-react";
-import {api,analysisJob} from "../lib/api.mjs";
+import {api,analysisJob,trackJob} from "../lib/api.mjs";
 import {observedPage,browserSnapshot,projectPage,readInspector,reviewPage} from "../lib/inspector.mjs";
 import "./devtools.css";
 
@@ -112,23 +112,36 @@ export default function DevToolsPage({project,code,onInspection,onSource}) {
     if(url) onInspection(reviewPage(project,code,url,doc,live,rows,paths));
     else onInspection(null);
   },[url,doc,live,rows,paths,project,code,onInspection]);
+  const [stage,setStage]=useState("");
   async function capture() {
     const id=++run.current;
     sample(true); fail(""); show(false); channel.current?.close(); channel.current=null;
     try {
-      const result=await api("inspect/deep",{url,devtools:true,device:mobile?"mobile":"desktop"});
+      setStage("Starting capture…");
+      const job=await api("inspect/deep",{url,devtools:true,background:true,device:mobile?"mobile":"desktop"});
+      const response=job.id ? await trackJob(job.id,"devtools",{url},stage=>{
+        if (id===run.current) setStage(stage);
+      }) : {capture:job};
+      if (id!==run.current) return;
+      if (response.http) {
+        connect(null);
+        setScan({...response.http,url});
+        fail(response.warning || "Browser unavailable. Showing HTTP sample.");
+        return;
+      }
+      const result=response.capture;
       if (id!==run.current) return;
       const snapshot=browserSnapshot(root,result);
       if (!projectPage(root,snapshot.url)) { setRoot(snapshot.url); setTarget(snapshot.url); }
       connect(snapshot);
-      if (result.warning) fail(result.warning);
+      if (response.warning || result.warning) fail(response.warning || result.warning);
       else if (!snapshot.image) fail("Viewport unavailable. Captured data is shown below.");
     } catch (err) {
       if (id===run.current) {
         if (!doc) await inspect(url);
         if (id===run.current) fail(err.message+" Browser capture unavailable. Showing available HTTP evidence.");
       }
-    } finally { if (id===run.current) sample(false); }
+    } finally { if (id===run.current) {sample(false);setStage("");} }
   }
   async function measure() {
     const id=++run.current;
@@ -162,7 +175,8 @@ export default function DevToolsPage({project,code,onInspection,onSource}) {
         <button className="btn small secondary"><RefreshCw size={14}/> Inspect</button>
         <a href={url} target="_blank" rel="noreferrer" aria-label="Open page in new tab"><ExternalLink size={16}/></a>
       </form>
-      {live?.light&&<p className="dtAmber">Partial browser capture · images, media and fonts excluded to limit memory. Inspect again for public asset checks.</p>}
+      {sampling&&stage&&<p role="status">{stage}</p>}
+      {live?.light&&<p className="dtAmber">Partial browser capture · images, media, fonts and external scripts excluded to limit memory. Inspect again for public asset checks.</p>}
       {live?.image&&<details open><summary>Browser snapshot · {new Date(live.at).toLocaleTimeString()}</summary><img alt="Captured viewport" src={live.image} style={{maxWidth:"100%",maxHeight:"54vh",display:"block",margin:"auto"}}/></details>}
       {preview&&<><div className="dtLine"><button className="btn small secondary" aria-pressed={mobile} onClick={()=>size(!mobile)}><Smartphone size={14}/>{mobile?"Full width":"Mobile width"}</button>
         <small>{live?"Inspector connected":"Preview only · If embedding is blocked, open the page in a new tab."}</small></div>

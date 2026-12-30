@@ -85,7 +85,7 @@ async function respondToAudit(res, job, background, run) {
     });
     delete entry.partial;
     if (!background) return sendJson(res, result);
-    await save("done",result);
+    await save("done",result?.capture ? {capture:{...result.capture,preview:undefined,console:[],partial:true},warning:"Recovered network and DOM only. Screenshot and console were not persisted."} : result);
     Object.assign(entry, { result, state: "done" });
   } catch (error) {
     console.error("[audit]", job.type, error.name, error.code || "failed");
@@ -1230,6 +1230,25 @@ const server = createServer(async (req, res) => {
           throttle: ["none", "fast4g", "slow4g", "offline"].includes(body?.throttle) ? body.throttle : "none",
           disableCache: body?.disableCache === true,
         };
+        if (options.devtools && body?.background === true) {
+          const url = target(body.url);
+          if (inspectionBusy(owner)) return fail("Another inspection is running.",409);
+          const job = createJob(owner,"devtools",{key:JSON.stringify([path,url,options.device]),url});
+          return respondToAudit(res,job,true,async checkpoint=>{
+            updateJobStage(job.id,"Sampling public assets","RUNNING");
+            const http = await scanNetwork(url).catch(()=>null);
+            if (http) await checkpoint({http, warning:"Browser interrupted. Public asset sample recovered."});
+            try {
+              const capture = await runDeepWebsiteInspection(url,{...options,onStage:stage=>updateJobStage(job.id,stage,"RUNNING")});
+              finishJob(job.id,"COMPLETED");
+              return {capture};
+            } catch (err) {
+              if (!http) throw err;
+              finishJob(job.id,"PARTIALLY COMPLETED",err.message);
+              return {http,warning:err.message};
+            }
+          });
+        }
         const result = await runDeepWebsiteInspection(target(body?.url), options);
         if (body?.projectId && /^[a-f0-9-]{36}$/.test(String(body.projectId))) {
           const owned = await db.projects.get(owner, body.projectId);

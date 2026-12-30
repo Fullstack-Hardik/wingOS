@@ -177,6 +177,7 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
 
     // Block private/metadata IPs on sub-requests too (SSRF protection).
     await context.route("**/*", async (route) => {
+      if (light && route.request().resourceType()==="script" && new URL(reqUrl).origin!==safeUrl.origin) return route.abort("blockedbyclient");
       if (light && ["media","image","font"].includes(route.request().resourceType())) return route.abort("blockedbyclient");
       const reqUrl = route.request().url();
       if (isUrlBlockedForSubrequest(reqUrl, local)) {
@@ -267,6 +268,7 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
     };
 
     cdp.on("Network.requestWillBeSent", (ev) => {
+      if (light && ev.type==="Script" && !ev.request.url.startsWith(safeUrl.origin+"/")) return;
       if (light && ["Media","Image","Font"].includes(ev.type)) return;
       if (ev.redirectResponse) {
         const previous=networkMap.get(ev.requestId);
