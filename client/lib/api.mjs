@@ -129,9 +129,9 @@ async function pollJob(id, onStage) {
         await new Promise(resolve=>setTimeout(resolve,2500));
         continue;
       }
-      if (++failures >= 3 || ![502, 503, 504].includes(e.status)) throw e;
+      if (++failures >= 6 || ![502, 503, 504].includes(e.status)) throw e;
       onStage?.("Backend reconnecting. Checking saved job…");
-      await new Promise(resolve => setTimeout(resolve, 5000));
+      await new Promise(resolve => setTimeout(resolve, 4000));
       continue;
     }
     failures = 0;

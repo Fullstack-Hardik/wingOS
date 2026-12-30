@@ -1181,7 +1181,12 @@ const server = createServer(async (req, res) => {
     if (jobMatch && method === "GET") {
       const job = inspectionJobs.get(jobMatch[1]);
       if (!job || job.owner !== owner) {
-        const saved = await db.auditJobs?.read(jobMatch[1], owner);
+        let saved = null;
+        try {
+          saved = await db.auditJobs?.read(jobMatch[1], owner);
+        } catch {
+          saved = null;
+        }
         if (!saved) return fail("No saved result. Start a new analysis.", 404);
         if (saved.state === "partial") return sendJson(res, {state:"done",result:saved.result});
         if (saved.state === "running") return sendJson(res, {state:"failed",error:"Worker restarted before the first measurement. Run analysis again."});
