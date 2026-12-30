@@ -13,7 +13,7 @@ import {
   Paperclip,
   Zap,
 } from "lucide-react";
-import { AgentWorkflow, AiSpeedToggle, Markdown, PixelDotsLoader } from "./ui/ai-agent-response";
+import { AgentWorkflow, Markdown, PixelDotsLoader } from "./ui/ai-agent-response";
 import { api } from "../lib/api.mjs";
 
 export function WingAiIcon({ size = 16 }) {
@@ -60,6 +60,8 @@ const sourcePath = (value) =>
 export default function WingAiDrawer({
   open,
   onClose,
+  syncing,
+  syncError,
   project,
   scope,
   section,
@@ -81,17 +83,40 @@ export default function WingAiDrawer({
   const [threads, setThreads] = useState(() => restore(scope, section));
   const [threadId, setThreadId] = useState(() => threads[0]?.id);
   const [draft, setDraft] = useState("");
-  const [speedMode, setSpeedMode] = useState("fast");
+  const [speedMode, setSpeedMode] = useState("balanced");
   const [copiedIdx, setCopiedIdx] = useState(-1);
   const [promptBusyIdx, setPromptBusyIdx] = useState(-1);
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [includeSource, setIncludeSource] = useState(false);
+  const [includeSource, setIncludeSource] = useState(true);
   const [attachments, setAttachments] = useState([]);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [selectedFinding, setSelectedFinding] = useState(null);
 
   const dialog = useRef(null);
+  const closing = useRef(false);
+  const [picker, setPicker] = useState(false);
+  const modes = { fast: "Quick answer", balanced: "Code review", deep: "Deep analysis" };
+  function animatePanel(reverse) {
+    const el = dialog.current;
+    if (!el?.animate || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const box = el.getBoundingClientRect();
+    const source = document.querySelector(".wingNextToggle");
+    const origin = source?.getBoundingClientRect();
+    const x = (origin ? origin.left + origin.width/2 : innerWidth-50) - box.left - box.width/2;
+    const y = (origin ? origin.top + origin.height/2 : innerHeight-40) - box.top - box.height/2;
+    return el.animate([
+      {transform:"translate("+x+"px,"+y+"px) scale(.08)",opacity:0},
+      {transform:"translate(0,0) scale(1)",opacity:1}
+    ],{duration:reverse?200:320,easing:reverse?"ease-in":"cubic-bezier(.2,.8,.2,1)",direction:reverse?"reverse":"normal",fill:"both"});
+  }
+  function dismiss() {
+    if (closing.current) return;
+    closing.current = true;
+    const motion = animatePanel(true);
+    if (motion) motion.finished.then(onClose,onClose);
+    else onClose();
+  }
   const threadRef = useRef(null);
   const controller = useRef(null);
   const input = useRef(null);
@@ -99,12 +124,12 @@ export default function WingAiDrawer({
 
   const active = threads.find((t) => t.id === threadId) || threads[0];
   const messages = active?.messages || [];
-  const canReadSource = Boolean(linked && /^[a-f0-9]{40}$/i.test(repoCode?.commit || ""));
+  const canReadSource = Boolean(linked && !syncError && /^[a-f0-9]{40}$/i.test(repoCode?.commit || ""));
 
   const revision = section === "performance"
     ? [repoCode?.commit, audit?.measuredAt || knowledge.seo?.at, audit?.provider, audit?.focus, audit?.source].join(":")
     : knowledge.revision;
-  const projectKnowledge = { ...knowledge, audit, api: section === "api-testing" ? details : undefined };
+  const projectKnowledge = { ...knowledge, source:syncError ? {status:"Refresh failed. Source unverified."} : knowledge.source, threadGoals: messages.filter(m=>m.section===section).slice(-3).map(m=>m.question.slice(0,150)), audit, api: section === "api-testing" ? details : undefined };
 
   const save = (next) => {
     setThreads(next);
@@ -116,7 +141,7 @@ export default function WingAiDrawer({
   };
 
   useEffect(() => {
-    if (open && dialog.current && !dialog.current.open) dialog.current.showModal();
+    if (open && dialog.current && !dialog.current.open) { dialog.current.showModal(); animatePanel(false); }
     if (open && details?.seoFocus && !draft.trim()) {
       const f = details.seoFocus;
       setDraft(`Review the current ${f.category} report. Prioritize failures and warnings by impact. Separate measurement errors and manual checks. Suggest minimal fixes with evidence and retest steps. Preserve passing checks.`);
@@ -175,7 +200,7 @@ export default function WingAiDrawer({
   async function send(e) {
     e.preventDefault();
     const question = draft.trim();
-    if (!question || pending || controller.current || !active) return;
+    if (syncing || !question || pending || controller.current || !active) return;
     const request = new AbortController();
     controller.current = request;
     setPending(true);
@@ -223,7 +248,7 @@ export default function WingAiDrawer({
             selectedFinding: safeFinding,
             attachedFiles: attachedPayload.length ? attachedPayload : undefined,
             previous: messages
-              .filter((m) => !["performance", "devtools"].includes(section) || m.revision === revision)
+              .filter((m) => m.revision === revision)
               .slice(-3)
               .map((m) => ({ q: m.question.slice(0, 180), a: m.answer.slice(0, 280) })),
           }).slice(0, 2000),
@@ -234,6 +259,7 @@ export default function WingAiDrawer({
       if (!result.output) throw Error("No answer returned.");
       const entry = {
         question,
+        section,
         attachedNames: attachments.map((a) => a.name),
         answer: result.output,
         trace: result.trace || [],
@@ -280,7 +306,7 @@ export default function WingAiDrawer({
         title: `Prompt for: ${String(msg.question || "").slice(0, 60)}`,
         prompt: [
           `User goal: ${String(msg.question || "").slice(0, 1600)}`,
-          section === "performance"
+          (msg.revision !== revision || section === "performance")
             ? "Use only the current report and source evidence. Treat any measurements in the old question as historical. Prioritize actionable checks, preserve passes and give a retest for each change."
             : `Prior analysis summary: ${String(msg.answer || "").slice(0, 1000)}`,
           "Create a ready-to-paste engineering prompt with minimal edits and verification steps.",
@@ -288,6 +314,7 @@ export default function WingAiDrawer({
         project: { name: project.name, envType: project.envType },
         projectId: project.localOnly ? undefined : project.id,
         projectKnowledge,
+        selectedSource: sourcePath(activeFile?.path) ? {file:activeFile.path,line:highlightLines[0] || 1} : undefined,
         includeSource: includeSource && canReadSource,
         repoRevision: canReadSource ? repoCode.commit : undefined,
         evidence: JSON.stringify({
@@ -339,10 +366,10 @@ export default function WingAiDrawer({
     <dialog
       className="wingAiChatShell wingAiDarker"
       ref={dialog}
-      onClose={onClose}
+      onCancel={e=>{e.preventDefault();dismiss()}}
       onClick={(e) => {
         if (e.target === dialog.current && e.clientX < dialog.current.getBoundingClientRect().left) {
-          onClose();
+          dismiss();
         }
       }}
       aria-label="Wing AI"
@@ -350,9 +377,7 @@ export default function WingAiDrawer({
       {/* Clean Header: Label pill "Wing AI" + Auto sense button on the right */}
       <header className="wingAiChatHead">
         <div className="wingAiHeaderLabel">
-          <span className="wingAiGlowIcon">
-            <WingAiIcon size={14} />
-          </span>
+
           <strong>Wing AI</strong>
         </div>
 
@@ -387,7 +412,7 @@ export default function WingAiDrawer({
           >
             <Plus size={15} />
           </button>
-          <button type="button" className="wingAiIconBtn" aria-label="Close Wing AI" onClick={onClose}>
+          <button type="button" className="wingAiIconBtn" aria-label="Close Wing AI" onClick={dismiss}>
             <X size={15} />
           </button>
         </div>
@@ -434,10 +459,10 @@ export default function WingAiDrawer({
       <div className="wingAiChatFeed wingAiNoScroll" ref={threadRef} aria-live="polite">
         {!messages.length && !pending && (
           <div className="wingAiWelcome">
-            <span className="wingAiWelcomeOrb">
-              <WingAiIcon size={20} />
-            </span>
-            <h2>Wing AI</h2>
+            <h2>Review {label || "this project"}</h2>
+            <p>{syncing ? "Refreshing source…" : canReadSource && includeSource ? "Relevant code excerpts from "+repoCode.commit.slice(0,8)+" will be sent with your question." : "Using available project evidence."}</p>
+            {["What should I fix first and why?", "Write a fix prompt with acceptance tests"].map(q=>
+              <button className="wingSuggestion" key={q} onClick={()=>{setDraft(q);input.current?.focus()}}>{q}</button>)}
           </div>
         )}
 
@@ -494,7 +519,7 @@ export default function WingAiDrawer({
                   <button
                     type="button"
                     className="wingAiGenPromptBtn"
-                    disabled={pending || promptBusyIdx >= 0}
+                    disabled={syncing || pending || promptBusyIdx >= 0}
                     onClick={() => generatePromptFor(m, i)}
                     title="Generate a detailed, ready-to-paste coding prompt"
                   >
@@ -516,7 +541,7 @@ export default function WingAiDrawer({
                 <div className="wingAiPromptCard">
                   <div className="wingAiPromptCardHead">
                     <span>
-                      <Wand2 size={11} /> {section === "performance" && m.promptRevision !== revision
+                      <Wand2 size={11} /> {m.promptRevision !== revision
                         ? "Previous context · Regenerate for current results" : "Engineered Prompt"}
                       {m.generatedPromptMs ? ` · ${m.generatedPromptMs}ms` : ""}
                     </span>
@@ -591,7 +616,7 @@ export default function WingAiDrawer({
             value={draft}
             disabled={pending}
             onChange={(e) => setDraft(e.target.value)}
-            placeholder="Ask Wing AI…"
+            placeholder="Ask about a file, an error or a report…"
             rows={2}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -602,7 +627,13 @@ export default function WingAiDrawer({
           />
           <div className="wingAiComposerFoot">
             <div className="wingAiComposerLeft">
-              <AiSpeedToggle value={speedMode} onChange={setSpeedMode} disabled={pending} />
+              <div className="wingMode" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setPicker(false)}}>
+                <button type="button" disabled={pending} aria-expanded={picker} onClick={()=>setPicker(!picker)}>{modes[speedMode]} ⌄</button>
+                {picker && <div role="group" aria-label="Model mode">{Object.entries(modes).map(([id,name])=>
+                  <button type="button" key={id} aria-pressed={speedMode===id} onClick={()=>{setSpeedMode(id);setPicker(false);input.current?.focus()}}>
+                    {name}<small>{id==="fast"?"GPT-OSS 20B":id==="balanced"?"Writer · evidence and fixes":"Planner + writer"}</small>
+                  </button>)}</div>}
+              </div>
               <button
                 type="button"
                 className="wingAiAttachBtn"
@@ -614,7 +645,7 @@ export default function WingAiDrawer({
                 <span>Attach</span>
               </button>
               {canReadSource && (
-                <label className="wingAiSourceCheck" title="Include up to 3 repository excerpts">
+                <label className="wingAiSourceCheck" title="Send up to 3 redacted repository excerpts to the AI provider">
                   <input
                     type="checkbox"
                     checked={includeSource}
@@ -628,7 +659,7 @@ export default function WingAiDrawer({
             <button
               type="submit"
               className="wingAiSendBtn"
-              disabled={pending || !draft.trim()}
+              disabled={syncing || pending || !draft.trim()}
               aria-label="Send message"
             >
               <Send size={12} /> Send

@@ -2,7 +2,7 @@
 import {useEffect,useMemo,useRef,useState} from "react";
 import {Globe,Network,TerminalSquare,Code2,ExternalLink,RefreshCw,Monitor,Smartphone} from "lucide-react";
 import {api,analysisJob} from "../lib/api.mjs";
-import {projectPage,readInspector,reviewPage} from "../lib/inspector.mjs";
+import {browserSnapshot,projectPage,readInspector,reviewPage} from "../lib/inspector.mjs";
 import "./devtools.css";
 
 const tabs=["Network","Console","Elements","Routes","Media","Sources","Performance","Application","Security"];
@@ -40,7 +40,7 @@ function NetworkView({rows}) {
 }
 
 export default function DevToolsPage({project,code,onInspection,onSource}) {
-  const root=projectPage(project.url,project.url);
+  const root=projectPage(project.url,project.url?.split(/[?#]/)[0]);
   const [target,setTarget]=useState(root), [address,edit]=useState(root), [preview,show]=useState(false);
   const [mobile,size]=useState(false), [reload,bump]=useState(0), [tab,select]=useState("Network");
   const [live,connect]=useState(null), [docs,save]=useState({}), [scan,setScan]=useState(null);
@@ -78,7 +78,8 @@ export default function DevToolsPage({project,code,onInspection,onSource}) {
     try {
       const result=await api("seo/content-audit",{url:value,single:!all},"POST",controller.signal);
       if(controller.signal.aborted) return;
-      const first=result.pages[0];
+      const first=result.pages?.[0];
+      if (!first) throw Error("No HTML document returned. Try Capture browser.");
       if(!projectPage(root,first?.url)) throw Error("Redirected outside this project. Connect the final URL to inspect it.");
       const next={};
       result.pages.forEach((p,i)=>{
@@ -106,6 +107,20 @@ export default function DevToolsPage({project,code,onInspection,onSource}) {
     if(url) onInspection(reviewPage(project,code,url,doc,live,rows,paths));
     else onInspection(null);
   },[url,doc,live,rows,paths,project,code,onInspection]);
+  async function capture() {
+    const id=++run.current;
+    sample(true); fail(""); show(false); channel.current?.close(); channel.current=null;
+    try {
+      const result=await analysisJob("deep",url,{devtools:true,capturePreview:true,device:mobile?"mobile":"desktop"});
+      if (id!==run.current) return;
+      const snapshot=browserSnapshot(root,result);
+      connect(snapshot);
+      if (result.warning) fail(result.warning);
+      else if (!snapshot.image) fail("Viewport unavailable. Captured data is shown below.");
+    } catch (err) {
+      if (id===run.current) fail(err.message+" Public HTML and asset sampling are still available.");
+    } finally { if (id===run.current) sample(false); }
+  }
   async function measure() {
     const id=++run.current;
     sample(true);fail("");
@@ -116,7 +131,7 @@ export default function DevToolsPage({project,code,onInspection,onSource}) {
     finally{if(id===run.current)sample(false)}
   }
   const assets=[...new Map([...(doc?.assets||[]),...(doc?.images||[]).map(i=>({url:i.url,tag:"img"})),...rows.filter(r=>/Images|Fonts|Media|audio|video|JavaScript|CSS/i.test(humanType(r))).map(r=>({tag:humanType(r),url:r.url}))].filter(a=>safeHref(a.url)).map(a=>[a.url,a])).values()];
-  const missing=<p>Open the preview with the Inspector installed to see live page data.</p>;
+  const missing=<p>Choose Capture browser for a snapshot, or connect the preview script for live updates.</p>;
   const stats=[
     [Globe,"Known pages",paths.length,"Routes","blue"],
     [Network,"Requests",rows.length || (live?0:"—"),"Network","green"],
@@ -126,8 +141,10 @@ export default function DevToolsPage({project,code,onInspection,onSource}) {
   if(!root) return <div className="auditPanel"><h1>DevTools</h1><p>Connect a website URL to inspect pages.</p></div>;
   return <div className="flow wingDT">
     <div className="flatBar overviewActions"><h1>DevTools</h1>
+      <button className="btn small secondary" disabled={sampling} onClick={()=>size(!mobile)}>{mobile?"Mobile":"Desktop"}</button>
+      <button className="btn small" disabled={sampling} onClick={capture}>{sampling?"Measuring…":"Capture browser"}</button>
       <button className="btn small secondary" disabled={waiting} onClick={()=>inspect(url,true)}>Scan linked pages</button>
-      <button className="btn small" disabled={host===new URL(root).origin} onClick={()=>{resetFrame();show(!preview)}}><Monitor size={15}/>{preview?"Close preview":"Open preview"}</button>
+      <button className="btn small" disabled={sampling||host===new URL(root).origin} onClick={()=>{resetFrame();show(!preview)}}><Monitor size={15}/>{preview?"Close preview":"Open preview"}</button>
     </div>
     <section className="auditPanel">
       <form className="dtLine" onSubmit={e=>{e.preventDefault();navigate(address)}}>
@@ -136,6 +153,7 @@ export default function DevToolsPage({project,code,onInspection,onSource}) {
         <button className="btn small secondary"><RefreshCw size={14}/> Inspect</button>
         <a href={url} target="_blank" rel="noreferrer" aria-label="Open page in new tab"><ExternalLink size={16}/></a>
       </form>
+      {live?.image&&<details open><summary>Browser snapshot · {new Date(live.at).toLocaleTimeString()}</summary><img alt="Captured viewport" src={live.image} style={{maxWidth:"100%",maxHeight:"54vh",display:"block",margin:"auto"}}/></details>}
       {preview&&<><div className="dtLine"><button className="btn small secondary" aria-pressed={mobile} onClick={()=>size(!mobile)}><Smartphone size={14}/>{mobile?"Full width":"Mobile width"}</button>
         <small>{live?"Inspector connected":"Preview only · If embedding is blocked, open the page in a new tab."}</small></div>
         <iframe key={target+reload} ref={frame} onLoad={handshake} title="Project preview" sandbox="allow-scripts allow-same-origin allow-forms" referrerPolicy="no-referrer" src={target} style={{maxWidth:mobile?390:"100%"}}/></>}
@@ -149,7 +167,7 @@ export default function DevToolsPage({project,code,onInspection,onSource}) {
       <div className="tbCardTop"><Icon size={16} className="tbIcon"/><span>{label}</span></div><div className="tbMetric">{value}</div></button>)}</div>
     <section className="auditPanel">
       <nav aria-label="Inspection panels">{tabs.map(t=><button key={t} aria-pressed={tab===t} onClick={()=>select(t)}>{t}</button>)}</nav>
-      <div className="dtLine"><strong>{new URL(url).pathname}</strong><small role="status">{waiting?"Reading public HTML…":live?"Inspector · live":current?"HTTP sample":doc?"Public HTML · "+new Date(doc.at).toLocaleTimeString():"Page not measured"}{(live?.limited||current?.limited)?" · partial":""}</small>
+      <div className="dtLine"><strong>{new URL(url).pathname}</strong><small role="status">{waiting?"Reading public HTML…":live?.snapshot?"Browser snapshot":live?"Inspector · live":current?"HTTP sample":doc?"Public HTML · "+new Date(doc.at).toLocaleTimeString():"Page not measured"}{(live?.limited||current?.limited)?" · partial":""}</small>
         {!live&&tab==="Network"&&<button disabled={sampling} className="btn small secondary" onClick={measure}>{sampling?"Checking assets…":"Measure public assets"}</button>}
         {doc?.url&&doc.url!==url&&<small>Redirected to {doc.path}</small>}
         {!doc&&!waiting&&<button className="btn small secondary" onClick={()=>inspect(url)}>Read HTML</button>}</div>
@@ -166,7 +184,7 @@ export default function DevToolsPage({project,code,onInspection,onSource}) {
         {!assets.some(a=>/script|css|link/i.test(a.tag)===(tab==="Sources"))&&<p>No matching assets recorded.</p>}
         {tab==="Sources"&&<><h3>Indexed project files</h3>{code.paths?.map((p,i)=><button className="dtEntry textLink" onClick={()=>onSource(p,1)} key={i}>{p}</button>)}</>}</>}
       {tab==="Performance"&&<><p>Document HTTP · {ms(doc?.ms)}　 Browser first byte · {ms(live?.ttfb)}　 Window load · {ms(live?.load)}</p><h3>Total measured duration by type (ms)</h3><Bars values={rows.reduce((acc,r)=>{if(r.durationMs!=null)acc[humanType(r)]=(acc[humanType(r)]||0)+r.durationMs;return acc},Object.create(null))}/></>}
-      {tab==="Application"&&(live?<p>Browser · {live.online?"Online":"Offline"}　 Service worker · {live.worker?"Controlling page":"No active controller"}</p>:missing)}
+      {tab==="Application"&&(live?.snapshot?<p>Service workers blocked in isolated capture　 Cache stores · {live.caches ?? "Unmeasured"}</p>:live?<p>Browser · {live.online?"Online":"Offline"}　 Service worker · {live.worker?"Controlling page":"No active controller"}</p>:missing)}
       {tab==="Security"&&(policy?<>{Object.entries(policy).map(([k,v])=><div className="dtEntry" key={k}>{k} · {typeof v==="boolean"?(v?"Present":"Absent"):v||"Not declared"}</div>)}</>:<p>Inspect this page directly to read its response policies.</p>)}
     </section>
   </div>;

@@ -95,10 +95,10 @@ export const PROJECT_SECTIONS = [
   { id: "api-testing", label: "API Testing", icon: Send, group: "Inspect" },
   { id: "performance", label: "Metrics & SEO", icon: Gauge, group: "Inspect" },
   { id: "security", label: "Security", icon: ShieldCheck, group: "Analyze" },
-  { id: "traffic-testing", label: "Traffic Testing", icon: Users, group: "Analyze" },
-  { id: "monitoring-sdk", label: "Monitoring SDK", icon: PlugZap, group: "Analyze" },
-  { id: "source-mindmap", label: "Source & Mindmap", icon: FolderGit2, group: "Source" },
-  { id: "reports", label: "Reports", icon: FileJson, group: "Source" },
+  { id: "source-mindmap", label: "Source map", icon: FolderGit2, group: "Analyze" },
+  { id: "monitoring-sdk", label: "Monitoring SDK", icon: PlugZap, group: "Monitor" },
+  { id: "traffic-testing", label: "Traffic Testing", icon: Users, group: "Monitor" },
+  { id: "reports", label: "Reports", icon: FileJson, group: "Monitor" },
 ];
 
 const REPORT_CATEGORIES = [
@@ -669,6 +669,9 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
       }
     };
   }
+  useEffect(() => {
+    if (wingAiOpen && linked && autoSync) syncNow.current?.();
+  }, [wingAiOpen, linked, autoSync]);
   const renderReview = (details = {}) => (
     <QuickReview onOpen={() => {setAiDetails(details);setWingAiOpen(true)}}/>
   );
@@ -1435,10 +1438,10 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
           project={project} scope={scope} section={section}
           label={PROJECT_SECTIONS.find(item=>item.id===section)?.label || section}
           audit={section === "performance" ? auditContext(lhAudit, seoFocus, linked ? code.commit : null, syncError) : null}
-          details={seoFocus ? { ...aiDetails, seoFocus } : aiDetails} findings={inspecting ? inspection?.findings || [] : findings} knowledge={inspecting ? inspection?.knowledge || {} : knowledge}
+          details={seoFocus ? { ...aiDetails, seoFocus } : aiDetails} findings={inspecting ? inspection?.findings || [] : findings} knowledge={inspecting ? inspection?.knowledge || {source:knowledge.source} : knowledge}
           refreshStatus={refreshStatus} autoSync={autoSync} onToggleSync={()=>setAutoSync(prev=>{try{localStorage.setItem("auto:"+scope,prev?"off":"on")}catch{}return !prev})}
           activeFile={activeFile} highlightLines={highlightLines}
-          repoCode={code} linked={linked}
+          syncError={syncError} syncing={syncing} repoCode={code} linked={linked}
           onOpenSource={(path,line)=>{setWingAiOpen(false);openFileInEditor(path,line)}}
           onOpenCodeInEditor={(snippet, lang) => {
             const extMap = { javascript: "js", js: "js", jsx: "jsx", typescript: "ts", ts: "ts", tsx: "tsx", css: "css", json: "json", html: "html", python: "py", sql: "sql", bash: "sh", sh: "sh" };

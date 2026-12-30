@@ -17,7 +17,7 @@ const plain = (v, depth = 0) => {
 
 export function boundedKnowledge(value) {
   if (!value || typeof value !== "object") return null;
-  const fields = ["audit","revision","http","browser","network","console","seo","tls","lighthouse","latestMonitor","content","source","findings","api"];
+  const fields = ["audit","threadGoals","revision","http","browser","network","console","seo","tls","lighthouse","latestMonitor","content","source","findings","api"];
   const obj = Object.fromEntries(fields.filter(k => k in value).map(k => [k,plain(value[k])]));
   if (JSON.stringify(obj.audit || {}).length > 8500) {
     delete obj.audit.examples;
@@ -74,6 +74,10 @@ export function chooseSourceCandidates(value, selectedSource, question = "") {
     const base=file.split("/").at(-1).toLowerCase();
     if(q.includes(file.toLowerCase()) || q.includes(base)) add(file,1,70);
   }
+  if (!uniq.size && paths.length) {
+    const entry = paths.find(p => /(?:^|\/)(page|app|index|main|layout)\.[jt]sx?$/i.test(p));
+    add(entry || paths[0],1,1);
+  }
   const primary=[...uniq.values()].sort((a,b)=>b.rank-a.rank)[0];
   if(primary) {
     for(const edge of array(source.imports).filter(e=>e?.from===primary.file && typeof e.target==="string" && e.target.startsWith("."))) {
@@ -94,7 +98,7 @@ export function sourceExcerpt(file, line) {
   if (!Number.isInteger(line) || line < 1 || line > rows.length) return null;
   const start = Math.max(1,line-12), end = Math.min(rows.length,line+18);
   const lines = rows.slice(start-1,end).map((raw,i) => {
-    const unsafe = /\b(?:authorization|cookie|password|secret|token|api[-_]?key|bearer|private.?key)\b|-----BEGIN|[\w.+-]+@[\w.-]+\.\w+|['"`][A-Za-z0-9+/=_-]{24,}['"`]/i.test(raw);
+    const unsafe = /(?:postgres(?:ql)?|mongodb(?:\+srv)?|mysql|redis):\/\/|\b(?:authorization|cookie|password|passwd|pwd|secret|token|api[-_]?key|bearer|private.?key)\b|-----BEGIN|[\w.+-]+@[\w.-]+\.\w+|['"`][A-Za-z0-9+/=_-]{24,}['"`]/i.test(raw);
     return (i+start)+": "+(unsafe ? "[redacted sensitive line]" : raw.slice(0,240));
   });
   return { path:file.path, ref:file.ref, startLine:start, endLine:end, snippet:lines.join("\n").slice(0,4200) };

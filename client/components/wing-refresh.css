@@ -1,0 +1,31 @@
+.wingNextToggle,.wingAiChatShell.wingAiDarker .wingAiChatHead{
+ background: radial-gradient(ellipse at 12% 0%,#92432688,transparent 65%),linear-gradient(115deg,#38231e,#211d24 68%,#392829) !important;
+ color:#fff4e9!important;border:1px solid #ff995a40!important
+}
+dialog.wingAiChatShell.wingAiDarker{animation:none!important;transform-origin:center;border-radius:20px;max-width:calc(100vw - 12px);box-shadow:0 24px 90px #0008}
+.wingAiChatShell::backdrop{background:#08090c80;backdrop-filter:blur(3px)}
+.wingAiChatShell .wingAiWelcome{display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center;padding:20px}
+.wingAiWelcome p{font-size:13px;line-height:1.6;max-width:36ch;color:#bdbabc}
+.wingAiChatShell .wingAiComposerBox,.wingAiChatShell .wingAiComposerInner,.wingAiChatShell .wingAiComposerFoot,.wingAiComposerLeft{overflow:visible!important}
+.wingAiChatShell .wingAiComposerLeft{flex-wrap:wrap;gap:6px}
+.wingMode{position:relative}
+.wingMode button,.wingAiWelcome .wingSuggestion{cursor:pointer;border-radius:12px;border:1px solid #ffffff21;background:#252529;color:#faf7f4;padding:8px 11px;font-family:inherit;font-size:12px;text-align:left}
+.wingMode>div{position:absolute;bottom:calc(100% + 10px);left:0;width:min(215px,68vw);background:#19191c;border:1px solid #ffffff25;box-shadow:0 16px 45px #0008;z-index:12;padding:6px;border-radius:16px}
+.wingMode>div button{display:block;width:100%;border:none;background:transparent}
+.wingMode small{display:block;color:#bcb9ba;margin-top:3px}
+.wingMode button[aria-pressed=true],.wingMode button:hover,.wingAiWelcome .wingSuggestion:hover{background:#ff935b26;color:#ffb282}
+.wsSidebar.sxpGrouped .sxpRailItem{border-radius:10px;min-height:39px}
+.wsSidebar.sxpGrouped .sxpRailItem[aria-current=page]{color:#ffad78;font-weight:600}
+.sxpRailItem:focus-visible,.wingMode button:focus-visible{outline:2px solid #ff975c;outline-offset:-2px}
+.urlLine.wingAddress{border:1px solid #95847d5c;border-radius:16px;min-height:54px;padding:6px 7px 6px 16px;gap:12px;background:linear-gradient(105deg,#ff965811,transparent)}
+.urlLine.wingAddress:focus-within{border-color:#ed9259;box-shadow:0 0 0 3px #ff88441c}
+.wingAddress input,.wingDT .dtLine input{min-width:0;flex:1}
+.wingDT .overviewActions,.wingDT .dtLine{flex-wrap:wrap;gap:8px}
+.wingDT nav{overflow-x:auto;scrollbar-width:thin}
+.wingDT nav button{white-space:nowrap}
+@media(prefers-reduced-motion:no-preference){
+ .wingMode>div{animation:wingModeRise .18s ease-out}
+ .sxpRailItem,.wingAddress,.wingSuggestion{transition:background .2s,color .2s,box-shadow .2s}
+ @keyframes wingModeRise{from{opacity:0;transform:translateY(7px) scale(.97)}}
+}
+@media(max-width:600px){.wingAddress input{font-size:16px}.wingAiChatShell .wingAiHeadActions{gap:3px}.wingDT .dtLine input{flex-basis:100%}}

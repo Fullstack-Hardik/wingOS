@@ -1,4 +1,5 @@
 "use client";
+import "../../components/wing-refresh.css";
 import ProjectActivity from "../../components/ProjectActivity";
 import { useState, useEffect, useRef } from "react";
 import {
@@ -708,7 +709,7 @@ export default function WorkspaceHubPage() {
                     <div>
                       <h1>Overview</h1>
                       <p className="hint" style={{ marginTop: 3 }}>
-                        Monitor your connected sites, review saved diagnostics, and jump straight into any workspace.
+                        Open a project to review its latest checks, or enter a website to start a new inspection.
                       </p>
                     </div>
                     <div className="row gap">
@@ -722,7 +723,7 @@ export default function WorkspaceHubPage() {
                   </div>
 
                   <form
-                    className="urlLine"
+                    className="urlLine wingAddress"
                     onSubmit={(e) => {
                       e.preventDefault();
                       openModal("url");
@@ -730,15 +731,15 @@ export default function WorkspaceHubPage() {
                   >
                     <Globe size={18} />
                     <input
-                      aria-label="Website URL"
+                      aria-label="Website URL" inputMode="url" spellCheck={false} autoCapitalize="none"
                       value={urlInput}
                       onChange={(e) => setUrlInput(e.target.value)}
                       maxLength={1800}
-                      placeholder="Quick inspect: enter an HTTPS or localhost URL…"
+                      placeholder="https://example.com"
                       required
                     />
                     <button type="submit" disabled={busy}>
-                      Analyze <ArrowRight size={15} />
+                      Continue <ArrowRight size={15} />
                     </button>
                   </form>
 
@@ -897,7 +898,7 @@ export default function WorkspaceHubPage() {
                         <div className="searchBox">
                           <Search size={15} className="dim" />
                           <input
-                            placeholder="Search projects, URLs, or repos…"
+                            placeholder="Find a project by name, domain or repository…"
                             value={filterText}
                             onChange={(e) => setFilterText(e.target.value)}
                           />

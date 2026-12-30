@@ -381,7 +381,7 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
         if (Number.isFinite(entry.tsResponse)) entry.timings.downloadMs = Math.max(0,Math.round((ev.timestamp-entry.tsResponse)*1000));
       }
       if (
-        responseBodyPromises.length < 40 &&
+        !options.devtools && responseBodyPromises.length < 40 &&
         /json|text\/|xml|javascript/i.test(entry.mimeType || "") &&
         entry.transferSize < 262144
       ) {
@@ -511,7 +511,7 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
       await page.evaluate(()=>window.scrollTo({top:0,behavior:"instant"})).catch(()=>{});
       await cdp.send("Page.getAppManifest").catch(()=>{});
     }
-    await page.waitForTimeout(1500);
+    await page.waitForTimeout(options.devtools ? 600 : 1500);
     await Promise.allSettled(responseBodyPromises);
     onStage?.("Collecting console messages");
 
@@ -761,7 +761,7 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
 
     // Run axe-core real accessibility checks inside the live DOM.
     let accessibility = { available: false, violations: [], passesCount: 0 };
-    const axeSource = loadAxeSource();
+    const axeSource = options.devtools ? null : loadAxeSource();
     if (axeSource) {
       try {
         await page.addScriptTag({ content: axeSource });
@@ -824,6 +824,23 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
 
     // Strip internal tsStart fields before returning
     const cleanNetwork = snapshot();
+    if (options.devtools) {
+      function outline(node) {
+        if (!node) return null;
+        return {tag:node.tag, attrs:{role:node.attrs?.role}, computed:{display:node.computed?.display},
+          children:(node.children || []).map(outline)};
+      }
+      return {
+        url:safeUrl.href, finalUrl:domAndPerf.finalUrl, preview, observedAt:Date.now(),
+        dom:{tree:outline(domAndPerf.domTree),truncated:domAndPerf.totalDomNodes>200},
+        network:cleanNetwork.slice(-321).map(({url,method,status,failed,resourceType,durationMs,transferSize,startOffsetMs}) =>
+          ({url,method,status,failed,resourceType,durationMs,transferSize,startOffsetMs})),
+        console:consoleEvents.slice(-120).map(({level,message,url,line})=>({level,message,url,line})),
+        dropped: dropped || cleanNetwork.length>321 || consoleEvents.length>120,
+        performance:{ttfbMs:domAndPerf.perf.ttfb,loadEventMs:domAndPerf.perf.loadEvent},
+        cacheCount:domAndPerf.cacheNames?.length
+      };
+    }
 
     return {
       mode: launched.mode,
@@ -928,7 +945,7 @@ export async function runDeepWebsiteInspection(rawUrl, options = {}) {
   } catch (error) {
     const reason = captureMessage(error, stage);
     console.warn("[capture]", stage, reason);
-    if (networkList.length) {
+    if (networkList.length && !options.devtools) {
       return { mode:"partial-cdp", partial:true, warning:reason, observedAt:Date.now(),
         url:safeUrl.href, captureOptions:{ device:options.device || "desktop", throttle:options.throttle || "none", disableCache:Boolean(options.disableCache) }, durationMs:Date.now()-startedAt, network:snapshot(), dropped, console:consoleEvents };
     }

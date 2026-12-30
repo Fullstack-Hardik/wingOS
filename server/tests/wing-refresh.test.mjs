@@ -1,0 +1,25 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {browserSnapshot} from "../../client/lib/inspector.mjs";
+import {chooseSourceCandidates,sourceExcerpt} from "../ai-project-context.mjs";
+
+test("snapshot retains measured evidence without query strings or headers",()=>{
+  const url="https://example.org/";
+  const data=browserSnapshot(url,{url,network:[{url:url+"app.js?key=private",status:404,requestHeaders:{cookie:"private"}}],
+    console:[{level:"error",message:"Failed",line:4}],
+    dom:{tree:{tag:"html",children:[{tag:"body"}]}},performance:{ttfbMs:0}});
+  assert.equal(data.network[0].status,404);
+  assert.equal(data.ttfb,0);
+  assert.equal(data.elements[1].depth,1);
+  assert.equal(data.events[0].line,4);
+  assert.doesNotMatch(JSON.stringify(data),/private/);
+  assert.throws(()=>browserSnapshot(url,{url,finalUrl:"https://other.example/"}));
+});
+
+test("source review selects a real entry point and masks credential lines",()=>{
+  const source={paths:[".env","src/main.jsx"]};
+  assert.equal(chooseSourceCandidates({source})[0].file,"src/main.jsx");
+  const result=sourceExcerpt({content:"const db='mongodb+srv://user:private@example.org'\nconst pwd='private'\nconst size=2"},1);
+  assert.doesNotMatch(result.snippet,/private/);
+  assert.match(result.snippet,/size=2/);
+});

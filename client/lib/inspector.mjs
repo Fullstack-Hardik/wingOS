@@ -35,13 +35,35 @@ export function readInspector(root, data) {
 export function reviewPage(project,code,url,doc,live,rows,paths) {
   const events=live?.events || [];
   const page=doc ? {url,status:doc.status,ms:doc.ms,observedAt:doc.at} : null;
-  const deep=live ? {url,mode:"Inspector",console:events,network:rows,partial:true,observedAt:live.at} : null;
+  const deep=live ? {url,mode:live.snapshot?"Browser CDP":"Inspector",console:events,network:rows,partial:true,observedAt:live.at} : null;
   const input={project:{...project,url},page,deep,code,network:rows,events};
   const findings=buildCentralFindings(input);
   const knowledge=buildProjectKnowledge({...input,findings});
   knowledge.content={url,paths:paths.slice(0,16),tags:live?.tags || doc?.tagCounts,
     words:doc?.wordCount,fonts:doc?.fonts?.length,images:doc?.images?.length,loadMs:live?.load,
-    source:live?"Inspector":rows[0]?.evidenceSource || "Unmeasured",policy:doc?.policy, sample:rows.slice(0,6).map(r=>[r.resourceType,r.status,r.durationMs])};
+    source:live?.snapshot?"Browser CDP":live?"Inspector":rows[0]?.evidenceSource || "Unmeasured",policy:doc?.policy, sample:rows.slice(0,6).map(r=>[r.resourceType,r.status,r.durationMs])};
   knowledge.revision=evidenceKey({...knowledge, browser:knowledge.browser && {...knowledge.browser,at:null}});
   return {findings,knowledge};
+}
+
+export function browserSnapshot(root, result) {
+  const url = projectPage(root, result.finalUrl || result.url);
+  if (!url) throw Error("The browser left the connected origin. Connect the final page first.");
+  const tags = Object.create(null), elements = [];
+  function visit(node, depth) {
+    if (!node || depth > 12 || elements.length >= 200) return;
+    tags[node.tag] = (tags[node.tag] || 0) + 1;
+    elements.push({tag:node.tag,role:node.attrs?.role,display:node.computed?.display,depth});
+    for (const child of node.children || []) visit(child, depth + 1);
+  }
+  visit(result.dom?.tree, 0);
+  const data = readInspector(root, {
+    path:new URL(url).pathname, rows:result.network || [], logs:result.console || [],
+    elements, tags, limited:result.partial || result.dropped || result.dom?.truncated,
+    load:result.performance?.loadEventMs, ttfb:result.performance?.ttfbMs
+  });
+  if (!data) throw Error("No browser data returned.");
+  return {...data, snapshot:true, image:result.preview?.dataUrl,
+    caches:result.cacheCount,
+    network:data.network.map(row => ({...row,evidenceSource:"Browser CDP"}))};
 }

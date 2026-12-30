@@ -623,7 +623,7 @@ const server = createServer(async (req, res) => {
                 return sourceExcerpt(file, candidate.line);
               }));
               sourceReads = files.flatMap(result => result.status === "fulfilled" && result.value ? [result.value] : []);
-              sourceContext.splice(latestCommit?.sha ? 1 : 0, 0, ...sourceReads.map(file => ({type:"verified-repository-excerpt", ...file})));
+              sourceContext.splice(0, 0, ...sourceReads.map(file => ({type:"verified-repository-excerpt", ...file})));
             }
           }
         }
@@ -643,7 +643,7 @@ const server = createServer(async (req, res) => {
                   : { plan: "Fast direct review using supplied evidence only.", model: "", durationMs: 0 }
           : await askAiPlanner({
               project: body?.project || { name: "WingOS Project" },
-              telemetrySummary: { category, targetRef, evidence, latestCommit: latestCommit?.shortSha || "" },
+              telemetrySummary: { category, targetRef, evidence, verifiedFiles: sourceReads.map(f=>f.path), report: knowledge?.audit?.focus, latestCommit: latestCommit?.shortSha || "" },
               findings: [],
               missingInfo: [],
               modelOverride: "openai/gpt-oss-120b",
@@ -1214,7 +1214,7 @@ const server = createServer(async (req, res) => {
       const id = randomUUID(); const job = { owner, created: Date.now(), state: "running" };
       inspectionJobs.set(id, job);
       setTimeout(()=>inspectionJobs.delete(id),600000).unref();
-      const options = { scroll: body?.scroll===true, capturePreview: kind === "deep" && body?.capturePreview === true, device: ["desktop","laptop","tablet","mobile"].includes(body?.device) ? body.device : "desktop", throttle: ["none","fast4g","slow4g","offline"].includes(body?.throttle) ? body.throttle : "none", disableCache: body?.disableCache === true };
+      const options = { devtools: kind === "deep" && body?.devtools === true, scroll: body?.scroll===true, capturePreview: kind === "deep" && body?.capturePreview === true, device: ["desktop","laptop","tablet","mobile"].includes(body?.device) ? body.device : "desktop", throttle: ["none","fast4g","slow4g","offline"].includes(body?.throttle) ? body.throttle : "none", disableCache: body?.disableCache === true };
       Promise.resolve().then(() => kind === "network" ? scanNetwork(url) : kind === "deep" ? runDeepWebsiteInspection(url, options) : kind === "seo" ? runDeepSeoAnalysis(url) : runLighthouseAudit(url, { owner, formFactor: options.device })).then(result => { job.result = result; job.state = "done"; }).catch(e => { job.error = kind === "lighthouse" ? "Lighthouse failed to measure this page." : scrub(String(e.message || "Analysis failed")).slice(0,250); job.state = "failed"; console.error("[analysis]", kind, e.name); });
       return sendJson(res, { id, state: "running" }, 202);
     }
