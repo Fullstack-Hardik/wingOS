@@ -31,14 +31,21 @@ export function StatusBars({rows}){
  <div style={{maxHeight:155,overflow:"auto"}}>{groups.find(g=>g.key===filter)?.items.map((r,i)=><div key={i}>{r.status||"Unknown"} · {r.method} {r.url?.split(/[?#]/)[0]}</div>)}</div></div>
 }
 
-export function Inventory({code,files,project,onOpen}){
- const modules=code.modules?.filter(m=>m.env.length)||[];
+export function Inventory({code,files=[],onOpen}){
+ const modules=(code.modules||[]).filter(m=>m.env?.length);
  const hints=files.filter(f=>/(^|\/)(vercel\.json|render\.ya?ml|netlify\.toml|Dockerfile|fly\.toml)$/.test(f.path));
- return <details className="auditPanel"><summary>Infrastructure & environment · {modules.length} modules with variable references</summary>
- <p>Website · {project.url?.split(/[?#]/)[0]||"Not connected"}</p>
- <p>Deployment configuration · {hints.map(f=>f.path).join(", ")||"Not detected"}</p>
- <small>Registrar and live host unverified. Variable references alone cannot establish credential safety.</small>
- {modules.map(m=><div key={m.path}><button className="textLink" onClick={()=>onOpen(m.path)}>{m.path}</button> · {m.env.join(", ")}</div>)}</details>
+ if(!modules.length&&!hints.length)return null;
+ const cards=[
+ {label:"Deployment files",items:hints.map(f=>({path:f.path})),tint:"blue"},
+ {label:"Environment references",items:modules,tint:"violet"}
+ ].filter(c=>c.items.length);
+ return <section className="auditPanel techBento">
+ <div className="auditPanelHead"><h3>Repository configuration</h3></div>
+ <div className="techStatRow">{cards.map(c=><details key={c.label} className={"tbCard tint-"+c.tint+" techMiniStat"}>
+ <summary><div className="tbMetric">{c.items.length}</div><div className="tbLabel">{c.label}</div></summary>
+ <div className="flow">{c.items.map(m=><div key={m.path}><button type="button" className="textLink" onClick={()=>onOpen(m.path)}>{m.path}</button>{m.env?.length>0&&<small style={{display:"block",overflowWrap:"anywhere"}}>{m.env.join(", ")}</small>}</div>)}</div>
+ {c.tint==="violet"&&<small>Variable names only; credential safety requires separate checks.</small>}
+ </details>)}</div></section>
 }
 export function SeoPrompt({project,knowledge,audit}){
  const [result,show]=useState(""),[pending,wait]=useState(false),[error,fail]=useState(""),[copied,mark]=useState(false);
