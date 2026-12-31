@@ -95,6 +95,7 @@ export default function WingAiDrawer({
 
   const dialog = useRef(null);
   const closing = useRef(false);
+  const [expanded,expand]=useState(false);
   const [picker, setPicker] = useState(false);
   const modes = { fast: "Quick", balanced: "Balanced", deep: "Deep" };
   function animatePanel(reverse) {
@@ -386,7 +387,7 @@ export default function WingAiDrawer({
 
   return (
     <dialog
-      className="wingAiChatShell wingAiDarker"
+      className={"wingAiChatShell wingAiDarker"+(expanded?" expanded":"")}
       ref={dialog}
       onCancel={e=>{e.preventDefault();dismiss()}}
       onClick={(e) => {
@@ -434,6 +435,7 @@ export default function WingAiDrawer({
           >
             <Plus size={15} />
           </button>
+          <button type="button" className="wingAiIconBtn" title="Toggle fullscreen" aria-label="Toggle fullscreen" aria-pressed={expanded} onClick={()=>expand(!expanded)}>{expanded?"↙":"⛶"}</button>
           <button type="button" className="wingAiIconBtn" aria-label="Close Wing AI" onClick={dismiss}>
             <X size={15} />
           </button>
@@ -517,8 +519,6 @@ export default function WingAiDrawer({
                   : `Copy ${details?.securityFocus?.title || "Security"} Fix Prompt`}
               </button>
             )}
-            {["What should I fix first and why?", "Write a fix prompt with acceptance tests"].map(q=>
-              <button className="wingSuggestion" key={q} onClick={()=>{setDraft(q);input.current?.focus()}}>{q}</button>)}
           </div>
         )}
 

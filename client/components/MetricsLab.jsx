@@ -461,7 +461,7 @@ export default function MetricsLab({ audit, currentCommit, syncError, device, se
                   lab.formFactor,
                   new Date(lab.fetchedAt).toLocaleString(),
                 ].join(" · ")
-              : "Compare Google PageSpeed and local Lighthouse, plus HTML, SEO, and security headers."}
+              : null}
           </p>
         </div>
         <div className="row gap wrap">
@@ -480,6 +480,7 @@ export default function MetricsLab({ audit, currentCommit, syncError, device, se
         </div>
       </div>
 
+      {page?.html&&<div className="twoColCharts">{[["Title tag",page.html.title],["Meta description",page.html.descriptionText]].map(([label,value])=><section key={label} className="auditPanel"><strong>{label}</strong><p style={{overflowWrap:"anywhere"}}>{value||"Missing in sampled HTML"}</p><small>{value?.length||0} characters in sample</small></section>)}</div>}
       {error && (
         <div role="alert" className="saInlineAlert">
           <AlertCircle size={15} />

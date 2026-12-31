@@ -4,6 +4,7 @@ import {Globe,Network,TerminalSquare,Code2,ExternalLink,RefreshCw} from "lucide-
 import {api,trackJob} from "../lib/api.mjs";
 import {observedPage,browserSnapshot,projectPage,readInspector,reviewPage} from "../lib/inspector.mjs";
 import "./devtools.css";
+import NetworkPanel from "../features/network/NetworkPanel";
 
 const tabs=["Network","Console","Elements","Routes","Media","Sources","Performance","Application","Security"];
 const ms=n=>Number.isFinite(n)?Math.round(n)+" ms":"—";
@@ -22,26 +23,9 @@ function Bars({values}) {
   const sorted=Object.entries(values).sort((a,b)=>b[1]-a[1]);
   return <div className="dtBars">{sorted.map(([k,n])=><div key={k}><span>{k}</span><i><b style={{width:100*n/Math.max(1,sorted[0][1])+"%"}}/></i><strong>{n}</strong></div>)}</div>;
 }
-function NetworkView({rows}) {
-  const [query,search]=useState(""), [filter,choose]=useState("All");
-  const span=Math.max(1,...rows.map(r=>(r.startOffsetMs||0)+(r.durationMs||0)));
-  const filtered=rows.filter(r=>(filter==="All" || humanType(r)===filter) && r.url.toLowerCase().includes(query.toLowerCase()));
-  return <>
-    <div className="dtLine"><input aria-label="Filter requests" placeholder="Filter by URL" value={query} onChange={e=>search(e.target.value)}/>
-    <select aria-label="Filter by resource" value={filter} onChange={e=>choose(e.target.value)}>{[...new Set(["All",...rows.map(humanType)])].map(t=><option key={t}>{t}</option>)}</select>
-    <small>{filtered.length} of {rows.length} requests</small></div>
-    <div className="dtScroll"><table><thead><tr>{["Resource","Status","Type","Method","Transfer","Time","Waterfall · "+ms(span)].map(k=><th key={k}>{k}</th>)}</tr></thead>
-    <tbody>{filtered.map((r,i)=><tr key={i}><td><details><summary title={r.url}>{r.url.split("/").pop() || "/"}</summary>{r.url}<br/>{r.evidenceSource} · {r.initiator || r.resourceType} {r.failureReason}
-    {r.timings && Object.entries(r.timings).filter(([,v])=>Number.isFinite(v)).map(([k,v])=><div key={k}>{k} · {ms(v)}</div>)}</details></td>
-    <td className={r.failed||r.status>=400?"dtRed":r.status>=200&&r.status<300?"dtGreen":""}>{r.status|| (r.failed?"Failed":"—")}</td>
-    <td>{humanType(r)}</td><td>{r.method||"—"}</td><td>{r.transferSize==null?"—":r.transferSize+" B"}</td><td>{ms(r.durationMs)}</td>
-    <td><i>{r.durationMs!=null&&<b style={{marginLeft:100*(r.startOffsetMs||0)/span+"%",width:100*r.durationMs/span+"%"}}/>}</i></td></tr>)}</tbody></table></div>
-    {!filtered.length&&<p>No matching requests.</p>}
-  </>;
-}
-
-export default function DevToolsPage({project,code,onInspection,onSource}) {
+export default function DevToolsPage({project,code,onInspection,onSource,onCapture,onImportHar,onClear,recorded}) {
   const initialRoot=projectPage(project.url,project.url?.split(/[?#]/)[0]);
+  const [hidden,hide]=useState(false);
   const [root,setRoot]=useState(initialRoot);
   const [target,setTarget]=useState(root), [address,edit]=useState(root), [preview,show]=useState(false);
   const [queued,queue]=useState(""), [reload,bump]=useState(0), [tab,select]=useState("Network");
@@ -111,9 +95,14 @@ export default function DevToolsPage({project,code,onInspection,onSource}) {
     if(url!==target) {request.current?.abort();wait(false);fail("")}
   },[url,target]);
   useEffect(()=>{
-    if(url) onInspection(reviewPage(project,code,url,doc,live,rows,paths));
+    if(url&&!hidden) onInspection(reviewPage(project,code,url,doc,live,rows,paths));
     else onInspection(null);
-  },[url,doc,live,rows,paths,project,code,onInspection]);
+  },[url,doc,live,rows,paths,project,code,onInspection,hidden]);
+
+  const normalized=useMemo(()=>rows.map((r,i)=>({...r,id:r.id||"dt-"+i,name:r.name||r.url.split("/").pop()||"/",timingGroup:r.timingGroup||"dt-"+url,resourceType:humanType(r)})),[rows,url]);
+  useEffect(()=>{
+    if(!hidden&&(live||current))onCapture(normalized,live,current,url);
+  },[normalized,live,current,url,onCapture,hidden]);
   const [stage,setStage]=useState("");
   useEffect(()=>{
     if (queued && queued===url && !waiting) {
@@ -123,7 +112,7 @@ export default function DevToolsPage({project,code,onInspection,onSource}) {
   },[queued,url,waiting]);
   async function capture() {
     const id=++run.current;
-    sample(true); fail(""); show(false); channel.current?.close(); channel.current=null;
+    hide(false);sample(true); fail(""); show(false); channel.current?.close(); channel.current=null;
     try {
       setStage("Starting capture…");
       const job=await api("inspect/deep",{url,devtools:true,background:true,device:"desktop"});
@@ -134,7 +123,7 @@ export default function DevToolsPage({project,code,onInspection,onSource}) {
       if (response.http) {
         connect(null);
         setScan({...response.http,url});
-        fail(response.warning?.startsWith("HTTP sample only.") ? "" : response.warning || "");
+        fail(response.warning || "");
         return;
       }
       const result=response.capture;
@@ -186,7 +175,7 @@ export default function DevToolsPage({project,code,onInspection,onSource}) {
       <div className="dtLine"><strong>{safeUrlObj(url)?.pathname || "/"}</strong><small role="status">{waiting?"Reading public HTML…":live?.snapshot?"Browser snapshot":live?"Inspector · live":current?"Public asset sample · browser logs unmeasured":doc?"Public HTML · "+new Date(doc.at).toLocaleTimeString():"Page not measured"}{(live?.limited||current?.limited)?" · partial":""}</small>
         {doc?.url&&doc.url!==url&&<small>Redirected to {doc.path}</small>}
       </div>
-      {tab==="Network"&&<NetworkView key={url+!!live} rows={rows}/>}
+      {tab==="Network"&&<NetworkPanel key={url} embedded requests={[...(hidden?[]:normalized),...recorded]} scan={current} projectName={project.name} onImportHar={onImportHar} onClear={()=>{hide(true);onClear()}} busy={sampling}/>}
       {tab==="Console"&&(!live?missing:!live.events.length?<p>No console events recorded on this page.</p>:live.events.map((e,i)=><div className={"dtEntry "+(e.level==="error"?"dtRed":e.level==="warn"?"dtAmber":"")} key={i}><b>{e.level}</b> {e.message} {e.url} {e.line?" · line "+e.line:""}</div>))}
       {tab==="Elements"&&<><Bars values={tags}/><details open><summary>Document tree · first 200 elements</summary><div className="dtScroll">{elements.map((e,i)=><div key={i} style={{paddingLeft:e.depth*12}}><code>&lt;{e.tag}&gt;</code> <small>{e.role} {e.display}</small></div>)}</div></details>
         {doc&&<><h3>Public HTML · {doc.wordCount} words</h3><strong>{doc.title}</strong><p>{doc.description}</p>{doc.headings.map((h,i)=><div key={i} className="dtEntry">{h.tag} · {h.text}</div>)}{doc.excerpt.map((t,i)=><p key={i}>{t}</p>)}</>}</>}

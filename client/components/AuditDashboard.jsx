@@ -565,8 +565,8 @@ export function AuditMetrics({
         <section className="auditPanel auditTrend">
           <div className="auditPanelHead">
             <div>
-              <h3>Server response trend</h3>
-              <p>Measured TTFB from saved HTTP observations</p>
+              <h3>Time to first byte</h3>
+              <p>Time until the first response byte · lower is faster</p>
             </div>
             <Clock3 size={19} />
           </div>
@@ -661,7 +661,7 @@ export function AuditMetrics({
                   {c.state === "measured"
                     ? "Measured"
                     : c.state === "optional"
-                      ? "Optional"
+                      ? (c.id==="browser"?"Run DevTools":"Run Metrics & SEO")
                       : c.state === "not-applicable"
                         ? "N/A"
                         : c.state === "failed"
@@ -675,8 +675,8 @@ export function AuditMetrics({
         <section className="auditPanel auditActivity">
           <div className="auditPanelHead">
             <div>
-              <h3>Recorded check activity</h3>
-              <p>Saved HTTP audit and availability checks by month</p>
+              <h3>Availability history</h3>
+              <p>Most recent saved checks · select a check for details</p>
             </div>
             <Database size={19} />
           </div>
@@ -694,19 +694,8 @@ export function AuditMetrics({
               <small>Unsuccessful</small>
             </div>
           </div>
-          {months.length ? (
-            <div className="auditGraph auditGraphSmall">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={months}>
-                  <XAxis dataKey="name" tick={{ fontSize: 10, fill: "var(--dim)" }} />
-                  <YAxis allowDecimals={false} width={32} tick={{ fontSize: 10, fill: "var(--dim)" }} />
-                  <Tooltip contentStyle={{ background: "var(--tile)", border: "1px solid var(--line)" }} />
-                  <Bar dataKey="checks" name="Recorded checks" fill="#f08c5e" radius={[4, 4, 0, 0]} />
-                  <Bar dataKey="successful" name="Successful" fill="#34d399" radius={[4, 4, 0, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          ) : (
+          {samples.length ? <div style={{maxHeight:176,overflow:"auto"}}>{samples.slice(-20).reverse().map((m,i)=><details key={i} style={{padding:"7px 0",borderBottom:"1px solid var(--line)"}}><summary><span style={{color:m.available?"#34d399":"#f87171"}}>{m.httpStatus||"Unavailable"}</span> · {new Date(m.created).toLocaleString()}</summary>{sourceName(m.source)} · {m.ttfbMs==null?"Timing unavailable":m.ttfbMs+" ms TTFB"}</details>)}</div>
+          : (
             <p className="auditEmpty">
               No saved checks yet. Run an analysis or availability check on a saved project.
             </p>

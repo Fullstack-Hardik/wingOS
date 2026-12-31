@@ -1425,7 +1425,10 @@ function RequestWorkspace({
               )}
             </form>
             {reply ? (
-              <Response reply={reply} history={history} results={assertResults} notify={notify} />
+              <div style={{display:"contents"}}>
+              {reply.status>=400&&<details className="labSummary" open><summary>{reply.method} · HTTP {reply.status} · {reply.ms} ms</summary>
+              <p>{{400:"Check required parameters and body format.",401:"Authentication required. Check the configured scheme and expiry.",403:"Access denied. Check account permissions and policy.",404:"Check the base URL, path and deployed version.",405:"Check the HTTP method.",422:"Review input validation errors.",429:"Rate limited. Check Retry-After before retrying."}[reply.status]||(reply.status>=500?"Check server logs using the request ID.":"Inspect the response for details.")}</p></details>}
+              <Response reply={reply} history={history} results={assertResults} notify={notify} /></div>
             ) : localFailure ? (
               <div className="labSummary" role="status">
                 <h3>Browser could not read the local response</h3>

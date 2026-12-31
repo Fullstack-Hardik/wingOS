@@ -41,6 +41,7 @@ export function buildProjectKnowledge({ project, page, deep, seo, sslInfo, light
   network = latestNetworkEvidence(network,deep);
   events = latestConsoleEvidence(events,deep);
   const source = code.files ? {
+    indexedModules:code.modules?.length, functionCount:code.modules?.reduce((n,m)=>n+m.functions.length,0),
     changes: code.changes, revision: code.commit || null, filesRead: code.files, filesEligible: code.available ?? null,
     truncated: Boolean(code.truncated), routeCount: code.routes?.length || 0,
     routes: (code.routes || []).slice(0, 20).map(r => ({ method: redact(r.method), path: redact(r.path), file: redact(r.file), line: r.line || null })),

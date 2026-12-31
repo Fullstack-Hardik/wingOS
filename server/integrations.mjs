@@ -1,3 +1,4 @@
+import {indexModule} from "../client/lib/symbols.mjs";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import {routeIndex,routePriority} from "../client/lib/route-index.mjs";
@@ -385,6 +386,7 @@ export async function fetchGitHubRepoRoutes(value, token, ref = 'HEAD') {
   const notes = [];
   const packages = [];
   const imports = [], middleware = [], guards = [];
+  const modules=[];
   let files = 0;
   let skipped = 0;
 
@@ -425,6 +427,7 @@ export async function fetchGitHubRepoRoutes(value, token, ref = 'HEAD') {
         return;
       }
       const part = analyzeCode(item.path, text);
+      modules.push(indexModule(item.path,text));
       index.read(scrub(item.path),text);
       middleware.push(...part.middleware.slice(0,150-middleware.length));
       routes.push(...part.routes.slice(0, 300 - routes.length));
@@ -457,7 +460,7 @@ export async function fetchGitHubRepoRoutes(value, token, ref = 'HEAD') {
     routes:index.resolve(routes),
     notes,
     packages,
-    middleware, imports, guards,
+    middleware, imports, guards, modules,
   };
 }
 

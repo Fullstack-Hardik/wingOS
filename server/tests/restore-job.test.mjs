@@ -17,7 +17,7 @@ test("a pending audit is scoped to the project URL and cleared on completion", a
   const id = crypto.randomUUID();
   const project = {id:"project",url:"https://example.org/"};
   t.mock.method(globalThis, "fetch", async url => {
-    assert.equal(url, "/api/inspect/jobs/" + id);
+    assert.equal(url, "/api/inspect/jobs/" + id + "?checkpoint=1");
     return Response.json({state:"done",result:{status:"COMPLETED"}});
   });
   const request = trackJob(id, "full", {projectId:project.id,url:project.url});

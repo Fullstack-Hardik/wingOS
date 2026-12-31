@@ -1,4 +1,7 @@
 "use client";
+import {Settings} from "lucide-react";
+import {ProjectSettings,Inventory,StatusBars,SeoPrompt} from "./ProjectControls";
+import "./upgrade.css";
 import QuickReview from "./QuickReview";
 import { buildProjectKnowledge, sameProjectOrigin } from "../lib/project-knowledge.mjs";
 import {scopeFor} from "./ProjectActivity";
@@ -78,7 +81,7 @@ const CodeViewer = dynamic(() => import("./CodeViewer"), {
   ssr: false,
   loading: () => <div className="flatEmpty">Loading CodeMirror 6…</div>,
 });
-const RepoMindmap = dynamic(() => import("./RepoMindmap"), {
+const RepoMindmap = dynamic(() => import("./SourceAtlas"), {
   ssr: false,
   loading: () => <div className="flatEmpty">Loading repository mindmap…</div>,
 });
@@ -98,7 +101,7 @@ export const PROJECT_SECTIONS = [
   { id: "security", label: "Security", icon: ShieldCheck, group: "Analyze" },
   { id: "source-mindmap", label: "Source map", icon: FolderGit2, group: "Analyze" },
   { id: "monitoring-sdk", label: "Monitoring SDK", icon: PlugZap, group: "Monitor" },
-  { id: "traffic-testing", label: "Traffic Testing", icon: Users, group: "Monitor" },
+  { id:"project-settings",label:"Project settings",icon:Settings,group:"Monitor" },
   { id: "reports", label: "Reports", icon: FileJson, group: "Monitor" },
 ];
 
@@ -193,6 +196,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
 
   // Recommendations filter
   const [recCat, setRecCat] = useState("All");
+  const [severity,filterSeverity]=useState("");
   const [showAllFindings, setShowAllFindings] = useState(false);
 
   // Source & Mindmap state
@@ -313,7 +317,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
         const revision=await api("github/revision",{repo:project.repo,ref:activeBranch},"POST",signal);
         if(signal.aborted)return;
         if(!revision.commit)throw Error("GitHub did not return a revision.");
-        const changed=revision.commit!==scanned.current?.commit || scanned.current?.repo!==revision.repo;
+        const changed=!scanned.current?.modules || revision.commit!==scanned.current?.commit || scanned.current?.repo!==revision.repo;
         const options = { repo: project.repo, ref: revision.commit };
         const [tree, scan] = await Promise.all([
           changed || !treeLoaded ? api("github/tree", options, "POST", signal) : null,
@@ -438,6 +442,12 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
   // Actions
   const logCapture = text=>setActivity(prev=>[{at:Date.now(),text:"Network · "+text},...prev].slice(0,20));
   const [inspection, setInspection] = useState(null);
+  const shareCapture=useCallback((rows,live,scan,url)=>{
+    setDeep(live?{url,finalUrl:url,network:rows,console:live.events,observedAt:live.at,partial:!!live.limited,mode:live.snapshot?"Browser CDP":"Inspector",performance:{ttfbMs:live.ttfb}}:null);
+    setNetworkScan(scan?{...scan,rows}:null);
+    setEvents(prev=>[...(live?.events||[]),...prev.filter(e=>e.source==="manual")]);
+    setHiddenHttpEvidence(null);
+  },[]);
   const inspecting = section === "devtools" || section === "web-preview";
   const [device, setDevice] = useState("desktop");
   const updateStage = stage => setLifecycle({ status: "RUNNING", stage });
@@ -550,7 +560,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
   // Real derived data
   const devNetwork = useMemo(() => toNetworkRows(deep?.network || [], network, hiddenHttpEvidence === page?.observedAt ? null : page, networkScan?.rows || []), [deep, network, page, networkScan, hiddenHttpEvidence]);
 
-  const { summary } = useMemo(() => insights(network, events, code), [network, events, code]);
+  const { summary } = useMemo(() => insights(devNetwork.map(r=>({...r,path:r.url||r.path||"/",ms:r.durationMs})), events, code), [devNetwork, events, code]);
   const audits = useMemo(() => computeAudits(page, network, events), [page, network, events]);
   const findings = useMemo(
     () => buildCentralFindings({ project, page, deep, seo, network:devNetwork, events, code }),
@@ -767,7 +777,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
       const label = reportLabel.trim() || `[${reportCat}] ${project.name} · ${new Date().toLocaleString()}`;
       const netSource = devNetwork.map((r) => ({ method: String(r.method || "GET"), path: String(r.url || "/"), status: Number(r.status) || 0, ms: typeof r.durationMs === "number" ? r.durationMs : null, source: String(r.initiator || "CDP").slice(0, 40) }));
       const evSource = events.map((ev) => ({ kind: String(ev.kind || ev.level || "log"), message: String(ev.message || "") }));
-      const created = await api(`projects/${project.id}/reports`, { label, summary, payload: { network: netSource.slice(-150), events: evSource.slice(-80) } });
+      const created = await api(`projects/${project.id}/reports`, { label, summary:insights(netSource,evSource,code).summary, payload: { network: netSource.slice(-150), events: evSource.slice(-80) } });
       setSavedReports((prev) => [created, ...prev]);
       setReportLabel("");
       setNotice("Report saved.");
@@ -940,7 +950,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
             badge: item.id === "devtools" && inspecting ? inspection?.knowledge?.browser?.errors || 0 : 0,
           }))}
           activeId={section}
-          onSelect={setSection}
+          onSelect={id=>{setSection(id);if(id==="overview"){loadReports();loadMonitors();if(project.url&&!busy)runFullAudit();if(linked)syncNow.current?.()}}}
           ariaLabel="Workspace sections"
         />
 
@@ -968,7 +978,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
               className={"wingToast " + (lifecycle.status === "FAILED" ? "auditWarning" : "auditSuccess")}
             >
               {lifecycle.status === "FAILED" ? <AlertCircle size={17} /> : <CheckCircle2 size={17} />}
-              <span>{notice}</span>
+              <span title={notice}>{notice}</span>
               <button type="button" className="toastClose" aria-label="Dismiss status" onClick={() => setNotice("")}>
                 ×
               </button>
@@ -976,6 +986,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
           )}
 
           {section!=="api-testing" && section!=="overview" && section!=="devtools" && section!=="performance" && section!=="traffic-testing" && section!=="security" && <div className="auditPageGuide">{{ "api-testing":"Send real API requests and inspect response status, body and latency.", "monitoring-sdk":"View recorded checks and connect authorized runtime telemetry. Automatic checks run while this page is open.", "source-mindmap":"Inspect repository files, declared packages and static routes.", reports:"Export saved evidence and measured findings."}[section]}</div>}
+          {section==="project-settings"&&<ProjectSettings {...{project,code,branches}} branch={activeBranch} changeBranch={value=>{setActiveBranch(value);setTreeFiles([]);setCode(emptyCode);setActiveFile(null);setOpenTabs([])}} auto={autoSync} toggle={()=>{localStorage.setItem("auto:"+scope,autoSync?"off":"on");setAutoSync(!autoSync)}}/>}
           {/* 1. OVERVIEW */}
           {section === "overview" && (
             <div className="flow wsBlocksApart">
@@ -1014,9 +1025,8 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
                   source="Observed HTTP / API / HAR / browser"
                   period="Current evidence"
                 >
-                  <StatusDistributionChart network={devNetwork.map(r=>({status:r.status,method:r.method,path:r.url,ms:r.durationMs}))}/>
-                </ChartCard>
-                <ChartCard
+                  <StatusBars rows={devNetwork}/></ChartCard>
+                {devNetwork.some(r=>Number.isFinite(r.transferSize))&&<ChartCard
                   title={
                     <span className="chartTitleWithInfo">
                       Measured Transfer Size
@@ -1030,15 +1040,15 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
                   period="Current evidence"
                 >
                   <ResourceSizeChart requests={devNetwork.filter(r=>typeof r.transferSize==="number")}/>
-                </ChartCard>
+                </ChartCard>}
               </div>}
-              <TechnologyInventory page={page} code={code}/>
+              <TechnologyInventory page={page} code={code}/><Inventory {...{project,code}} files={explorerFiles} onOpen={openFileInEditor}/>
               {deep && <div className="wingDetails">Captured {new Date(deep.observedAt).toLocaleString()} · {deep.dom?.totalNodes} DOM nodes · {deep.images?.total} images · {deep.links?.total} links
                 <p>HTTP status groups show which requests succeeded or failed. Transfer size shows which resource types consumed bandwidth.</p></div>}
               <section className="auditPanel flow">
                 <div className="auditPanelHead wrap gap">
                   <div>
-                    <h3>Overall missings, errors &amp; findings ({allRecItems.length})</h3>
+                    <h3>Issues &amp; improvements ({allRecItems.length})</h3>
                     <p>Grouped by severity and evidence source across performance, SEO, security, and accessibility.</p>
                   </div>
                   <div className="row gap">
@@ -1064,14 +1074,14 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
                       return key === "low" ? s === "low" || s === "info" : s === key;
                     }).length;
                     return (
-                      <div key={key} className={`tbCard tint-${tint} techMiniStat`}>
+                      <button type="button" aria-pressed={severity===key} onClick={()=>filterSeverity(severity===key?"":key)} key={key} className={`tbCard tint-${tint} techMiniStat`}>
                         <div className="tbCardTop">
                           <AlertTriangle size={15} className="tbIcon" />
                           <span className="tbBadge">{key}</span>
                         </div>
                         <div className="tbMetric">{count}</div>
                         <div className="tbLabel">{label}</div>
-                      </div>
+                      </button>
                     );
                   })}
                 </div>
@@ -1083,7 +1093,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
                 ) : (
                   <>
                     <div className="findingCardList">
-                      {(showAllFindings ? allRecItems : allRecItems.slice(0, 8)).map((it) => (
+                      {(severity ? allRecItems.filter(it=>String(it.severity||"low").toLowerCase().replace(/^info$/,"low")===severity) : showAllFindings ? allRecItems : allRecItems.slice(0, 8)).map((it) => (
                         <article key={it.id} className={`findingCard sev-${String(it.severity || "low").toLowerCase()}`}>
                           <div className="findingCardHead">
                             <div className="row gap wrap">
@@ -1152,7 +1162,8 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
           )}
 
           {inspecting && <DevToolsPage key={scope} project={project} code={code}
-            onInspection={setInspection} onSource={openFileInEditor} />}
+            onCapture={shareCapture} recorded={toNetworkRows([],network)}
+            onImportHar={()=>harRef.current?.click()} onClear={()=>{setDeep(null);setNetwork([]);setNetworkScan(null);setHiddenHttpEvidence(page?.observedAt);setInspection(null)}} onInspection={setInspection} onSource={openFileInEditor} />}
 
 
           {/* 3. API TESTING */}
@@ -1181,6 +1192,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
             const imgBytes = imgRows.reduce((n, r) => n + (Number(r.transferSize ?? r.bytes) || 0), 0);
             return (
               <div className="flow">
+                {(seo||lhAudit)&&<SeoPrompt key={knowledge.revision} project={project} knowledge={knowledge} audit={auditContext(lhAudit,{id:"seo"},linked?code.commit:null,syncError)}/> }
                 <MetricsLab audit={lhAudit} currentCommit={linked ? code.commit : null} syncError={syncError} device={device} setDevice={setDevice}
                   disabled={!!busy || !project.url} busy={!!busy} runAnalysis={runMetrics} onCancel={cancelTask} error={error}
                   page={page} seo={seo} security={audits.security} ssl={sslInfo}
@@ -1416,6 +1428,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
                   )}
                 </section>
 
+                <Inventory {...{project,code}} files={explorerFiles} onOpen={openFileInEditor}/>
                 <SecurityAnalysis
                   report={securityReport}
                   previousReport={prevSecurityReport}
@@ -1455,7 +1468,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
                   <p className="dim" style={{ fontSize: 12.5 }}>Connect your app in 3 steps to stream real uptime, latency, and runtime error signals.</p>
                 </div>
                 <div className="row gap wrap">
-                  <button className="btn small secondary" onClick={()=>setSection("source-mindmap")}>Load repository</button>
+                  <button className="btn small secondary" onClick={()=>setSection("source-mindmap")}>View source map</button>
                   <select value={monitorIntervalSec} onChange={(e) => setMonitorIntervalSec(Number(e.target.value))} style={{ width: 150, padding: "4px 8px", fontSize: 12 }} aria-label="Auto check interval">
                     <option value={0}>Manual checks</option>
                     <option value={30}>30 sec · tab visible</option>
@@ -1509,33 +1522,23 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
               <div className="flatBar">
                 <div>
                   <h1>Source &amp; Mindmap</h1>
-                  <p className="dim" style={{ fontSize: 12.5 }}>Full repository map and read-only CodeMirror 6 source viewer</p>
+                  <p className="dim" style={{ fontSize: 12.5 }}>Indexed JS/TS modules and read-only source viewer</p>
                 </div>
                 <div className="modeToggle">
                   <button type="button" className={sourceSubTab === "mindmap" ? "active" : ""} onClick={() => setSourceSubTab("mindmap")}>Mindmap ({explorerFiles.length})</button>
-                  <button type="button" className={sourceSubTab === "editor" ? "active" : ""} onClick={() => setSourceSubTab("editor")}>CodeMirror 6</button>
+                  <button type="button" className={sourceSubTab === "editor" ? "active" : ""} onClick={() => setSourceSubTab("editor")}>View code</button>
                 </div>
               </div>
 
               <div className="flatBar">
-                <form className="row gap wrap" style={{ flex: 1 }} onSubmit={(e) => { e.preventDefault(); if(linked){syncNow.current?.();return} runTask("Loading repository", "Fetching GitHub tree", async () => { await loadGitHubMetadata(repoInput, activeBranch); setCode(await api("github/repo", { repo: repoInput, ref:activeBranch })); setLocalFileObjs([]); setLocalContents({}); }); }}>
-                  <input value={repoInput} onChange={(e) => setRepoInput(e.target.value)} placeholder="owner/repository" style={{ maxWidth: 260 }} />
-                  {branches.length > 0 && (
-                    <select value={activeBranch} onChange={(e) => { setActiveBranch(e.target.value); if(!linked)loadGitHubMetadata(repoInput, e.target.value);else{setCode(emptyCode);setTreeFiles([]);setActiveFile(null);setOpenTabs([]);} }} style={{ maxWidth: 150 }}>
-                      <option value="HEAD">Default branch</option>{branches.map((b) => <option key={b.name} value={b.name}>{b.name}</option>)}
-                    </select>
-                  )}
-                  <button type="submit" className="btn small" disabled={!repoInput.trim() || Boolean(busy)}>Load Repo</button>
-                </form>
                 <div className="row gap">
-                  {onImport && !project.localOnly && <button type="button" className="btn small secondary" onClick={onImport}>Connect GitHub</button>}
                   <button type="button" className="btn small secondary" onClick={() => folderRef.current?.click()}><FolderCode size={13} /> Local Folder</button>
                 </div>
               </div>
 
               <TechnologyInventory page={page} code={code}/>
               {sourceSubTab === "mindmap" ? (
-                <RepoMindmap repoName={repoInput || project.name} treeFiles={explorerFiles.slice(0,260)} code={code} localFiles={localFileObjs.slice(0,260)} onOpenFile={(p) => openFileInEditor(p)} />
+                <RepoMindmap key={code.commit||knowledge.revision} {...{project,linked,code}} onOpenFile={openFileInEditor} />
               ) : (
                 <CodeViewer files={explorerFiles} activeFile={activeFile} openTabs={openTabs} highlightLines={highlightLines} loadingFile={fileBusy} error={fileError} repo={repoInput || project.repo} branch={activeBranch} onSelectFile={(p) => openFileInEditor(p)} onCloseTab={(p) => { setOpenTabs((tabs) => tabs.filter((t) => t !== p)); if (activeFile?.path === p) setActiveFile(null); }} />
               )}
@@ -1575,8 +1578,8 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
                   {REPORT_CATEGORIES.slice(1).map((c) => <option key={c}>{c}</option>)}
                 </select>
                 <input value={reportLabel} onChange={(e) => setReportLabel(e.target.value)} placeholder="Snapshot label…" style={{ maxWidth: 280 }} />
-                <button type="button" className="btn small" disabled={!hasAny || Boolean(busy) || project.localOnly} onClick={saveSnapshot}>
-                  <Save size={13} /> Save Report
+                <button type="button" className="btn small" disabled={!hasAny || Boolean(busy) || project.localOnly} onClick={saveSnapshot} title="Save report" aria-label="Save report">
+                  <Save size={15} />
                 </button>
               </div>
 
@@ -1633,7 +1636,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
           project={project} scope={scope} section={section}
           label={PROJECT_SECTIONS.find(item=>item.id===section)?.label || section}
           audit={section === "performance" ? auditContext(lhAudit, seoFocus, linked ? code.commit : null, syncError) : null}
-          details={seoFocus ? { ...aiDetails, seoFocus } : securityFocus ? { ...aiDetails, securityFocus } : aiDetails} findings={inspecting ? inspection?.findings || [] : findings} knowledge={inspecting ? inspection?.knowledge || {source:knowledge.source} : knowledge}
+          details={seoFocus ? { ...aiDetails, seoFocus } : securityFocus ? { ...aiDetails, securityFocus } : aiDetails} findings={inspecting ? inspection?.findings || [] : findings} knowledge={inspecting ? inspection?.knowledge ? {...knowledge,...Object.fromEntries(Object.entries(inspection.knowledge).filter(([,v])=>v!=null))} : knowledge : knowledge}
           refreshStatus={refreshStatus} autoSync={autoSync} onToggleSync={()=>setAutoSync(prev=>{try{localStorage.setItem("auto:"+scope,prev?"off":"on")}catch{}return !prev})}
           activeFile={activeFile} highlightLines={highlightLines}
           syncError={syncError} syncing={syncing} repoCode={code} linked={linked}

@@ -117,7 +117,7 @@ export default function Explorer({
           ["History", Clock],
         ].map(([label, Icon]) => (
           <button
-            key={label}
+            key={label} title={label} aria-label={label}
             disabled={running}
             aria-pressed={pane === label}
             onClick={() => {
@@ -125,8 +125,7 @@ export default function Explorer({
               setQuery("");
             }}
           >
-            <Icon size={13} />
-            <span>{label}</span>
+            <Icon size={17} />
           </button>
         ))}
       </div>

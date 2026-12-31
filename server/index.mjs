@@ -1,3 +1,4 @@
+import {reviewGuide} from "./review-guides.mjs";
 import helmet from "helmet";
 import { boundedKnowledge, chooseSourceCandidates, sourceExcerpt } from "./ai-project-context.mjs";
 import { executeServerApiRequest, withSlot } from "./api-runner.mjs";
@@ -644,7 +645,7 @@ const server = createServer(async (req, res) => {
                   : { plan: "Fast direct review using supplied evidence only.", model: "", durationMs: 0 }
           : await askAiPlanner({
               project: body?.project || { name: "WingOS Project" },
-              telemetrySummary: { category, targetRef, evidence, verifiedFiles: sourceReads.map(f=>f.path), report: knowledge?.audit?.focus, latestCommit: latestCommit?.shortSha || "" },
+              telemetrySummary: { category, targetRef, evidence, question:promptText.slice(0,600), revision:knowledge?.revision, issues:knowledge?.findings?.slice(0,3), network:knowledge?.network?.count, verifiedFiles: sourceReads.map(f=>f.path), report: knowledge?.audit?.focus, latestCommit: latestCommit?.shortSha || "" },
               findings: [],
               missingInfo: [],
               modelOverride: "openai/gpt-oss-120b",
@@ -655,7 +656,7 @@ const server = createServer(async (req, res) => {
           apiReview: category === "API",
           promptEngineer: isPromptEngineer,
           project: body?.project || { name: "WingOS Project" },
-          plan: internalPlan.plan || "",
+          plan: reviewGuide(category)+"\n"+(internalPlan.plan || ""),
           sourceContext,
           modelOverride: chosenCfg.model,
           maxTokensOverride: isPromptEngineer ? Math.max(chosenCfg.maxTokens, 1400) : chosenCfg.maxTokens,

@@ -451,8 +451,8 @@ export default function SecurityAnalysis({
           </div>
           <div className="auditActivityNumbers">
             <div>
-              <strong>{summary.verifiedPassRate != null ? `${summary.verifiedPassRate}%` : "—"}</strong>
-              <small>Pass rate</small>
+              <strong>{summary.applicable ? `${Math.floor(100*summary.counts.passed/summary.applicable)}%` : "—"}</strong>
+              <small>Passed / applicable · {summary.counts.passed}/{summary.applicable}</small>
             </div>
             <div>
               <strong>{apiEndpoints.length}</strong>

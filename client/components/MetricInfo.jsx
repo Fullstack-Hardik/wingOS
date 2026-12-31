@@ -23,7 +23,7 @@ export default function MetricInfo({ label, children }) {
     const el = btnRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    const tipWidth = Math.min(280, window.innerWidth - 24);
+    const tipWidth = Math.min(370, window.innerWidth - 24);
     const centerX = rect.left + rect.width / 2;
     const clampedLeft = Math.max(12 + tipWidth / 2, Math.min(window.innerWidth - 12 - tipWidth / 2, centerX));
     const side = rect.top < 110 ? "bottom" : "top";

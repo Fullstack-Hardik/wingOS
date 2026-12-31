@@ -1,8 +1,10 @@
+import {indexModule} from "./symbols.mjs";
 import {routeIndex,routePriority} from "./route-index.mjs";
 import { analyzeCode, eligible, scrub } from "./inspect.mjs";
 
 async function summarize(list, load, total = list.length) {
   const result = {
+    modules:[],
     paths:list.map(item=>scrub(item.path)),
     routes: [],
     notes: [], middleware: [], guards: [],
@@ -48,6 +50,7 @@ async function summarize(list, load, total = list.length) {
         continue;
       }
       const part = analyzeCode(item.path, text);
+      result.modules.push(indexModule(item.path,text));
       index.read(scrub(item.path),text);
       result.middleware.push(...part.middleware.slice(0,150-result.middleware.length));
       result.routes.push(...part.routes.slice(0, 300 - result.routes.length));
