@@ -481,7 +481,6 @@ export default function MetricsLab({ audit, currentCommit, syncError, device, se
         </div>
       </div>
 
-      <SearchPreview page={page} seo={seo}/>
       {error && (
         <div role="alert" className="saInlineAlert">
           <AlertCircle size={15} />
@@ -809,6 +808,7 @@ export default function MetricsLab({ audit, currentCommit, syncError, device, se
         {!secTotal && <p className="auditEmpty">Run website analysis to inspect response security headers.</p>}
       </section>
 
+      <SearchPreview page={page} seo={seo}/>
       <BrowserFiles activity={lab?.activity} />
     </div>
   );
