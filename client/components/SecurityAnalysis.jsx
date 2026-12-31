@@ -252,24 +252,6 @@ export default function SecurityAnalysis({
             hidden
             onChange={handleFileSelect}
           />
-          <button
-            type="button"
-            className="btn small secondary"
-            onClick={() => fileInputRef.current?.click()}
-            title="Import npm audit, Jest-compatible results or a test summary (JSON)"
-          >
-            <Upload size={13} /> Import Report
-          </button>
-          {canSaveSnapshot && (
-            <button
-              type="button"
-              className="btn small secondary"
-              onClick={onSaveSnapshot}
-              title="Save a Security Analysis snapshot for history comparison"
-            >
-              <Save size={13} /> Save Snapshot
-            </button>
-          )}
           {onRefresh && (
             <button
               type="button"
@@ -314,22 +296,7 @@ export default function SecurityAnalysis({
         </div>
       )}
 
-      <div className="auditKpis" aria-label="Security evidence by domain">
-        {categories.map(cat=>{
-          const checks=cat.checks.filter(c=>c.status!=="NOT_APPLICABLE"&&c.status!=="INFORMATIONAL");
-          const groups=[["Passed","#34d399",checks.filter(c=>c.status==="PASSED").length],["Failed","#f87171",checks.filter(c=>c.status==="FAILED").length],["Review","#fb923c",checks.filter(c=>c.status==="WARNING").length]];
-          groups.push(["Unverified","#71717a",checks.length-groups.reduce((n,g)=>n+g[2],0)]);
-          return <button type="button" key={cat.id} className="tbCard tint-blue auditKpiBento" style={{textAlign:"left",minWidth:0}} onClick={()=>jumpToCategory(cat.id)}>
-            <div className="tbLabel">{cat.title}</div><div className="tbMetric">{cat.metrics.verifiedApplicable}/{cat.metrics.applicable}</div>
-            <div style={{display:"flex",gap:3,height:12,margin:"10px 0"}}>{groups.filter(g=>g[2]>0).map(g=><span key={g[0]} title={g[0]+": "+g[2]} style={{flex:g[2],background:g[1],borderRadius:4}}/>)}</div>
-            <div className="row gap wrap">{groups.filter(g=>g[2]>0).map(g=><small key={g[0]} style={{color:g[1]}}>{g[2]} {g[0]}</small>)}</div>
-          </button>
-        })}
-      </div>
       <EvidencePanel report={report} onDomain={jumpToCategory}/>
-      <details><summary>Check history</summary>
-        {(report.timeline||[]).map(t=><p key={t.id}>{fmtShortTime(t.at)} · {t.step} · {t.detail}</p>)}
-      </details>
       {/* Historical Comparison Strip */}
       {comparison && (
         <div className="saCompareStrip">
@@ -370,7 +337,7 @@ export default function SecurityAnalysis({
       </div>
 
       {/* 12 Overview-matched Static Bento Cards (no animation, no orange hover effect) */}
-      <div className="saCardGrid">
+      <div className="saCardGrid" style={{gridTemplateColumns:"repeat(auto-fit,minmax(min(100%,210px),1fr))",gap:8}}>
         {visibleCategories.map((cat) => {
           const Icon = ICON_MAP[cat.icon] || ShieldAlert;
           const isOpen = expandedId === cat.id;
@@ -379,6 +346,7 @@ export default function SecurityAnalysis({
               key={cat.id}
               type="button"
               className={`tbCard tint-${cat.statusMeta.tint} saOverviewCard ${isOpen ? "is-open" : ""}`}
+              style={{minHeight:0,padding:12,gap:6,textAlign:"left"}}
               aria-expanded={isOpen}
               aria-controls={`sa-detail-${cat.id}`}
               onClick={() => selectCategory(cat)}
@@ -393,7 +361,14 @@ export default function SecurityAnalysis({
 
               <div className="tbMetric" style={{ fontSize: 17 }}>{cat.title}</div>
               <div className="tbLabel mono" style={{ fontSize: 12 }}>{cat.highlight}</div>
-              <div className="tbHint">{cat.shortDesc}</div>
+              <div style={{display:"flex",gap:3,height:8,margin:"5px 0"}} aria-label="Checkpoint distribution">
+                {["PASSED","FAILED","WARNING","UNVERIFIED","NOT_TESTED","ERROR","STALE","INFORMATIONAL","NOT_APPLICABLE"].map(status=>{
+                  const count=cat.checks.filter(c=>c.status===status).length;
+                  const color={PASSED:"#34d399",FAILED:"#f87171",WARNING:"#fb923c",ERROR:"#ef4444",STALE:"#d97706",INFORMATIONAL:"#60a5fa"}[status]||"#71717a";
+                  return count>0?<span key={status} title={STATUS_META[status].label+": "+count} style={{flex:count,background:color,borderRadius:3}}/>:null;
+                })}
+              </div>
+              <div className="tbHint" style={{fontSize:11}}>{cat.shortDesc}</div>
 
               <div className="saCardFoot">
                 <span>
@@ -445,12 +420,13 @@ export default function SecurityAnalysis({
           </div>
 
           {/* Evidence Cards */}
-          <div className="saCheckGrid">
+          <div className="saCheckGrid" style={{display:"grid",gridTemplateColumns:"1fr",gap:6}}>
             {expandedCat.checks.map((chk) => {
               const firstRef = chk.sourceReferences?.[0];
               const meta = STATUS_META[chk.status] || STATUS_META.UNVERIFIED;
               return (
-                <article key={chk.id} className={`tbCard tint-${meta.tint} saCheckCard`}>
+                <details key={chk.id} className={`tbCard tint-${meta.tint} saCheckCard`} style={{minHeight:0,padding:10}}>
+                  <summary style={{cursor:"pointer",listStyle:"none"}}>
                   <div className="tbCardTop">
                     <div>
                       <strong style={{ fontSize: 13 }}>{chk.title}</strong>
@@ -461,12 +437,16 @@ export default function SecurityAnalysis({
                     <StatusBadge status={chk.status} />
                   </div>
 
+                  </summary>
                   <ul className="saEvList">
                     {chk.evidence.map((line, i) => (
                       <li key={i}>{line}</li>
                     ))}
                   </ul>
 
+                  {chk.expected&&<p><strong>Expected:</strong> {chk.expected}</p>}
+                  {chk.recorded&&<p><strong>Observed:</strong> {chk.recorded}</p>}
+                  {chk.verificationSteps?.length>0&&<div><strong>How to verify</strong><ul>{chk.verificationSteps.map((v,i)=><li key={i}>{v}</li>)}</ul></div>}
                   <div className="saCheckFoot">
                     {firstRef ? (
                       <button
@@ -487,11 +467,11 @@ export default function SecurityAnalysis({
                         style={{ fontSize: 11.5 }}
                         onClick={() => onOpenFile?.(firstRef.file, firstRef.line)}
                       >
-                        CodeMirror 6 →
+                        View code →
                       </button>
                     )}
                   </div>
-                </article>
+                </details>
               );
             })}
           </div>
@@ -588,7 +568,7 @@ export default function SecurityAnalysis({
                 <div>
                   <small className="dim" style={{ display: "block", marginBottom: 6 }}>Runtime packages ({runtimePkgs.length})</small>
                   <div className="techChipGrid">
-                    {runtimePkgs.slice(0, 24).map((p, i) => (
+                    {runtimePkgs.map((p, i) => (
                       <div key={`rt-${p.name}-${i}`} className="techPkgChip is-prod">
                         <span className="techPkgName">{p.name}</span>
                         {p.version && <span className="techPkgVer mono">{p.version}</span>}
@@ -602,7 +582,7 @@ export default function SecurityAnalysis({
                 <div>
                   <small className="dim" style={{ display: "block", marginBottom: 6 }}>Dev dependencies ({devPkgs.length})</small>
                   <div className="techChipGrid">
-                    {devPkgs.slice(0, 18).map((p, i) => (
+                    {devPkgs.map((p, i) => (
                       <div key={`dv-${p.name}-${i}`} className="techPkgChip is-dev">
                         <span className="techPkgName">{p.name}</span>
                         {p.version && <span className="techPkgVer mono">{p.version}</span>}
@@ -623,7 +603,7 @@ export default function SecurityAnalysis({
                 <p className="auditEmpty">No API routes indexed in source or captured in API Testing / DevTools yet.</p>
               ) : (
                 <div className="saApiGrid">
-                  {apiEndpoints.slice(0, 20).map((ep, i) => (
+                  {apiEndpoints.map((ep, i) => (
                     <div key={`${ep.method}-${ep.path}-${i}`} className="saApiRow">
                       <div className="saApiTop">
                         <div className="row gap" style={{ gap: 7, minWidth: 0 }}>
@@ -699,6 +679,31 @@ export default function SecurityAnalysis({
         </div>
       )}
 
+      <section className="auditPanel flow">
+        <div className="auditPanelHead"><div><h3>Audit activity &amp; history</h3><p>Recorded checks and imported evidence, not a live attack log.</p></div><Activity size={17}/></div>
+        {(report?.timeline||[]).length? <div style={{display:"grid",gap:6}}>{report.timeline.map((t,i)=><div key={t.id||i} className="row gap wrap" style={{borderBottom:"1px solid var(--border, #7773)",padding:"8px 0"}}><Clock3 size={14}/><small className="mono dim">{fmtShortTime(t.at)}</small><strong>{t.step}</strong><span>{t.detail}</span></div>)}</div>:<p className="auditEmpty">No recorded audit activity yet.</p>}
+        <details><summary>Report tools &amp; snapshots</summary><div className="row gap wrap" style={{marginTop:10}}>
+          <button
+            type="button"
+            className="btn small secondary"
+            onClick={() => fileInputRef.current?.click()}
+            title="Import npm audit, Jest-compatible results or a test summary (JSON)"
+          >
+            <Upload size={13} /> Import Report
+          </button>
+          {canSaveSnapshot && (
+            <button
+              type="button"
+              className="btn small secondary"
+              onClick={onSaveSnapshot}
+              title="Save a Security Analysis snapshot for history comparison"
+            >
+              <Save size={13} /> Save Snapshot
+            </button>
+          )}
+
+        </div></details>
+      </section>
       {/* Honest Scope & Limitations Disclosure */}
       {report?.limitations?.length > 0 && (
         <div className="saLimits">
