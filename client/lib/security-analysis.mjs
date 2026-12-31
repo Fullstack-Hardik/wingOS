@@ -68,6 +68,19 @@ function safeRef(file, line = null, label = "") {
   };
 }
 
+// A failed check alone cannot establish security impact.
+export function findingGroup(check) {
+  if (["NOT_APPLICABLE", "PASSED"].includes(check.status)) return null;
+  if (check.status === "INFORMATIONAL") return "Information";
+  if (!["WARNING", "FAILED"].includes(check.status) || !check.evidence?.some(Boolean))
+    return "Insufficient evidence";
+  if (/^(cred-exposure|cred-header-leak|deps-sca-audit|enc-tls|api-hdr-cors)$/.test(check.id))
+    return "Potential risk";
+  if (/^(api-hdr-|enc-hsts|cfg-env-hygiene|val-schemas|code-error-handling)/.test(check.id))
+    return "Best practice";
+  return "Insufficient evidence";
+}
+
 function makeCheck({
   id,
   category,
@@ -796,22 +809,21 @@ export function analyzeSecurityPosture({
     const relevantHeaders = headerChecks.filter((h) => apiHeaderIds.includes(h.id));
     if (relevantHeaders.length) {
       for (const h of relevantHeaders) {
-        const isCorsWildcard = h.id === "cors" && !h.pass;
         list.push(
           makeCheck({
             id: `api-hdr-${h.id}`,
             category: "api-security",
             title: h.label,
-            status: isCorsWildcard ? "WARNING" : h.pass ? "PASSED" : "WARNING",
-            severity: isCorsWildcard ? "low" : h.pass ? null : h.severity || "medium",
+            status: typeof h.pass !== "boolean" ? "UNVERIFIED" : h.pass ? "PASSED" : "WARNING",
+            severity: null,
             confidence: "High",
             evidenceType: "runtime",
-            evidence: [h.detail || (h.pass ? "Present" : "Missing")],
+            evidence: [h.detail || (typeof h.pass !== "boolean" ? "Unknown" : h.pass ? "Present" : "Missing")],
             expected: h.id === "cors" ? "Explicit allowed origin unless response is intentionally public." : `Configured ${h.label} response header.`,
-            recorded: h.detail || (h.pass ? "Present" : "Missing"),
+            recorded: h.detail || (typeof h.pass !== "boolean" ? "Unknown" : h.pass ? "Present" : "Missing"),
             measuredAt: pageAt,
             verifiedAt: pageAt,
-            recommendations: h.pass ? [] : [`Configure ${h.label} in ${repo.isNext ? "next.config headers()" : "your HTTP server or Helmet middleware"}.`],
+            recommendations: h.pass !== false ? [] : [`Configure ${h.label} in ${repo.isNext ? "next.config headers()" : "your HTTP server or Helmet middleware"}.`],
             verificationSteps: ["Re-run website analysis and confirm the live HTTP response header."],
           }),
         );
@@ -1130,16 +1142,16 @@ export function analyzeSecurityPosture({
           id: "enc-hsts",
           category: "encryption",
           title: "Strict-Transport-Security (HSTS)",
-          status: hstsCheck.pass ? "PASSED" : "WARNING",
-          severity: hstsCheck.pass ? null : "medium",
+          status: typeof hstsCheck.pass !== "boolean" ? "UNVERIFIED" : hstsCheck.pass ? "PASSED" : "WARNING",
+          severity: null,
           confidence: "High",
           evidenceType: "runtime",
-          evidence: [hstsCheck.detail || (hstsCheck.pass ? "HSTS present" : "Missing on HTTPS")],
+          evidence: [hstsCheck.detail || (typeof hstsCheck.pass !== "boolean" ? "Unknown" : hstsCheck.pass ? "HSTS present" : "Missing on HTTPS")],
           expected: "HSTS header instructing browsers to enforce HTTPS.",
-          recorded: hstsCheck.detail || "Missing",
+          recorded: hstsCheck.detail || (typeof hstsCheck.pass !== "boolean" ? "Unknown" : hstsCheck.pass ? "Present" : "Missing"),
           measuredAt: pageAt,
           verifiedAt: pageAt,
-          recommendations: hstsCheck.pass ? [] : ["Add Strict-Transport-Security header with an appropriate max-age."],
+          recommendations: hstsCheck.pass !== false ? [] : ["Add Strict-Transport-Security header with an appropriate max-age."],
           verificationSteps: ["Re-run website analysis and confirm HSTS response header."],
         }),
       );
@@ -1557,13 +1569,15 @@ export function buildSecurityAiContext(report, focusCategoryId = null) {
   const focus = focusCategoryId ? report.categories.find((c) => c.id === focusCategoryId) : null;
   const priorityChecks = (focus ? focus.checks : report.checks)
     .filter((c) => ["FAILED", "WARNING", "STALE", "ERROR"].includes(c.status))
+    .sort((a, b) => Number(findingGroup(b) === "Potential risk") - Number(findingGroup(a) === "Potential risk"))
     .slice(0, 8)
     .map((c) => ({
       id: c.id,
       category: c.category,
       title: c.title,
       status: c.status,
-      severity: c.severity,
+      classification: findingGroup(c),
+      reviewPriority: findingGroup(c) === "Potential risk" ? c.severity : null,
       evidence: c.evidence[0] || "",
       source: c.sourceReferences[0] ? `${c.sourceReferences[0].file}${c.sourceReferences[0].line ? `:${c.sourceReferences[0].line}` : ""}` : null,
     }));
@@ -1587,6 +1601,7 @@ export function buildSecurityAiContext(report, focusCategoryId = null) {
           checks: focus.checks.slice(0, 6).map((c) => ({
             title: c.title,
             status: c.status,
+            classification: findingGroup(c),
             recorded: c.recorded,
             evidence: c.evidence[0] || "",
             verificationSteps: c.verificationSteps || [],
@@ -1594,6 +1609,7 @@ export function buildSecurityAiContext(report, focusCategoryId = null) {
           verificationSteps: focus.verificationSteps || [],
         }
       : null,
+    interpretation: "No confirmed impact from these checks. Preserve classification. Missing headers are hardening observations. Exclude SEO from security findings. Do not infer exploits, bounty eligibility or ASVS IDs.",
     priorityChecks,
     apiEndpoints: (report.apiInventory || []).slice(0, 14).map((e) => ({
       method: e.method,
