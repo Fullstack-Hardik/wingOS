@@ -291,6 +291,27 @@ export function analyzeCode(file, source) {
     }
   }
   const hasGuard = (re) => re.test(source);
+  const findLine = (re) => {
+    const lines = source.split("\n");
+    for (let i = 0; i < lines.length; i++) {
+      if (/^\s*(?:\/\/|\*|\/\*)/.test(lines[i])) continue;
+      if (re.test(lines[i])) return i + 1;
+    }
+    return null;
+  };
+  const securitySignals = [];
+  const pushSig = (id, severity, label, re) => {
+    const line = findLine(re);
+    if (line) securitySignals.push({ id, severity, label, file: scrub(file), line });
+  };
+  pushSig("dom-xss", "high", "Direct HTML injection pattern (innerHTML / dangerouslySetInnerHTML / document.write)", /\b(?:dangerouslySetInnerHTML|innerHTML\s*=|outerHTML\s*=|document\.write\s*\()/);
+  pushSig("dynamic-eval", "high", "Dynamic code execution (eval / new Function)", /\b(?:eval\s*\(|new\s+Function\s*\()/);
+  pushSig("sql-concat", "high", "Possible dynamic SQL query interpolation", /\.(?:query|execute)\s*\(\s*`[^`]*\$\{/);
+  pushSig("weak-hash", "medium", "Weak cryptographic hash algorithm (MD5 / SHA-1)", /createHash\s*\(\s*['"](?:md5|sha1)['"]\s*\)/i);
+  pushSig("wildcard-cors", "medium", "Wildcard CORS origin configuration in code", /Access-Control-Allow-Origin['"]?\s*[:,]\s*['"]\*['"]|origin\s*:\s*['"]\*['"]/);
+  pushSig("insecure-http", "low", "Hardcoded plain HTTP external URL", /['"]http:\/\/(?!localhost|127\.0\.0\.1|\[::1\]|www\.w3\.org|schemas\.|example\.)[\w.-]+\.[a-z]{2,}/i);
+  pushSig("cookie-no-flags", "medium", "Cookie setter found — verify HttpOnly, Secure & SameSite flags", /\b(?:res\.cookie|cookies\(\)\.set|Set-Cookie)\b/);
+  pushSig("weak-random-token", "medium", "Math.random() used near token/key/password/otp identifier", /(?:token|secret|otp|code|password|session|key)[^\n;]{0,40}Math\.random\s*\(|Math\.random\s*\([^\n;]{0,40}(?:token|secret|otp|password|session)/i);
   const guards = routes.length
     ? {
         file: scrub(file),
@@ -301,7 +322,7 @@ export function analyzeCode(file, source) {
         cors: hasGuard(/\b(?:cors|Access-Control-Allow-Origin)\b/),
       }
     : null;
-  return { routes, notes, middleware, guards };
+  return { routes, notes, middleware, guards, securitySignals };
 }
 
 export function matchRoute(r, row) {

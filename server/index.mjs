@@ -1222,7 +1222,7 @@ const server = createServer(async (req, res) => {
         if (!owned) return fail("Project not found.", 404);
       }
       try {
-        return sendJson(res, { ...runSecurityAnalysisForOwner(owner, body), libraries: getInstalledAnalyzerInventory() });
+        return sendJson(res, runSecurityAnalysisForOwner(owner, body));
       } catch (e) {
         return fail(e.message || "Security analysis failed.", 400);
       }

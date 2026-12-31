@@ -20,13 +20,13 @@ export const SECURITY_STATUSES = [
 export const STATUS_META = {
   PASSED: { label: "Passed", tone: "green", tint: "green", verified: true, applicable: true },
   FAILED: { label: "Failed", tone: "red", tint: "red", verified: true, applicable: true },
-  WARNING: { label: "Review", tone: "orange", tint: "amber", verified: true, applicable: true },
+  WARNING: { label: "Needs fix", tone: "orange", tint: "amber", verified: true, applicable: true },
   INFORMATIONAL: { label: "Info", tone: "blue", tint: "blue", verified: false, applicable: true },
-  UNVERIFIED: { label: "Unverified", tone: "grey", tint: "slate", verified: false, applicable: true },
+  UNVERIFIED: { label: "Check needed", tone: "violet", tint: "violet", verified: false, applicable: true },
   NOT_APPLICABLE: { label: "N/A", tone: "grey", tint: "slate", verified: false, applicable: false },
-  NOT_TESTED: { label: "Not tested", tone: "grey", tint: "slate", verified: false, applicable: true },
+  NOT_TESTED: { label: "Not run yet", tone: "cyan", tint: "cyan", verified: false, applicable: true },
   ERROR: { label: "Error", tone: "red", tint: "red", verified: false, applicable: true },
-  STALE: { label: "Stale", tone: "orange", tint: "amber", verified: false, applicable: true },
+  STALE: { label: "Outdated", tone: "orange", tint: "copper", verified: false, applicable: true },
 };
 
 export const CATEGORY_DEFINITIONS = [
@@ -129,6 +129,7 @@ function collectRepoSignals(code = {}, treeFiles = []) {
   const guards = Array.isArray(code?.guards) ? code.guards : [];
   const imports = Array.isArray(code?.imports) ? code.imports : [];
   const notes = Array.isArray(code?.notes) ? code.notes : [];
+  const securitySignals = Array.isArray(code?.securitySignals) ? code.securitySignals : [];
   const paths = (treeFiles.length ? treeFiles.map((f) => f?.path || f) : code?.paths || [])
     .filter((p) => typeof p === "string");
 
@@ -214,6 +215,7 @@ function collectRepoSignals(code = {}, treeFiles = []) {
     guards,
     guardsByFile,
     notes,
+    securitySignals,
     paths,
     manifests,
     testFiles,
@@ -503,6 +505,54 @@ export function analyzeSecurityPosture({
           verificationSteps: ["Confirm each route matches documented API requirements."],
         }),
       );
+      const codeOnlySignals = repo.securitySignals.filter((s) => !["cookie-no-flags", "wildcard-cors"].includes(s.id));
+      if (codeOnlySignals.length > 0) {
+        const hasHigh = codeOnlySignals.some((s) => s.severity === "high");
+        list.push(
+          makeCheck({
+            id: "code-sec-patterns",
+            category: "code-review",
+            title: "Risky code patterns scan",
+            status: "WARNING",
+            severity: hasHigh ? "high" : "medium",
+            confidence: "Medium",
+            evidenceType: "static-analysis",
+            evidence: codeOnlySignals.slice(0, 5).map((s) => `${s.file}:${s.line} — ${s.label}`),
+            expected: "No unsafe HTML injection, eval, dynamic SQL interpolation, weak hashing, or plain HTTP external URLs.",
+            recorded: `${codeOnlySignals.length} pattern(s) flagged`,
+            sourceReferences: codeOnlySignals.slice(0, 5).map((s) => safeRef(s.file, s.line, s.label)),
+            commitSha: currentCommit,
+            measuredAt: now,
+            isStale: isSourceStale,
+            recommendations: [
+              "Replace raw HTML injection or eval with safe rendering and parameterized APIs.",
+              "Use SHA-256+ and crypto.randomBytes()/randomUUID() for security-sensitive hashes and tokens.",
+              "Switch hardcoded external http:// links to https://.",
+            ],
+            verificationSteps: ["Inspect each highlighted line in code preview and confirm whether input is untrusted."],
+          }),
+        );
+      } else if (repo.loaded) {
+        list.push(
+          makeCheck({
+            id: "code-sec-patterns",
+            category: "code-review",
+            title: "Risky code patterns scan",
+            status: "PASSED",
+            confidence: "Medium",
+            evidenceType: "static-analysis",
+            evidence: [
+              `Scanned ${repo.filesRead} file(s): no innerHTML, eval, dynamic SQL interpolation, MD5/SHA-1, or weak random token patterns matched.`,
+            ],
+            expected: "No common risky coding patterns in scanned source files.",
+            recorded: "0 patterns matched",
+            commitSha: currentCommit,
+            measuredAt: now,
+            verifiedAt: now,
+            isStale: isSourceStale,
+          }),
+        );
+      }
     }
     pushChecks("code-review", list);
   }
@@ -657,6 +707,28 @@ export function analyzeSecurityPosture({
           verifiedAt: pageAt,
           recommendations: poweredBy ? ["Disable `x-powered-by` in server or framework configuration."] : [],
           verificationSteps: ["Re-run website analysis and inspect HTTP response headers."],
+        }),
+      );
+    }
+    const cookieSignals = repo.securitySignals.filter((s) => s.id === "cookie-no-flags");
+    if (cookieSignals.length > 0) {
+      list.push(
+        makeCheck({
+          id: "cred-cookie-flags",
+          category: "credentials",
+          title: "Cookie safety flags",
+          status: "WARNING",
+          severity: "medium",
+          confidence: "Medium",
+          evidenceType: "static-analysis",
+          evidence: cookieSignals.slice(0, 4).map((s) => `${s.file}:${s.line} — ${s.label}`),
+          expected: "Auth/session cookies set HttpOnly, Secure, and SameSite=Lax or Strict.",
+          recorded: `${cookieSignals.length} cookie setter(s) to confirm`,
+          sourceReferences: cookieSignals.slice(0, 4).map((s) => safeRef(s.file, s.line, "Cookie setter")),
+          commitSha: currentCommit,
+          measuredAt: now,
+          recommendations: ["Confirm session cookies set `httpOnly: true`, `secure: true` (prod), and `sameSite: 'lax'`."],
+          verificationSteps: ["Inspect Set-Cookie headers after login in DevTools."],
         }),
       );
     }
@@ -1028,6 +1100,57 @@ export function analyzeSecurityPosture({
       }),
     );
 
+    const corsCodeSignals = repo.securitySignals.filter((s) => s.id === "wildcard-cors");
+    if (corsCodeSignals.length > 0) {
+      list.push(
+        makeCheck({
+          id: "api-cors-code",
+          category: "api-security",
+          title: "Wildcard CORS rule in code",
+          status: "WARNING",
+          severity: "medium",
+          confidence: "Medium",
+          evidenceType: "static-analysis",
+          evidence: corsCodeSignals.slice(0, 4).map((s) => `${s.file}:${s.line} — ${s.label}`),
+          expected: "Restrict allowed origins to trusted domains for authenticated APIs.",
+          recorded: `${corsCodeSignals.length} wildcard rule(s) found`,
+          sourceReferences: corsCodeSignals.slice(0, 4).map((s) => safeRef(s.file, s.line, "Wildcard CORS")),
+          commitSha: currentCommit,
+          measuredAt: now,
+          recommendations: ["Replace `*` with an explicit origin allow-list on non-public endpoints."],
+          verificationSteps: ["Test preflight requests from an untrusted origin."],
+        }),
+      );
+    }
+    if (page?.html && Array.isArray(page.html.externalScripts)) {
+      const extScripts = page.html.externalScripts;
+      const insecureExt = extScripts.filter((s) => /^http:\/\//i.test(String(s?.src || "")));
+      const isHttpsSite = String(page?.url || project?.url || "").startsWith("https://");
+      list.push(
+        makeCheck({
+          id: "api-external-scripts",
+          category: "api-security",
+          title: "Third-party & mixed-content scripts",
+          status: insecureExt.length > 0 && isHttpsSite ? "WARNING" : extScripts.length > 0 ? "INFORMATIONAL" : "PASSED",
+          severity: insecureExt.length > 0 && isHttpsSite ? "medium" : null,
+          confidence: "High",
+          evidenceType: "runtime",
+          evidence: [
+            insecureExt.length > 0 && isHttpsSite
+              ? `${insecureExt.length} script(s) loaded over plain HTTP on an HTTPS page.`
+              : extScripts.length > 0
+                ? `${extScripts.length} external script tag(s) detected in initial HTML.`
+                : "No external script tags found in initial HTML.",
+          ],
+          expected: "HTTPS-only scripts; keep third-party scripts minimal and trusted.",
+          recorded: `${extScripts.length} script(s)${insecureExt.length ? ` · ${insecureExt.length} HTTP` : ""}`,
+          measuredAt: pageAt || now,
+          verifiedAt: insecureExt.length === 0 ? (pageAt || now) : null,
+          recommendations: insecureExt.length > 0 ? ["Upgrade external script URLs to HTTPS to prevent mixed content."] : extScripts.length > 0 ? ["Review third-party script domains and allow only required hosts in CSP."] : [],
+          verificationSteps: ["Check browser console for blocked mixed-content or CSP notices."],
+        }),
+      );
+    }
     checksByCategory.set("api-endpoint-rows", routeRows.slice(0, 40));
     pushChecks("api-security", list);
   }
@@ -1168,6 +1291,26 @@ export function analyzeSecurityPosture({
         }),
       );
     }
+    if (sslInfo?.applicable !== false && sslInfo?.valid && sslInfo?.daysRemaining != null) {
+      const days = sslInfo.daysRemaining;
+      list.push(
+        makeCheck({
+          id: "enc-tls-expiry",
+          category: "encryption",
+          title: "Certificate renewal window",
+          status: days < 14 ? "WARNING" : "PASSED",
+          severity: days < 14 ? "medium" : null,
+          confidence: "High",
+          evidenceType: "runtime",
+          evidence: [`Certificate expires in ${days} day(s)${sslInfo.issuer ? ` (issuer: ${sslInfo.issuer})` : ""}.`],
+          expected: "Keep SSL/TLS certificates valid with automated renewal (>14 days left).",
+          recorded: `${days} day(s) remaining`,
+          measuredAt: pageAt || now,
+          verifiedAt: pageAt || now,
+          recommendations: days < 14 ? ["Renew certificate soon or verify auto-renewal on your host."] : [],
+        }),
+      );
+    }
     pushChecks("encryption", list);
   }
 
@@ -1251,6 +1394,25 @@ export function analyzeSecurityPosture({
           verifiedAt: deep.observedAt || null,
           recommendations: errorEvents > 0 ? ["Inspect sanitized console messages in DevTools and resolve unhandled exceptions."] : [],
           verificationSteps: ["Re-run browser capture in DevTools after deploying fixes."],
+        }),
+      );
+    }
+    if (deep?.accessibility?.available) {
+      const viols = Array.isArray(deep.accessibility.violations) ? deep.accessibility.violations.length : 0;
+      monChecks.push(
+        makeCheck({
+          id: "mon-a11y-runtime",
+          category: "monitoring",
+          title: "Page usability & accessibility check",
+          status: viols > 0 ? "WARNING" : "PASSED",
+          severity: viols > 0 ? "low" : null,
+          evidenceType: "runtime",
+          evidence: [`${viols} accessibility issue(s) found during browser capture.`],
+          expected: "Zero critical accessibility or focus/label issues on public pages.",
+          recorded: `${viols} issue(s)`,
+          measuredAt: deep.observedAt || null,
+          verifiedAt: deep.observedAt || null,
+          recommendations: viols > 0 ? ["Fix flagged form labels, contrast, and ARIA roles in DevTools."] : [],
         }),
       );
     }
@@ -1527,7 +1689,7 @@ export function analyzeSecurityPosture({
       !importedReports.length ? "No dependency audit or security test report has been imported." : null,
       "WingOS performs defensive evidence review only — never penetration testing or full security certification.",
     ].filter(Boolean),
-  }, { page, sslInfo, repo, deep, importedReports, serverLibraries });
+  }, { page, sslInfo, repo, deep, headerChecks, importedReports, serverLibraries });
 }
 
 /* ------------------ Normalized 4-Dimension Classification & Analytics ------------------ */
@@ -1593,35 +1755,47 @@ export function classifyFindingDimensions(check) {
   };
 }
 
-function enrichSecurityReport(report, { page, sslInfo, repo, deep, importedReports = [], serverLibraries = [] } = {}) {
+function enrichSecurityReport(report, { page, sslInfo, repo, deep, headerChecks = [], importedReports = [], serverLibraries = [] } = {}) {
   const severityDistribution = { Critical: 0, High: 0, Medium: 0, Low: 0, Informational: 0, Unassigned: 0 };
   const measurementDistribution = { Measured: 0, "Partially measured": 0, "Not measured": 0, Unavailable: 0, "Analysis failed": 0, "Not applicable": 0 };
   let verifiedControls = 0;
   let missingControls = 0;
   let unverifiedControls = 0;
 
+  const plainSourceLabel = (evidenceType, id) => {
+    if (id === "enc-tls" || id === "enc-tls-expiry") return "TLS check";
+    if (id.startsWith("api-hdr-") || id === "enc-hsts" || id === "cred-header-leak" || id === "api-external-scripts") return "Live HTTP check";
+    if (id === "mon-runtime-errors" || id === "mon-a11y-runtime") return "Browser check";
+    if (evidenceType === "test-report") return "Imported report";
+    if (evidenceType === "static-analysis" || evidenceType === "repository") return "Source scan";
+    if (evidenceType === "manifest") return "Package manifest";
+    if (evidenceType === "runtime") return "Live check";
+    return "Config review";
+  };
+
   for (const chk of report.checks) {
     const dim = classifyFindingDimensions(chk);
     Object.assign(chk, dim);
-    chk.whatDetected = chk.evidence[0] || chk.recorded || "No evidence recorded.";
+    chk.evidenceLabel = plainSourceLabel(chk.evidenceType, chk.id);
+    chk.whatDetected = chk.evidence[0] || chk.recorded || "Nothing recorded yet.";
     chk.whyItMatters = dim.findingType === "Missing defense or hardening control"
-      ? "Hardening headers reduce browser attack surface (defense-in-depth). Absence alone does not prove an exploit exists."
+      ? "These browser headers act as an extra safety shield. Missing one doesn't mean you are hacked, but adding it makes your site safer."
       : dim.findingType === "Confirmed vulnerability"
-        ? "Verified by an imported audit or security test report — prioritize remediation and re-testing."
+        ? "Confirmed by an imported security or audit report. Fix this first and re-run your report to verify."
         : dim.findingType === "Code quality concern"
-          ? "Silent or inconsistent error handling can mask failures and complicate incident response."
-          : "Requires review against your application's threat model and actual runtime behavior.";
+          ? "Risky code patterns or silent errors can cause bugs or open security holes if untrusted user data reaches them."
+          : "Check this against how your app handles real user data and requests.";
     chk.whereDetected = chk.sourceReferences[0]
       ? `${chk.sourceReferences[0].file}${chk.sourceReferences[0].line ? `:${chk.sourceReferences[0].line}` : ""}`
       : (chk.evidenceType === "runtime" ? (page?.url || report.projectName) : chk.category);
     chk.potentialImpact = chk.status === "PASSED" || chk.status === "NOT_APPLICABLE"
-      ? "No gap observed for this check."
+      ? "Looks good — no issue found here."
       : dim.severityLabel === "Critical" || dim.severityLabel === "High"
-        ? "Elevated risk if reachable in production; verify exploitability and patch promptly."
-        : "Low-to-moderate defense-in-depth impact depending on route sensitivity.";
+        ? "Higher impact if exposed online — review and fix soon."
+        : "Low to medium extra-protection impact depending on the page.";
     chk.analysisLimitations = dim.measurementStatus === "Measured"
-      ? "Point-in-time observation only; runtime configuration changes require re-analysis."
-      : "Complete runtime enforcement could not be confirmed from available evidence.";
+      ? "Snapshot from the latest check — run Refresh after making changes."
+      : "Full runtime behavior could not be confirmed yet.";
 
     severityDistribution[dim.severityLabel] = (severityDistribution[dim.severityLabel] || 0) + 1;
     measurementDistribution[dim.measurementStatus] = (measurementDistribution[dim.measurementStatus] || 0) + 1;
@@ -1637,71 +1811,142 @@ function enrichSecurityReport(report, { page, sslInfo, repo, deep, importedRepor
     totalControls: verifiedControls + missingControls + unverifiedControls,
   };
 
-  // Single-source-of-truth Radar across all 12 domains (0-100 measured ratio, null flagged)
+  // Dedicated chart data: HTTP Header Checks
+  const shortHeaderName = {
+    csp: "CSP",
+    hsts: "HSTS",
+    xfo: "X-Frame",
+    xcto: "NoSniff",
+    ref: "Referrer",
+    perm: "Permissions",
+    powered: "No Leak",
+    transport: "HTTPS",
+    cors: "CORS",
+  };
+  const headerChecksChart = headerChecks.map((h) => ({
+    id: h.id,
+    label: h.label,
+    shortLabel: shortHeaderName[h.id] || h.id.toUpperCase(),
+    pass: Boolean(h.pass),
+    status: h.pass ? "Passed" : "Missing",
+    detail: h.detail || (h.pass ? "Present" : "Missing"),
+    severity: h.severity || "medium",
+  }));
+
+  // Dedicated chart data: TLS Certificate Health
+  const tlsSummary = {
+    measured: Boolean(sslInfo),
+    applicable: sslInfo ? sslInfo.applicable !== false : null,
+    valid: Boolean(sslInfo?.valid),
+    protocol: sslInfo?.protocol || null,
+    issuer: sslInfo?.issuer || null,
+    daysRemaining: sslInfo?.daysRemaining ?? null,
+    error: sslInfo?.error || null,
+    https: page?.url ? String(page.url).startsWith("https://") : null,
+    hsts: page?.security ? Boolean(page.security.strictTransportSecurity) : null,
+  };
+
+  // Dedicated chart data: Source Indexing Overview
+  const sourceIndexChart = {
+    loaded: Boolean(repo?.loaded),
+    filesRead: repo?.filesRead || 0,
+    filesEligible: repo?.filesEligible ?? repo?.filesRead ?? 0,
+    skipped: repo?.skipped || 0,
+    truncated: Boolean(repo?.truncated),
+    routes: repo?.routes?.length || 0,
+    middleware: repo?.middleware?.length || 0,
+    packages: repo?.packages?.length || 0,
+    securitySignals: repo?.securitySignals?.length || 0,
+    framework: repo?.framework || null,
+  };
+
+  // Single-source-of-truth Radar across all 12 domains (0-100 measured ratio)
+  const radarShort = {
+    "code-review": "Code",
+    dependencies: "Packages",
+    credentials: "Secrets",
+    authentication: "Login",
+    authorization: "Access",
+    "input-validation": "Inputs",
+    "api-security": "APIs",
+    database: "Database",
+    encryption: "HTTPS/TLS",
+    configuration: "Config",
+    monitoring: "Logs",
+    "test-coverage": "Tests",
+  };
   const categoryRadar = report.categories.map((c) => ({
     id: c.id,
-    subject: c.title.split(" ")[0],
+    subject: radarShort[c.id] || c.title.split(" ")[0],
     fullTitle: c.title,
     coverage: c.metrics.evidenceCoverage ?? 0,
+    passRate: c.metrics.verifiedPassRate ?? null,
     measured: c.metrics.verifiedApplicable,
     total: c.metrics.applicable,
     hasMeasurement: c.metrics.verifiedApplicable > 0,
+    status: c.statusMeta?.label || c.status,
+    tone: c.statusMeta?.tone || "grey",
   }));
 
-  // 8-stage Request Processing Security Flow Timeline (distinguishes external vs internal!)
+  // 8-step Plain-English Request Protection Flow (kept at 8 stages)
   const hasHdrs = Boolean(page?.security);
+  const hdrPassCount = headerChecks.filter((h) => h.pass).length;
+  const hdrMissCount = headerChecks.length - hdrPassCount;
   const hasGuards = (repo?.guards || []).length > 0;
   const anyAuthGuard = (repo?.guards || []).some((g) => g.auth);
   const anyValGuard = (repo?.guards || []).some((g) => g.validation);
   const anyErrGuard = (repo?.guards || []).some((g) => g.errorHandling);
+  const isHttps = page?.url ? String(page.url).startsWith("https://") : false;
   const requestFlowPipeline = [
     {
-      stage: "Request received",
-      scope: "External",
+      stage: "Visitor arrives",
+      scope: "Live site",
       status: page?.status ? "Verified" : "Unavailable",
-      detail: page?.status ? `HTTP ${page.status} reached origin` : "No HTTP probe run yet",
+      detail: page?.status ? `Site replied with HTTP ${page.status}.` : "Run Refresh to check if the site responds.",
     },
     {
-      stage: "Security middleware",
-      scope: hasHdrs ? "External headers" : "Internal",
-      status: hasHdrs ? (missingControls > 0 ? "Incomplete" : "Verified") : "Unavailable",
-      detail: hasHdrs ? (missingControls ? `${missingControls} hardening header(s) missing` : "Expected public headers present") : "Headers not measured",
+      stage: "HTTPS & headers",
+      scope: hasHdrs ? "Live headers" : "Not checked",
+      status: hasHdrs ? (hdrMissCount > 0 || !isHttps ? "Incomplete" : "Verified") : "Unavailable",
+      detail: hasHdrs
+        ? (hdrMissCount ? `${hdrPassCount}/${headerChecks.length} safety headers on (${hdrMissCount} missing).` : `All ${headerChecks.length} checked headers are enabled.`)
+        : "Headers not scanned yet.",
     },
     {
-      stage: "Input validation",
-      scope: "Internal code",
+      stage: "Input checks",
+      scope: "Your code",
       status: anyValGuard ? "Verified" : hasGuards ? "Incomplete" : "Unavailable",
-      detail: anyValGuard ? "Static schema validation detected" : repo?.loaded ? "Not matched in scanned files" : "Source code not loaded",
+      detail: anyValGuard ? "Validation rules detected in route files." : repo?.loaded ? "No validation helper seen in scanned files." : "Load code to inspect input checks.",
     },
     {
-      stage: "Authentication",
-      scope: "Internal code",
+      stage: "Login check",
+      scope: "Your code",
       status: anyAuthGuard ? "Verified" : repo?.loaded ? "Incomplete" : "Unavailable",
-      detail: anyAuthGuard ? "Static auth/session call detected" : repo?.loaded ? "Runtime auth tests not imported" : "Source code not loaded",
+      detail: anyAuthGuard ? "Auth/session guard found in route files." : repo?.loaded ? "Confirm login protection on private routes." : "Load code to inspect login guards.",
     },
     {
-      stage: "Authorization",
-      scope: "Internal / Test",
+      stage: "Access rights",
+      scope: "Test proof",
       status: report.checks.some((c) => c.id === "authz-tests" && c.status === "PASSED") ? "Verified" : "Unavailable",
-      detail: "Ownership & role enforcement requires test evidence",
+      detail: "Needs tests proving users only see their own data.",
     },
     {
       stage: "Route handler",
-      scope: "Internal code",
+      scope: "Your code",
       status: (repo?.routes || []).length > 0 ? "Verified" : "Unavailable",
-      detail: (repo?.routes || []).length ? `${repo.routes.length} route declaration(s) indexed` : "No route declarations indexed",
+      detail: (repo?.routes || []).length ? `${repo.routes.length} API/page routes found in your code.` : "No routes indexed yet.",
     },
     {
-      stage: "Error handling",
-      scope: "Internal code",
+      stage: "Error safety",
+      scope: "Your code",
       status: (repo?.notes || []).length > 0 ? "Incomplete" : anyErrGuard ? "Verified" : "Unavailable",
-      detail: (repo?.notes || []).length ? `${repo.notes.length} empty catch note(s)` : anyErrGuard ? "try/catch patterns present" : "Not verified",
+      detail: (repo?.notes || []).length ? `${repo.notes.length} empty catch block(s) could hide errors.` : anyErrGuard ? "try/catch error blocks found." : "Run source scan to check error handling.",
     },
     {
-      stage: "Response",
-      scope: "External",
+      stage: "Safe reply",
+      scope: "Live site",
       status: page?.security ? (page.security.poweredBy ? "Incomplete" : "Verified") : "Unavailable",
-      detail: page?.security ? (page.security.poweredBy ? "X-Powered-By signature exposed" : "Signature hidden") : "Not measured",
+      detail: page?.security ? (page.security.poweredBy ? "Server reveals its tech stack name." : "Tech stack signature is hidden.") : "Reply headers not checked yet.",
     },
   ];
 
@@ -1779,6 +2024,9 @@ function enrichSecurityReport(report, { page, sslInfo, repo, deep, importedRepor
     severityDistribution,
     measurementDistribution,
     defenseCoverage,
+    headerChecksChart,
+    tlsSummary,
+    sourceIndexChart,
     categoryRadar,
     requestFlowPipeline,
     encryptionBreakdown,

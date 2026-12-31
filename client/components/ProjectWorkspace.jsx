@@ -169,7 +169,6 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
       return [];
     }
   });
-  const [serverLibraries, setServerLibraries] = useState([]);
   const [wingAiOpen, setWingAiOpen] = useState(false);
   const [aiDetails, setAiDetails] = useState({});
   const [contentAudit, setContentAudit] = useState(initial?.contentAudit || null);
@@ -603,9 +602,8 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
         importedReports: importedSecReports,
         previousCommitSha: prevSecurityReport?.commitSha || null,
         sourceMode: securitySourceMode,
-        serverLibraries,
       }),
-    [project, code, explorerFiles, page, audits.security, sslInfo, devNetwork, events, monitors, deep, importedSecReports, prevSecurityReport?.commitSha, securitySourceMode, serverLibraries],
+    [project, code, explorerFiles, page, audits.security, sslInfo, devNetwork, events, monitors, deep, importedSecReports, prevSecurityReport?.commitSha, securitySourceMode],
   );
   const securityAiSummary = useMemo(
     () => buildSecurityAiContext(securityReport, securityFocus?.id || null),
@@ -636,12 +634,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
   useEffect(() => {
     if (section !== "security") return;
     if (autoSync && linked) syncNow.current?.();
-    if (!serverLibraries.length && !project.localOnly) {
-      api("security/libraries").then((r) => {
-        if (Array.isArray(r?.libraries)) setServerLibraries(r.libraries);
-      }).catch(() => {});
-    }
-  }, [section, autoSync, linked, serverLibraries.length, project.localOnly]);
+  }, [section, autoSync, linked]);
 
   const saveSecuritySnapshot = useCallback(async () => {
     if (project.localOnly) return;
@@ -1262,6 +1255,10 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
                   onSaveSnapshot={saveSecuritySnapshot}
                   canSaveSnapshot={!project.localOnly && !busy}
                   onSelectCategory={(cat) => setSecurityFocus(cat ? { id: cat.id, title: cat.title, status: cat.status, highlight: cat.highlight, verificationSteps: cat.verificationSteps || [] } : null)}
+                  onOpenWingAi={(finding) => {
+                    setSecurityFocus(finding ? { id: finding.category, title: finding.title, status: finding.status, highlight: finding.summary, verificationSteps: finding.verificationSteps || [] } : null);
+                    setWingAiOpen(true);
+                  }}
                 />
               </div>
             );

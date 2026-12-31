@@ -385,7 +385,7 @@ export async function fetchGitHubRepoRoutes(value, token, ref = 'HEAD') {
   const routes = [];
   const notes = [];
   const packages = [];
-  const imports = [], middleware = [], guards = [];
+  const imports = [], middleware = [], guards = [], securitySignals = [];
   const modules=[];
   let files = 0;
   let skipped = 0;
@@ -433,6 +433,9 @@ export async function fetchGitHubRepoRoutes(value, token, ref = 'HEAD') {
       routes.push(...part.routes.slice(0, 300 - routes.length));
       notes.push(...part.notes.slice(0, 80 - notes.length));
       if (part.guards && guards.length < 80) guards.push(part.guards);
+      if (part.securitySignals?.length && securitySignals.length < 120) {
+        securitySignals.push(...part.securitySignals.slice(0, 120 - securitySignals.length));
+      }
       for (const m of text.matchAll(/(?:import|from|require)\s*\(?\s*['"]([^'"]+)['"]/g)) {
         if (imports.length < 180) {
           imports.push({ from: scrub(item.path), target: scrub(m[1]) });
@@ -460,7 +463,7 @@ export async function fetchGitHubRepoRoutes(value, token, ref = 'HEAD') {
     routes:index.resolve(routes),
     notes,
     packages,
-    middleware, imports, guards, modules,
+    middleware, imports, guards, securitySignals, modules,
   };
 }
 

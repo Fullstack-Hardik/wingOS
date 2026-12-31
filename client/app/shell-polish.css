@@ -2567,38 +2567,97 @@ dialog.wingAiChatShell.wingAiDarker {
 
 /* 14. Consolidated WingOS Security Intelligence Tokens & Analytics Layout */
 :root {
-  --wing-sev-crit: #ef4444;
+  --wing-sev-crit: #f43f5e;
   --wing-sev-high: #f97316;
   --wing-sev-med: #f59e0b;
-  --wing-sev-low: #60a5fa;
-  --wing-sev-info: #38bdf8;
-  --wing-sev-none: #71717a;
+  --wing-sev-low: #3b82f6;
+  --wing-sev-info: #06b6d4;
+  --wing-sev-none: #8b5cf6;
 }
 
+/* Colorful Overview-matching tints missing from globals.css */
+.tbCard.tint-cyan { --tb-bg: #071e26; --tb-border: rgba(6, 182, 212, 0.28); --tb-accent: #22d3ee; }
+.tbCard.tint-slate { --tb-bg: #121726; --tb-border: rgba(148, 163, 184, 0.24); --tb-accent: #94a3b8; }
+:root[data-theme="light"] .tbCard.tint-cyan { --tb-bg: #ecfeff; --tb-border: #a5f3fc; --tb-accent: #0891b2; }
+:root[data-theme="light"] .tbCard.tint-slate { --tb-bg: #f1f5f9; --tb-border: #cbd5e1; --tb-accent: #475569; }
+
+.saTone-violet { color: #c084fc !important; }
+.saTone-cyan { color: #22d3ee !important; }
+:root[data-theme="light"] .saTone-violet { color: #7c3aed !important; }
+:root[data-theme="light"] .saTone-cyan { color: #0891b2 !important; }
+
+/* Security Charts Dashboard */
+.scDashboard {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
 .scChartsGrid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
 }
+.scHeroChartsRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1.85fr) minmax(0, 1fr);
+  gap: 12px;
+}
 .scChartCard {
+  padding: 15px 16px !important;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
   min-width: 0;
+  border-radius: 14px;
+}
+.scChartHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.scChartTitleGroup {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.scChartTitleRow {
+  display: flex;
+  align-items: center;
+  gap: 5px;
 }
 .scChartCard h4 {
   margin: 0;
   font-size: 13.5px;
-  font-weight: 560;
+  font-weight: 600;
   color: var(--ink);
+  letter-spacing: -0.01em;
+}
+.scChartHead p {
+  margin: 0;
+  font-size: 11px;
+  color: var(--dim);
+  line-height: 1.35;
+}
+.scHeadBadge {
+  flex-shrink: 0;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--tb-accent, var(--line)) 36%, var(--line));
+  background: color-mix(in srgb, var(--tb-accent, var(--ink)) 10%, transparent);
+  color: var(--ink);
+  white-space: nowrap;
 }
 .scPlot {
   width: 100%;
-  min-height: 180px;
+  min-height: 170px;
 }
 .scEmptyChart {
   min-height: 150px;
-  border: 1px dashed var(--line);
+  border: 1px dashed color-mix(in srgb, var(--tb-accent, var(--line)) 28%, var(--line));
   border-radius: 10px;
   display: grid;
   place-items: center;
@@ -2606,175 +2665,766 @@ dialog.wingAiChatShell.wingAiDarker {
   padding: 14px;
   font-size: 11.5px;
   color: var(--dim);
+  line-height: 1.45;
 }
 .scFootnote {
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--dim);
   text-align: center;
 }
 
+/* HTTP Header Checks Bars */
+.scHeaderBars {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 2px;
+}
+.scHeaderRow {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr) 44px;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+}
+.scHeaderName {
+  color: var(--ink);
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.scHeaderTrack {
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.16);
+  overflow: hidden;
+}
+.scHeaderTrack i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+}
+.scHeaderState {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 3px;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+.scHeaderState.is-ok { color: #22c55e; }
+.scHeaderState.is-miss { color: #f59e0b; }
+
+/* TLS Certificate Card */
+.scTlsBody {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 4px;
+  flex: 1;
+  justify-content: center;
+}
+.scTlsHero {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 10px 12px;
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--bg) 52%, transparent);
+  border: 1px solid color-mix(in srgb, var(--tb-accent, var(--line)) 25%, var(--line));
+}
+.scTlsHero strong {
+  display: block;
+  font-size: 13.5px;
+}
+.scTlsHero small {
+  display: block;
+  font-size: 11px;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+.scTlsMeter {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.scMeterTrack {
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.18);
+  overflow: hidden;
+}
+.scMeterTrack i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+}
+.scTlsPills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.scMiniTag {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+}
+.scMiniTag.is-ok {
+  color: #34d399;
+  background: rgba(34, 197, 94, 0.1);
+  border-color: rgba(34, 197, 94, 0.35);
+}
+.scMiniTag.is-warn {
+  color: #fbbf24;
+  background: rgba(245, 158, 11, 0.1);
+  border-color: rgba(245, 158, 11, 0.35);
+}
+
+/* Redesigned Radar Chart + Clickable Legend */
+.scRadarLayout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  gap: 14px;
+  align-items: center;
+}
+.scRadarPlot {
+  min-width: 0;
+  width: 100%;
+}
+.scRadarLegend {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.scRadarLegItem {
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr) auto;
+  grid-template-rows: auto 3px;
+  align-items: center;
+  gap: 3px 7px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+  background: color-mix(in srgb, var(--bg) 48%, transparent);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+.scRadarLegItem:hover {
+  border-color: rgba(249, 115, 22, 0.45);
+  background: color-mix(in srgb, var(--bg) 78%, transparent);
+}
+.scRadarLegName {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.scRadarLegPct {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--dim);
+}
+.scRadarLegBar {
+  grid-column: 1 / -1;
+  height: 3px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.16);
+  overflow: hidden;
+}
+.scRadarLegBar i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+}
+.scCustomTip {
+  padding: 8px 11px;
+  border-radius: 10px;
+  background: var(--tile);
+  border: 1px solid var(--line);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.38);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+  color: var(--ink);
+}
+.scTipRow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+}
+.scTipDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+/* Badges, Copy Chips & Expanded Check Cards */
 .scMetaRow {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 5px;
   align-items: center;
 }
 .scSevPill {
   font-size: 10px;
   font-weight: 600;
-  padding: 2px 6px;
+  padding: 2px 7px;
   border-radius: 999px;
   border: 1px solid var(--line);
   white-space: nowrap;
 }
-.sev-crit { color: var(--wing-sev-crit); border-color: color-mix(in srgb, var(--wing-sev-crit) 40%, var(--line)); }
-.sev-high { color: var(--wing-sev-high); border-color: color-mix(in srgb, var(--wing-sev-high) 40%, var(--line)); }
-.sev-med { color: var(--wing-sev-med); border-color: color-mix(in srgb, var(--wing-sev-med) 40%, var(--line)); }
-.sev-low { color: var(--wing-sev-low); border-color: color-mix(in srgb, var(--wing-sev-low) 40%, var(--line)); }
-.sev-info { color: var(--wing-sev-info); border-color: color-mix(in srgb, var(--wing-sev-info) 40%, var(--line)); }
-.sev-none { color: var(--wing-sev-none); }
+.sev-crit { color: var(--wing-sev-crit); background: rgba(244, 63, 94, 0.1); border-color: rgba(244, 63, 94, 0.35); }
+.sev-high { color: var(--wing-sev-high); background: rgba(249, 115, 22, 0.1); border-color: rgba(249, 115, 22, 0.35); }
+.sev-med { color: var(--wing-sev-med); background: rgba(245, 158, 11, 0.1); border-color: rgba(245, 158, 11, 0.35); }
+.sev-low { color: var(--wing-sev-low); background: rgba(59, 130, 246, 0.1); border-color: rgba(59, 130, 246, 0.35); }
+.sev-info { color: var(--wing-sev-info); background: rgba(6, 182, 212, 0.1); border-color: rgba(6, 182, 212, 0.35); }
+.sev-none { color: var(--wing-sev-none); background: rgba(139, 92, 246, 0.08); border-color: rgba(139, 92, 246, 0.28); }
+
+.saCopyChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 7px;
+  font-size: 11px;
+  font-weight: 560;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bg) 72%, transparent);
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+.saCopyChip:hover {
+  border-color: color-mix(in srgb, var(--tb-accent, var(--ink)) 45%, var(--line));
+  background: color-mix(in srgb, var(--elevated) 85%, transparent);
+}
+.saFootAction {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-weight: 560;
+  color: var(--ink);
+}
+.saDetailPanel {
+  border-width: 1px;
+}
+.saComparePill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bg) 72%, transparent);
+}
 
 .scExpandedBody {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  font-size: 11.5px;
-  line-height: 1.45;
+  gap: 7px;
+  font-size: 12px;
+  line-height: 1.5;
   color: var(--ink);
-  padding-top: 6px;
+  padding-top: 8px;
   border-top: 1px dashed var(--line);
 }
-.scExpandedBody strong { color: var(--dim); font-weight: 560; }
+.scExpandedBody strong { color: var(--dim); font-weight: 600; }
+.scFixBox {
+  margin-top: 2px;
+  padding: 8px 11px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--bg) 56%, transparent);
+  border: 1px solid color-mix(in srgb, var(--tb-accent, var(--line)) 26%, var(--line));
+}
+.scFixBox ul {
+  margin: 4px 0 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11.5px;
+}
 
-.scTwoCol {
+/* Redesigned 4x2 Request Protection Flow Cards */
+.scFlowGrid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
 }
-.scFlowTrack {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+.scFlowCard {
+  padding: 12px 13px !important;
+  border-radius: 12px;
+  gap: 6px;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
 }
-.scFlowStep {
+.scFlowCardTop {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 6px;
-  min-width: 0;
 }
-.scFlowNode {
-  flex: 1;
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 9px 10px;
-  border-radius: 10px;
+.scFlowNum {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--tb-accent, var(--dim));
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--tb-accent, var(--ink)) 14%, transparent);
+}
+.scFlowPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
   border: 1px solid var(--line);
-  background: color-mix(in srgb, var(--bg) 72%, transparent);
-  min-width: 0;
 }
-.scFlowNode strong { display: block; font-size: 12px; color: var(--ink); }
-.scFlowNode small { display: block; font-size: 10px; color: var(--dim); }
-.scFlowNode span { display: block; font-size: 11px; color: var(--dim); margin-top: 2px; }
-.scFlowArrow { flex-shrink: 0; }
+.scFlowPill.is-green { color: #34d399; border-color: rgba(34, 197, 94, 0.35); background: rgba(34, 197, 94, 0.1); }
+.scFlowPill.is-amber { color: #fbbf24; border-color: rgba(245, 158, 11, 0.35); background: rgba(245, 158, 11, 0.1); }
+.scFlowPill.is-violet { color: #c084fc; border-color: rgba(168, 85, 247, 0.35); background: rgba(168, 85, 247, 0.1); }
+.scFlowTitle {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+  margin-top: 2px;
+}
+.scFlowDetail {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--dim);
+  flex: 1;
+}
+.scFlowScope {
+  font-size: 10px;
+  color: var(--dim);
+  opacity: 0.85;
+  padding-top: 4px;
+  border-top: 1px dashed var(--line);
+}
 
 .scEncCols {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
+.scEncBox {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px 13px;
+  background: color-mix(in srgb, var(--bg) 52%, transparent);
+}
 .scSubHead {
-  margin: 0 0 8px;
-  font-size: 12px;
+  margin: 0 0 9px;
+  font-size: 12.5px;
   color: var(--ink);
   font-weight: 600;
 }
 .scKvRow {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 7px 9px;
-  border-radius: 8px;
-  border: 1px solid var(--line);
-  background: color-mix(in srgb, var(--bg) 72%, transparent);
-  margin-bottom: 6px;
-  font-size: 11.5px;
+  gap: 3px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+  background: color-mix(in srgb, var(--tile) 70%, transparent);
+  margin-bottom: 7px;
+  font-size: 12px;
 }
+.scKvRow:last-child { margin-bottom: 0; }
 .scKvRow span {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-weight: 540;
+  font-weight: 560;
   color: var(--ink);
 }
 .scKvRow small { color: var(--dim); font-size: 10.5px; overflow-wrap: anywhere; }
 
-.scLibGrid {
+@media (max-width: 1360px) {
+  .scChartsGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .scHeroChartsRow { grid-template-columns: 1fr; }
+  .scFlowGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 980px) {
+  .scEncCols { grid-template-columns: 1fr; }
+  .scRadarLayout { grid-template-columns: 1fr; }
+}
+@media (max-width: 640px) {
+  .scChartsGrid, .scFlowGrid, .scRadarLegend { grid-template-columns: 1fr; }
+}
+
+/* 15. Complete Security Dashboard Redesign Styles (KPIs, Donut, A–H Grid, Findings, AI Side Panel) */
+.saLiveStages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line);
+}
+.saStageChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bg) 60%, transparent);
+  color: var(--dim);
+}
+.saStageDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #64748b;
+}
+.saStageChip.is-done { color: #34d399; border-color: rgba(34, 197, 94, 0.35); }
+.saStageChip.is-done .saStageDot { background: #22c55e; }
+.saStageChip.is-running { color: #fbbf24; border-color: rgba(245, 158, 11, 0.4); }
+.saStageChip.is-running .saStageDot { background: #f59e0b; box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.25); }
+
+.sdKpiGrid {
+  margin-top: 14px;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 10px;
+}
+.sdKpiCard {
+  padding: 12px 13px !important;
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  text-align: left;
+}
+.sdKpiLabel {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--tb-accent, var(--dim));
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.sdKpiVal {
+  font-size: 26px;
+  line-height: 1.05;
+  font-weight: 680;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.sdKpiCard small {
+  font-size: 10.5px;
+}
+
+.scDonutWrap {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+}
+.scDonutLegend {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  flex: 1;
+  min-width: 0;
+}
+.scLegendBtn {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 4px 7px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink);
+  font-size: 11.5px;
+  cursor: pointer;
+  text-align: left;
+}
+.scLegendBtn:hover {
+  border-color: var(--line);
+  background: color-mix(in srgb, var(--bg) 55%, transparent);
+}
+.scLegendBtn strong { margin-left: auto; font-size: 11.5px; }
+
+.scHeaderRowBtn {
+  width: 100%;
+  padding: 2px 3px;
+  border-radius: 6px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+.scHeaderRowBtn:hover {
+  background: color-mix(in srgb, var(--bg) 45%, transparent);
+}
+
+.sdCovGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 18px;
+}
+.sdCovRow {
+  border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
+  border-radius: 10px;
+  padding: 9px 11px;
+  background: color-mix(in srgb, var(--bg) 52%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  text-align: left;
+  cursor: pointer;
+}
+.sdCovRow:hover {
+  border-color: color-mix(in srgb, var(--copper) 45%, var(--line));
+}
+.sdCovName {
+  font-size: 12px;
+  color: var(--ink);
+  font-weight: 500;
+}
+.sdCovTrack {
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.16);
+  overflow: hidden;
+}
+.sdCovTrack i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+}
+
+.sdCatGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.sdFilterRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.sdFilterRow select {
+  min-width: 170px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  font-size: 12px;
+  background: color-mix(in srgb, var(--bg) 80%, transparent);
+  color: var(--ink);
+  border: 1px solid var(--line);
+}
+
+.sdFindingCard {
+  padding: 14px 15px !important;
+  border-radius: 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.sdField {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ink);
+}
+.sdField strong {
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--dim);
+}
+.sdActionBar {
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.sdRecGrid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
 }
-.scLibCard {
-  border: 1px solid var(--line);
-  border-radius: 11px;
-  padding: 12px 13px;
-  background: color-mix(in srgb, var(--bg) 72%, transparent);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.scLibStats {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  font-size: 10.5px;
-  color: var(--dim);
-  padding-top: 4px;
-  border-top: 1px dashed var(--line);
-}
-
-.scRoadmapGrid {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 10px;
-}
-.scRoadCol {
-  border: 1px solid var(--line);
-  border-radius: 11px;
-  padding: 11px;
-  background: color-mix(in srgb, var(--bg) 68%, transparent);
+.sdRecCard {
+  padding: 13px 14px !important;
+  border-radius: 12px;
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+/* AI Review & Fix Side Panel */
+.saiBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: rgba(5, 7, 12, 0.62);
+  backdrop-filter: blur(4px);
+  display: flex;
+  justify-content: flex-end;
+}
+.saiDrawer {
+  width: min(560px, 100vw);
+  height: 100dvh;
+  background: var(--sidebar);
+  border-left: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  box-shadow: -20px 0 60px rgba(0, 0, 0, 0.5);
+  animation: saiSlideIn 190ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes saiSlideIn {
+  from { transform: translateX(28px); opacity: 0.7; }
+  to { transform: translateX(0); opacity: 1; }
+}
+.saiHead {
+  padding: 16px 18px 12px;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.saiTitleWrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
   min-width: 0;
 }
-.scRoadList {
+.saiTitleWrap h3 {
+  margin: 0;
+  font-size: 16px;
+  color: var(--ink);
+}
+.saiBadgeRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  align-items: center;
+}
+.saiTabs {
+  display: flex;
+  gap: 6px;
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bg) 50%, transparent);
+}
+.saiTabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 560;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--dim);
+  cursor: pointer;
+}
+.saiTabs button.is-active {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--elevated) 92%, transparent);
+  border-color: var(--line);
+}
+.saiBody {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.saiBlock {
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bg) 62%, transparent);
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
-.scRoadItem {
-  text-align: left;
-  padding: 7px 9px;
-  border-radius: 8px;
-  border: 1px solid var(--line);
-  background: color-mix(in srgb, var(--tile) 80%, transparent);
+.saiBlock h4 {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.saiBlock p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink);
+}
+.saiBlock ul {
+  margin: 0;
+  padding-left: 17px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ink);
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
 }
-.scRoadItem strong { font-size: 11.5px; color: var(--ink); overflow-wrap: anywhere; }
-.scRoadItem small { font-size: 10px; color: var(--dim); }
+.saiPromptPre {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--tile) 80%, transparent);
+  font-size: 11px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  max-height: 240px;
+  overflow-y: auto;
+  color: var(--ink);
+}
+.saiFoot {
+  padding: 12px 18px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  background: color-mix(in srgb, var(--bg) 60%, transparent);
+}
 
-@media (max-width: 1360px) {
-  .scChartsGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .scRoadmapGrid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 1280px) {
+  .sdKpiGrid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .sdCatGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sdRecGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-@media (max-width: 980px) {
-  .scTwoCol, .scLibGrid, .scEncCols { grid-template-columns: 1fr; }
-  .scRoadmapGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
-@media (max-width: 640px) {
-  .scChartsGrid, .scFlowTrack, .scRoadmapGrid { grid-template-columns: 1fr; }
-  .scFlowArrow { display: none; }
+@media (max-width: 720px) {
+  .sdKpiGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sdCovGrid, .sdCatGrid, .sdRecGrid { grid-template-columns: 1fr; }
+  .scDonutWrap { flex-direction: column; align-items: stretch; }
 }

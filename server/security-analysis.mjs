@@ -96,6 +96,13 @@ export const securityAnalyzeRequestSchema = z.object({
     routes: z.array(refSchema).max(300).optional(),
     middleware: z.array(refSchema).max(150).optional(),
     notes: z.array(refSchema).max(80).optional(),
+    securitySignals: z.array(z.object({
+      id: z.string().max(48),
+      severity: z.string().max(20),
+      label: z.string().max(180),
+      file: z.string().max(240),
+      line: z.number().int().positive().max(1_000_000).optional(),
+    })).max(120).optional(),
     imports: z.array(z.object({ from: z.string().max(240), target: z.string().max(240) })).max(240).optional(),
     paths: z.array(z.string().max(240)).max(300).optional(),
   }).optional(),
@@ -184,8 +191,11 @@ export function runSecurityAnalysisForOwner(owner, rawInput) {
     sourceMode: input.sourceMode || "unknown",
   });
 
+  const publicChecks = (report.checks || []).map(({ sourceLibraries, ...rest }) => rest);
+  const { libraryInventory, ...publicReport } = report;
+
   const payload = {
-    report,
+    report: { ...publicReport, checks: publicChecks },
     aiContext: buildSecurityAiContext(report),
     cached: false,
   };

@@ -14,6 +14,7 @@ import { buildProjectKnowledge } from "../../client/lib/project-knowledge.mjs";
 import { boundedKnowledge } from "../ai-project-context.mjs";
 import { runSecurityAnalysisForOwner } from "../security-analysis.mjs";
 import { analyzeCode } from "../../client/lib/inspect.mjs";
+import { buildSecurityDashboard, DASHBOARD_CATEGORIES, buildFindingAiPrompt } from "../../client/lib/security-dashboard.mjs";
 
 test("empty project produces all 12 categories with zero fake pass rates", () => {
   const report = analyzeSecurityPosture({ project: { id: "p1", name: "Empty" } });
@@ -228,4 +229,113 @@ test("4-dimension classification never marks missing headers as confirmed critic
   assert.equal(report.encryptionBreakdown.application[0].status, "Unknown");
   assert.ok(report.libraryInventory.length >= 6);
   assert.ok(report.categoryRadar.length === 12);
+});
+
+test("static securitySignals emit real code, cookie, CORS, header, TLS, and source index checks", () => {
+  const sample = [
+    "const html = '<p>hi</p>';",
+    "el.innerHTML = html;",
+    "res.cookie('sid', id);",
+    "app.use(cors({ origin: '*' }));",
+  ].join("\n");
+  const parsed = analyzeCode("server/app.js", sample);
+  assert.ok(parsed.securitySignals.some((s) => s.id === "dom-xss"));
+  assert.ok(parsed.securitySignals.some((s) => s.id === "cookie-no-flags"));
+  assert.ok(parsed.securitySignals.some((s) => s.id === "wildcard-cors"));
+
+  const report = analyzeSecurityPosture({
+    project: { id: "p7", name: "Signals Test", url: "https://example.org" },
+    code: {
+      files: 3,
+      available: 5,
+      commit: "d".repeat(40),
+      securitySignals: parsed.securitySignals,
+      routes: [],
+      middleware: [],
+      packages: [],
+      notes: [],
+    },
+    page: {
+      url: "https://example.org",
+      status: 200,
+      observedAt: Date.now(),
+      html: { externalScripts: [{ src: "http://cdn.example.org/a.js" }] },
+      security: { poweredBy: null },
+    },
+    securityHeaders: {
+      score: 50,
+      checks: [
+        { id: "csp", label: "Content-Security-Policy", pass: false, detail: "Missing", severity: "high" },
+        { id: "xcto", label: "X-Content-Type-Options", pass: true, detail: "nosniff", severity: "medium" },
+      ],
+    },
+    sslInfo: { applicable: true, valid: true, protocol: "TLSv1.3", issuer: "Let's Encrypt", daysRemaining: 42 },
+  });
+
+  assert.equal(report.checks.find((c) => c.id === "code-sec-patterns")?.status, "WARNING");
+  assert.equal(report.checks.find((c) => c.id === "cred-cookie-flags")?.status, "WARNING");
+  assert.equal(report.checks.find((c) => c.id === "api-cors-code")?.status, "WARNING");
+  assert.equal(report.checks.find((c) => c.id === "api-external-scripts")?.status, "WARNING");
+  assert.equal(report.checks.find((c) => c.id === "enc-tls-expiry")?.status, "PASSED");
+  assert.equal(report.headerChecksChart.length, 2);
+  assert.equal(report.tlsSummary.daysRemaining, 42);
+  assert.equal(report.sourceIndexChart.filesRead, 3);
+  assert.equal(report.checks.find((c) => c.id === "enc-tls")?.evidenceLabel, "TLS check");
+});
+
+test("buildSecurityDashboard exposes 8 deduplicated categories, hides internal tool names, and separates confidence from severity", () => {
+  const raw = analyzeSecurityPosture({
+    project: { id: "p8", name: "Dash Test", url: "https://example.org" },
+    page: {
+      url: "https://example.org",
+      status: 200,
+      observedAt: Date.now(),
+      security: { poweredBy: "Express" },
+      html: { externalScripts: [{ src: "http://cdn.example.org/app.js" }] },
+    },
+    securityHeaders: {
+      score: 60,
+      checks: [
+        { id: "csp", label: "Content-Security-Policy", pass: false, detail: "Missing", severity: "high" },
+        { id: "xcto", label: "X-Content-Type-Options", pass: true, detail: "nosniff", severity: "medium" },
+      ],
+    },
+    sslInfo: { applicable: true, valid: true, protocol: "TLSv1.3", issuer: "Let's Encrypt", daysRemaining: 60 },
+  });
+
+  const dash = buildSecurityDashboard(raw);
+  assert.equal(dash.categories.length, DASHBOARD_CATEGORIES.length);
+  assert.equal(dash.categories.length, 8);
+
+  // Zero duplicate finding IDs
+  const ids = dash.findings.map((f) => f.id);
+  assert.equal(new Set(ids).size, ids.length);
+
+  // Missing CSP is Needs Improvement, never Confirmed Vulnerability
+  const csp = dash.findings.find((f) => f.id === "api-hdr-csp");
+  assert.equal(csp.status, "Needs Improvement");
+  assert.equal(csp.severity, "Medium");
+  assert.equal(csp.confidence, "High");
+
+  // No internal WingOS engine names leaked into visible finding text or AI prompts
+  const serialized = JSON.stringify(dash.findings) + buildFindingAiPrompt(csp, "Dash Test", "abc1234");
+  assert.doesNotMatch(serialized, /\b(cheerio|parse5|@lezer\/javascript|wingos-rules|http-probe|node:tls|lighthouse|axe-core|playwright)\b/i);
+
+  // Public server API strips sourceLibraries and libraryInventory
+  const apiRes = runSecurityAnalysisForOwner("owner-sanitized", {
+    project: { name: "Sanitized", url: "https://example.org" },
+    code: { files: 1, commit: "e".repeat(40), packages: [{ name: "next", version: "16.0.0" }] },
+    sourceMode: "github",
+  });
+  assert.equal(apiRes.report.libraryInventory, undefined);
+  assert.ok(apiRes.report.checks.every((c) => c.sourceLibraries === undefined));
+});
+
+test("buildSecurityDashboard reports insufficient data on empty project without fabricating scores", () => {
+  const empty = analyzeSecurityPosture({ project: { id: "empty", name: "Empty" } });
+  const dash = buildSecurityDashboard(empty);
+  assert.equal(dash.hasEnoughData, false);
+  assert.equal(dash.overallScore, null);
+  assert.equal(dash.counts.passed, 0);
+  assert.equal(dash.counts.confirmed, 0);
 });
