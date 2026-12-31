@@ -47,7 +47,7 @@ export function buildProjectKnowledge({ project, page, deep, seo, sslInfo, light
   const callSites=callLinks(code.modules||[]);
   const source = code.files ? {
     staticCallCount:callSites.length,
-    staticCallExamples:callSites.slice(0,5).map(c=>({from:redact(c.from),target:redact(c.target),name:redact(c.name),line:c.line})),
+    staticCallExamples:callSites.slice(0,5).map(c=>({from:redact(c.from),target:redact(c.target),name:redact(c.name),line:c.line,jsx:c.jsx,inferred:c.inferred})),
     indexedModules:code.modules?.length, functionCount:code.modules?.reduce((n,m)=>n+(m.functions?.length||0),0),
     changes: code.changes, revision: code.commit || null, filesRead: code.files, filesEligible: code.available ?? null,
     truncated: Boolean(code.truncated), routeCount: code.routes?.length || 0,

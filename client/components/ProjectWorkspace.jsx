@@ -316,7 +316,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
         const revision=await api("github/revision",{repo:project.repo,ref:activeBranch},"POST",signal);
         if(signal.aborted)return;
         if(!revision.commit)throw Error("GitHub did not return a revision.");
-        const changed=!scanned.current?.modules || scanned.current.modules.some(m=>!m.bindings) || revision.commit!==scanned.current?.commit || scanned.current?.repo!==revision.repo;
+        const changed=!scanned.current?.modules || scanned.current.modules.some(m=>m.indexVersion!==2) || revision.commit!==scanned.current?.commit || scanned.current?.repo!==revision.repo;
         const options = { repo: project.repo, ref: revision.commit };
         const [tree, scan] = await Promise.all([
           changed || !treeLoaded ? api("github/tree", options, "POST", signal) : null,

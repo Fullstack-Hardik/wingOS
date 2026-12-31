@@ -52,3 +52,13 @@ test("request credentials reject missing variables and conflicting headers",()=>
   assert.throws(()=>applyAuthorization(headers,"bearer","","{{TOKEN}}"));
   assert.throws(()=>applyAuthorization(headers,"basic","","user"));
 });
+test("JSX links retain the line and mark conventional aliases as inferred",()=>{
+  const page=indexModule("src/app/page.tsx",'import Header from "@/ui/Header";\nexport default function App(){return <Header/>}');
+  const header=indexModule("src/ui/Header.tsx","export default function Header(){return <header/>}");
+  const sites=callLinks([page,header]);
+  assert.equal(sites.length,1);
+  assert.equal(sites[0].line,2);
+  assert.equal(sites[0].jsx,true);
+  assert.equal(sites[0].inferred,true);
+  assert.deepEqual(callLinks([page,header,{...header,path:"ui/Header.tsx"}]),[]);
+});
