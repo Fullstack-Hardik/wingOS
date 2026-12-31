@@ -1,4 +1,52 @@
 "use client";
+import { findingGroup } from "../lib/security-analysis.mjs";
+
+const groups = [
+  ["Potential risk", "#ea934d", "Review the evidence to establish impact."],
+  ["Best practice", "#c09b49", "Recommended configuration changes."],
+  ["Insufficient evidence", "#9296aa", "Checks that need more data or a fresh run."],
+  ["Information", "#589bd8", "Context from the scan."]
+];
+
+export function FindingReview({ checks, onOpen }) {
+  const [selected, select] = useState(null);
+  const buckets = groups.map(([label, color, hint]) => ({
+    label, color, hint, items: checks.filter(check => findingGroup(check) === label)
+  }));
+  const active = buckets.find(b => b.label === selected) || buckets.find(b => b.items.length) || buckets[0];
+  return (
+    <section className="tbCard" aria-label="Security findings" style={{display:"grid",gap:14,minWidth:0}}>
+      <div>
+        <h3>Security findings</h3>
+        <small className="dim">No impact confirmed by automated checks. Counts exclude passed and inapplicable checks.</small>
+      </div>
+      <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit,minmax(min(155px,100%),1fr))",gap:8}}>
+        {buckets.map(b => (
+          <button type="button" key={b.label} aria-pressed={active === b} onClick={() => select(b.label)}
+            style={{cursor:"pointer",textAlign:"left",padding:12,borderRadius:10,color:"inherit",
+              background:active === b ? b.color+"18" : "transparent",
+              border:"1px solid "+(active === b ? b.color : "#8884")}}>
+            <strong style={{display:"block",fontSize:22,color:b.color}}>{b.items.length}</strong>
+            {b.label}
+          </button>
+        ))}
+      </div>
+      <small aria-live="polite">{active.hint} {!active.items.length && "No matching checks."}</small>
+      <div style={{maxHeight:260,overflowY:"auto"}}>
+        {active.items.map(check => (
+          <button key={check.category+check.id} type="button" onClick={() => onOpen(check.category)}
+            style={{width:"100%",display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,
+              textAlign:"left",background:"transparent",color:"inherit",border:0,borderTop:"1px solid #8883",padding:"12px 4px",cursor:"pointer"}}>
+            <span style={{overflowWrap:"anywhere"}}><strong>{check.title}</strong>
+              <small className="dim" style={{display:"block",marginTop:4}}>{check.evidence?.[0] || check.recorded || "No evidence recorded"}</small>
+            </span>
+            <span style={{whiteSpace:"nowrap"}}>View domain →</span>
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
 
 import { useMemo, useRef, useState } from "react";
 import {
@@ -367,6 +415,8 @@ export default function SecurityAnalysis({
         </div>
       )}
 
+      <FindingReview checks={report?.checks || []} onOpen={jumpToCategory} />
+
       {/* Overview-matched 3-column Dashboard Row: Domain BarChart + HalfGauge Coverage + Real Timeline */}
       <div className="auditDashboardGrid">
         <section className="auditPanel auditTrend">
@@ -605,6 +655,7 @@ export default function SecurityAnalysis({
                     <div>
                       <strong style={{ fontSize: 13 }}>{chk.title}</strong>
                       <div className="mono dim" style={{ fontSize: 10.5, marginTop: 2 }}>
+                        {findingGroup(chk) && findingGroup(chk) + " · "}
                         {chk.measuredAt ? `Updated ${fmtShortTime(chk.measuredAt)}` : "Not yet measured"}
                       </div>
                     </div>
