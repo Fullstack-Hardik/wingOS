@@ -1,0 +1,22 @@
+.triage{display:grid;gap:14px;min-width:0;grid-template-columns:minmax(0,1fr);font-size:13px}
+.evidenceHeading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.evidenceHeading h3,.evidenceHeading p,.triage .evidenceBody p{margin:0}
+.evidenceHeading span,.triage small,.triage p{color:var(--dim);line-height:1.55}
+.evidenceHeading input{min-width:0;width:min(220px,100%);background:transparent;color:inherit;padding:9px 12px;border-radius:9px;border:1px solid var(--line)}
+.evidenceBar{height:7px;display:flex;gap:3px;overflow:hidden;border-radius:5px;background:var(--line)}
+.triageTabs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}
+.triageTabs button{font:inherit;color:inherit;cursor:pointer;display:grid;gap:6px;background:transparent;text-align:left;border-radius:13px;border:1px solid var(--line);padding:15px}
+.triageTabs button:is(:hover,[aria-pressed=true]){background:color-mix(in srgb,var(--tone) 9%,transparent);border-color:var(--tone)}
+.triageTabs b{font-size:27px;font-variant-numeric:tabular-nums}
+.triageTabs span{display:flex;align-items:center;gap:7px}
+.triageTabs i{height:8px;width:8px;flex-shrink:0;border-radius:50%;background:var(--tone)}
+.evidenceRows{max-height:420px;overflow:auto;border-block:1px solid var(--line);overflow-wrap:anywhere}
+.evidenceRows summary{display:grid;align-items:center;grid-template-columns:1.7fr 1fr 1fr 16px;gap:10px;cursor:pointer;padding:15px 8px}
+.evidenceRows summary:after{content:"+";font-size:18px;color:var(--dim)}
+.evidenceRows details[open] summary:after{content:"−"}
+.evidenceRows details+details{border-top:1px solid var(--line)}
+.evidenceBody{display:grid;gap:6px;justify-items:start;background:color-mix(in srgb,currentColor 4%,transparent);padding:14px 18px;border-radius:10px;margin-bottom:12px}
+.evidenceBody strong:not(:first-child){margin-top:8px}
+.evidenceBody button{margin-top:12px}
+@media(max-width:900px){.triageTabs{grid-template-columns:repeat(3,1fr)}}
+@media(max-width:620px){.triageTabs{grid-template-columns:repeat(2,1fr);gap:6px}.triageTabs button{padding:10px;font-size:12px}.triageTabs button:last-child{grid-column:1/-1;display:flex;justify-content:space-between}.evidenceRows summary{grid-template-columns:1fr 16px;gap:3px}.evidenceRows summary small{grid-column:1}.evidenceRows summary:after{grid-column:2;grid-row:1}.evidenceHeading input{width:100%}}

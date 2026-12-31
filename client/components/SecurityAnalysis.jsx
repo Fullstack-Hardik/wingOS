@@ -34,17 +34,10 @@ import {
   ShieldCheck,
   FolderTree,
 } from "lucide-react";
-import {
-  ResponsiveContainer,
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-} from "recharts";
+import EvidencePanel from "./EvidencePanel";
+import {revisionState} from "../lib/evidence.mjs";
 import MetricInfo from "./MetricInfo";
-import { HalfGaugeTicks, SegmentedPills } from "./DashboardBento";
+import { SegmentedPills } from "./DashboardBento";
 import {
   STATUS_META,
   compareSecurityReports,
@@ -64,21 +57,6 @@ const ICON_MAP = {
   SlidersHorizontal,
   Activity,
   ClipboardCheck,
-};
-
-const SHORT_CAT_LABELS = {
-  "code-review": "Code",
-  dependencies: "Deps",
-  credentials: "Creds",
-  authentication: "Auth",
-  authorization: "AuthZ",
-  "input-validation": "Valid",
-  "api-security": "API",
-  database: "DB",
-  encryption: "TLS",
-  configuration: "Config",
-  monitoring: "Logs",
-  "test-coverage": "Tests",
 };
 
 const SAFE_LINE_MASK_RE = /\b(?:authorization|cookie|password|secret|token|api[-_]?key|bearer|private.?key)\b|-----BEGIN|['"`][A-Za-z0-9+/=_-]{28,}['"`]/i;
@@ -153,44 +131,13 @@ export default function SecurityAnalysis({
   );
 
   const categories = report?.categories || [];
-  const summary = report?.summary || {
-    verifiedPassRate: null,
-    evidenceCoverage: null,
-    testCoverage: null,
-    reviewCount: 0,
-    missingCount: 0,
-    counts: {},
-    verifiedApplicable: 0,
-    applicable: 0,
-  };
   const apiEndpoints = report?.apiInventory || [];
   const depsInfo = report?.dependencyBreakdown || { total: 0, runtime: 0, dev: 0, imported: 0, lockfiles: [], items: [] };
   const codeStructure = report?.codeStructure || [];
-  const timeline = report?.timeline || [];
-
-  const chartData = useMemo(
-    () =>
-      categories.map((c) => {
-        const ct = c.metrics.counts || {};
-        return {
-          id: c.id,
-          name: SHORT_CAT_LABELS[c.id] || c.title,
-          fullTitle: c.title,
-          coverage: c.metrics.evidenceCoverage ?? 0,
-          Passed: ct.passed || 0,
-          Review: (ct.warning || 0) + (ct.stale || 0),
-          Failed: (ct.failed || 0) + (ct.error || 0),
-          Info: ct.informational || 0,
-          Unverified: (ct.unverified || 0) + (ct.notTested || 0),
-        };
-      }),
-    [categories],
-  );
-
   const visibleCategories = useMemo(() => {
     if (filter === "review") return categories.filter((c) => ["FAILED", "WARNING", "STALE", "ERROR"].includes(c.status));
     if (filter === "verified") return categories.filter((c) => c.metrics.verifiedApplicable > 0);
-    if (filter === "unverified") return categories.filter((c) => ["UNVERIFIED", "NOT_TESTED"].includes(c.status));
+    if (filter === "unverified") return categories.filter((c) => c.checks.some(x=>["UNVERIFIED","NOT_TESTED","ERROR","STALE"].includes(x.status)));
     return categories;
   }, [categories, filter]);
 
@@ -280,7 +227,7 @@ export default function SecurityAnalysis({
           <h3>
             Security Analysis{" "}
             <MetricInfo label="Evidence-based Security Analysis">
-              Evaluates 12 defensive review domains strictly from verified repository code, HTTP/TLS measurements, and imported reports. Never fabricates security outcomes.
+              Combines source observations, HTTP and TLS checks, and imported test results. Coverage measures assessed checks, not protection against attacks.
             </MetricInfo>
           </h3>
           <p>
@@ -350,7 +297,7 @@ export default function SecurityAnalysis({
           {importedReports.map((r, i) => (
             <span key={`${r.kind}-${i}`} className="saImportChip">
               <ClipboardCheck size={11} />
-              <span>{r.label}</span>
+              <span>{r.label} · {revisionState(r.commitSha,report.commitSha)}</span>
               {r.commitSha && <small className="mono">{r.commitSha.slice(0, 7)}</small>}
             </span>
           ))}
@@ -367,119 +314,10 @@ export default function SecurityAnalysis({
         </div>
       )}
 
-      {/* Overview-matched 3-column Dashboard Row: Domain BarChart + HalfGauge Coverage + Real Timeline */}
-      <div className="auditDashboardGrid">
-        <section className="auditPanel auditTrend">
-          <div className="auditPanelHead">
-            <div>
-              <h3>Security checks by domain</h3>
-              <p>Click any domain bar to inspect evidence &amp; code</p>
-            </div>
-            <ShieldAlert size={19} />
-          </div>
-          <div className="auditGraph">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart
-                data={chartData}
-                margin={{ top: 8, right: 6, left: -24, bottom: 0 }}
-                onClick={(state) => {
-                  const catId = state?.activePayload?.[0]?.payload?.id;
-                  if (catId) jumpToCategory(catId);
-                }}
-              >
-                <CartesianGrid stroke="var(--line)" vertical={false} strokeDasharray="3 5" />
-                <XAxis dataKey="name" tick={{ fontSize: 10, fill: "var(--dim)" }} />
-                <YAxis allowDecimals={false} tick={{ fontSize: 10, fill: "var(--dim)" }} />
-                <Tooltip
-                  contentStyle={{ background: "var(--tile)", border: "1px solid var(--line)", fontSize: 11.5 }}
-                  labelFormatter={(_, payload) => {
-                    const p = payload?.[0]?.payload;
-                    return p ? `${p.fullTitle} (${p.coverage}% verified)` : "";
-                  }}
-                />
-                <Bar dataKey="Passed" stackId="s" fill="#34d399" />
-                <Bar dataKey="Review" stackId="s" fill="#fb923c" />
-                <Bar dataKey="Failed" stackId="s" fill="#f87171" />
-                <Bar dataKey="Info" stackId="s" fill="#60a5fa" />
-                <Bar dataKey="Unverified" stackId="s" fill="#52525b" radius={[4, 4, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-          <div className="saGraphLegend mono">
-            <span><i style={{ background: "#34d399" }} /> Passed ({summary.counts.passed || 0})</span>
-            <span><i style={{ background: "#fb923c" }} /> Review ({summary.counts.warning || 0})</span>
-            <span><i style={{ background: "#f87171" }} /> Failed ({summary.counts.failed || 0})</span>
-            <span><i style={{ background: "#60a5fa" }} /> Info ({summary.counts.informational || 0})</span>
-            <span><i style={{ background: "#52525b" }} /> Unverified ({summary.missingCount || 0})</span>
-          </div>
-        </section>
-
-        <section className="auditPanel auditCoverage">
-          <div className="auditPanelHead">
-            <div>
-              <h3>Security coverage</h3>
-              <p>Verified applicable checks vs remaining gaps</p>
-            </div>
-            <ShieldCheck size={19} />
-          </div>
-          <HalfGaugeTicks
-            percent={summary.evidenceCoverage}
-            label="Evidence coverage"
-            sublabel={`${summary.verifiedApplicable}/${summary.applicable} verified`}
-            warnColor="#52525b"
-          />
-          <div className="auditLedger">
-            {categories.slice(0, 6).map((cat) => (
-              <div key={cat.id} onClick={() => jumpToCategory(cat.id)} style={{ cursor: "pointer" }}>
-                <span>
-                  <StatusIcon status={cat.status} size={14} />
-                  {cat.title}
-                </span>
-                <small>{cat.highlight}</small>
-              </div>
-            ))}
-          </div>
-        </section>
-
-        <section className="auditPanel auditActivity">
-          <div className="auditPanelHead">
-            <div>
-              <h3>Security timeline</h3>
-              <p>What ran &amp; what needs attention next</p>
-            </div>
-            <Clock3 size={19} />
-          </div>
-          <div className="auditActivityNumbers">
-            <div>
-              <strong>{summary.applicable ? `${Math.floor(100*summary.counts.passed/summary.applicable)}%` : "—"}</strong>
-              <small>Passed / applicable · {summary.counts.passed}/{summary.applicable}</small>
-            </div>
-            <div>
-              <strong>{apiEndpoints.length}</strong>
-              <small>API routes</small>
-            </div>
-            <div>
-              <strong>{summary.reviewCount || 0}</strong>
-              <small>Need review</small>
-            </div>
-          </div>
-          <div className="timelineList">
-            {timeline.map((t) => (
-              <div key={t.id} className="timelineRow">
-                <span
-                  className="timelineDot"
-                  data-tone={t.status === "PASSED" ? "good" : ["FAILED", "ERROR"].includes(t.status) ? "bad" : "neutral"}
-                />
-                <span className="mono dim timelineTime">{fmtShortTime(t.at)}</span>
-                <span className="timelineText">
-                  <strong>{t.step}:</strong> {t.detail}
-                </span>
-              </div>
-            ))}
-          </div>
-        </section>
-      </div>
-
+      <EvidencePanel report={report} onDomain={jumpToCategory}/>
+      <details><summary>Check history</summary>
+        {(report.timeline||[]).map(t=><p key={t.id}>{fmtShortTime(t.at)} · {t.step} · {t.detail}</p>)}
+      </details>
       {/* Historical Comparison Strip */}
       {comparison && (
         <div className="saCompareStrip">
@@ -510,8 +348,8 @@ export default function SecurityAnalysis({
           options={[
             { value: "all", label: `All (${categories.length})` },
             { value: "review", label: `Review (${categories.filter((c) => ["FAILED", "WARNING", "STALE", "ERROR"].includes(c.status)).length})` },
-            { value: "verified", label: `Verified (${categories.filter((c) => c.metrics.verifiedApplicable > 0).length})` },
-            { value: "unverified", label: `Unverified (${categories.filter((c) => ["UNVERIFIED", "NOT_TESTED"].includes(c.status)).length})` },
+            { value: "verified", label: `Assessed (${categories.filter((c) => c.metrics.verifiedApplicable > 0).length})` },
+            { value: "unverified", label: `With gaps (${categories.filter((c) => c.checks.some(x=>["UNVERIFIED","NOT_TESTED","ERROR","STALE"].includes(x.status))).length})` },
           ]}
         />
         <span className="dim" style={{ fontSize: 11.5 }}>

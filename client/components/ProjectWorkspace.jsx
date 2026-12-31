@@ -169,7 +169,6 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
       return [];
     }
   });
-  const [secRefreshing, setSecRefreshing] = useState(false);
   const [wingAiOpen, setWingAiOpen] = useState(false);
   const [aiDetails, setAiDetails] = useState({});
   const [contentAudit, setContentAudit] = useState(initial?.contentAudit || null);
@@ -545,14 +544,15 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
   });
 
   const runAvailabilityAndSsl = () =>
-    runTask("Deep security review", "Reviewing source, response headers and TLS", async () => {
-      if (linked) await syncNow.current?.();
+    runTask("Refresh checks", "Reviewing available source, HTTP and TLS", async (signal) => {
+      if (linked) {if(!await syncNow.current?.()) throw Error("Source refresh failed. Previous measurements retained.");}
       else if (repoInput.trim() && !project.localOnly && !localFileObjs.length) {
         const fresh=await api("github/repo",{repo:repoInput.trim(),ref:activeBranch});
         setCode(fresh);
       } else if (localFileObjs.length) setCode(await fromFolder(localFileObjs));
-      if (!project.url) { setNotice("Source review updated."); return; }
-      const result = await auditJob("full", { url: project.url, projectId: project.localOnly ? undefined : project.id, includeDeep: false, includeLighthouse: false }, updateStage);
+      if (!project.url) { if(!signal.aborted)setNotice("Source review updated."); return; }
+      const result = await auditJob("full", { url: project.url, projectId: project.localOnly ? undefined : project.id, includeDeep: false, includeLighthouse: false, force:true }, updateStage,signal);
+      if(signal.aborted)return;
       applyFull(result);
       loadMonitors();
     });
@@ -626,23 +626,6 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
     if (section !== "security" || !autoSync || !linked) return;
     syncNow.current?.();
   }, [section, autoSync, linked]);
-
-  const refreshSecurityEvidence = useCallback(async () => {
-    if (secRefreshing) return;
-    setSecRefreshing(true);
-    try {
-      if (linked) await syncNow.current?.();
-      if (project.url && !project.localOnly) {
-        const res = await api("analyze/url", { url: project.url }).catch(() => null);
-        if (res && Number.isFinite(res.status)) setPage(res);
-        const ssl = await api("monitors/ssl", { url: project.url }).catch(() => null);
-        if (ssl?.ssl) setSslInfo(ssl.ssl);
-      }
-      setNotice("Security evidence refreshed.");
-    } finally {
-      setSecRefreshing(false);
-    }
-  }, [secRefreshing, linked, project.url, project.localOnly]);
 
   const saveSecuritySnapshot = useCallback(async () => {
     if (project.localOnly) return;
@@ -985,7 +968,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
             </div>
           )}
 
-          {section!=="api-testing" && section!=="overview" && section!=="devtools" && section!=="performance" && section!=="traffic-testing" && section!=="security" && <div className="auditPageGuide">{{ "api-testing":"Send real API requests and inspect response status, body and latency.", "monitoring-sdk":"View recorded checks and connect authorized runtime telemetry. Automatic checks run while this page is open.", "source-mindmap":"Inspect repository files, declared packages and static routes.", reports:"Export saved evidence and measured findings."}[section]}</div>}
+          {section!=="api-testing" && section!=="overview" && section!=="devtools" && section!=="performance" && section!=="traffic-testing" && section!=="security" && section!=="project-settings" && <div className="auditPageGuide">{{ "api-testing":"Send real API requests and inspect response status, body and latency.", "monitoring-sdk":"View recorded checks and connect authorized runtime telemetry. Automatic checks run while this page is open.", "source-mindmap":"Inspect repository files, declared packages and static routes.", reports:"Export saved evidence and measured findings."}[section]}</div>}
           {section==="project-settings"&&<ProjectSettings {...{project,code,branches}} branch={activeBranch} changeBranch={value=>{setActiveBranch(value);setTreeFiles([]);setCode(emptyCode);setActiveFile(null);setOpenTabs([])}} auto={autoSync} toggle={()=>{localStorage.setItem("auto:"+scope,autoSync?"off":"on");setAutoSync(!autoSync)}}/>}
           {/* 1. OVERVIEW */}
           {section === "overview" && (
@@ -1236,210 +1219,22 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
           {/* 5. SECURITY */}
 
           {section === "security" && (() => {
-            const secChecks = audits.security?.checks || [];
-            const secPass = secChecks.filter((c) => c.pass).length;
-            const secReview = secChecks.filter((c) => !c.pass);
-            const secFindings = findings.filter((f) => f.category === "Security");
-            const headerHelp = {
-              csp: "Restricts where scripts, styles, and resources can load to reduce XSS risk.",
-              hsts: "Instructs browsers to enforce HTTPS on future visits.",
-              xfo: "Prevents framing attacks (clickjacking) via frame-ancestors or X-Frame-Options.",
-              xcto: "Forces browsers to respect declared MIME types using nosniff.",
-              ref: "Controls how much referrer URL information leaks on navigation.",
-              perm: "Restricts access to sensitive browser/device APIs.",
-              powered: "Avoids unnecessarily exposing backend framework signatures.",
-              cors: "Controls which cross-origin websites may read HTTP responses.",
-              transport: "Encrypts traffic in transit using HTTPS / TLS.",
-            };
-            const secTicks = secChecks.length
-              ? secChecks.map((c) => (c.pass ? "up" : "down"))
-              : Array(12).fill("idle");
             return (
               <div className="flow">
-                <div className="flatBar overviewActions">
-                  <h1>Security</h1>
-                  {(project.url || code.files || repoInput) && (
-                    <div className="row gap">
-                      <button type="button" className="btn small" disabled={Boolean(busy)} onClick={runAvailabilityAndSsl}>
-                        <Lock size={14} /> {busy ? "Scanning…" : "Deep Scan"}
-                      </button>
-                      {busy && (
-                        <button type="button" className="btn small secondary" onClick={cancelTask}>
-                          Cancel
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                <EditorialStatStrip
-                  items={[
-                    {
-                      id: "sec-hdr",
-                      value: audits.security ? String(audits.security.score) : "—",
-                      unit: audits.security ? "%" : "",
-                      title: "Header checklist",
-                      subtitle: secChecks.length ? `${secPass}/${secChecks.length} checks passed` : "Not checked yet",
-                      chart: (
-                        <MiniDotMatrix
-                          filled={audits.security ? Math.round((audits.security.score / 100) * 24) : 0}
-                          total={24}
-                        />
-                      ),
-                    },
-                    {
-                      id: "sec-tls",
-                      value: sslInfo
-                        ? sslInfo.applicable === false
-                          ? "N/A"
-                          : sslInfo.valid
-                            ? String(sslInfo.daysRemaining ?? "OK")
-                            : "ERR"
-                        : "—",
-                      unit: sslInfo?.valid && sslInfo?.daysRemaining != null ? "d" : "",
-                      title: "TLS certificate",
-                      subtitle: sslInfo
-                        ? sslInfo.applicable === false
-                          ? "HTTP target (no TLS)"
-                          : sslInfo.valid
-                            ? "Valid certificate remaining"
-                            : "Invalid or unreachable"
-                        : "Awaiting TLS probe",
-                      chart: <MiniUptimeStrip ticks={secTicks} />,
-                    },
-                    {
-                      id: "sec-proto",
-                      value: sslInfo?.protocol || "—",
-                      unit: "",
-                      title: "Connection protocol",
-                      subtitle: "Negotiated transport cipher",
-                      chart: <Lock size={19} className={sslInfo?.protocol ? "green" : "dim"} />,
-                    },
-                    {
-                      id: "sec-find",
-                      value: String(secFindings.length),
-                      unit: "",
-                      title: "Security findings",
-                      subtitle: secReview.length ? `${secReview.length} header(s) to review` : "No header gaps flagged",
-                      chart: <MiniHistogram values={secFindings.length ? secFindings.map((_, i) => i + 1) : []} />,
-                    },
-                  ]}
-                />
-
-                <TintedBentoGrid
-                  cards={[
-                    {
-                      id: "sc-pass",
-                      tint: "green",
-                      icon: CheckCircle2,
-                      badge: "Passed",
-                      value: secChecks.length ? secPass : "—",
-                      label: "Passing headers",
-                      hint: secChecks.length ? `Out of ${secChecks.length} configured checks` : "Run Deep Security to inspect",
-                    },
-                    {
-                      id: "sc-rev",
-                      tint: secReview.length ? "amber" : "green",
-                      icon: AlertTriangle,
-                      badge: secReview.length ? "Review" : "Clean",
-                      value: secChecks.length ? secReview.length : "—",
-                      label: "Headers to review",
-                      hint: secReview.length ? "Missing or permissive directives" : "No missing headers detected",
-                    },
-                    {
-                      id: "sc-tls",
-                      tint: sslInfo?.valid ? "blue" : sslInfo?.error ? "red" : "violet",
-                      icon: ShieldCheck,
-                      badge: sslInfo?.valid ? "Valid" : sslInfo?.applicable === false ? "HTTP" : "Check",
-                      value: sslInfo?.valid ? "HTTPS" : sslInfo?.applicable === false ? "HTTP" : "—",
-                      label: "Transport security",
-                      hint: sslInfo?.protocol || "Run analysis to verify TLS",
-                    },
-                    {
-                      id: "sc-cov",
-                      tint: "violet",
-                      icon: ShieldCheck,
-                      badge: securityReport.summary.evidenceCoverage != null ? "Measured" : "Pending",
-                      value: securityReport.summary.evidenceCoverage != null ? `${securityReport.summary.evidenceCoverage}%` : "—",
-                      label: "Evidence coverage",
-                      hint: `${securityReport.summary.verifiedApplicable}/${securityReport.summary.applicable} applicable checks`,
-                    },
-                  ]}
-                  feature={{
-                    tint: audits.security?.score >= 80 ? "green" : audits.security ? "amber" : "blue",
-                    icon: ShieldCheck,
-                    eyebrow: "Checklist ratio",
-                    value: audits.security ? `${audits.security.score}%` : "—",
-                    label: "HTTP Header Coverage",
-                    description: "Share of configured response header checks passed. Not a penetration test or full security certification.",
-                    actions: (
-                      <div style={{ width: "100%", marginTop: 4 }}>
-                        <HalfGaugeTicks
-                          percent={audits.security ? audits.security.score : null}
-                          label="Header checks"
-                          sublabel={secChecks.length ? `${secPass}/${secChecks.length} passed` : "Not run yet"}
-                          warnColor="#f59e0b"
-                        />
-                      </div>
-                    ),
-                  }}
-                />
-
-                <section className="auditPanel flow">
-                  <div className="auditPanelHead">
-                    <div>
-                      <h3>
-                        HTTP Security Headers{" "}
-                        <MetricInfo label="Header checklist">
-                          Share of configured HTTP header checks passed. This is not an overall security score.
-                        </MetricInfo>
-                      </h3>
-                      <p>Each response header check paired with measured evidence and plain-English guidance.</p>
-                    </div>
-                    <Globe size={19} />
-                  </div>
-                  {audits.security ? (
-                    <div className="secHeaderGrid">
-                      {secChecks.map((c) => (
-                        <div key={c.id} className={`tbCard tint-${c.pass ? "green" : "amber"} secHeaderCard`}>
-                          <div className="tbCardTop">
-                            <span className="row gap" style={{ gap: 7 }}>
-                              {c.pass ? <CheckCircle2 size={16} className="green" /> : <AlertCircle size={16} className="orange" />}
-                              <strong style={{ fontSize: 13 }}>{c.label}</strong>
-                            </span>
-                            <span className="tbBadge">{c.pass ? "Pass" : "Review"}</span>
-                          </div>
-                          <div className="mono dim" style={{ fontSize: 11.5, overflowWrap: "anywhere" }}>{c.detail}</div>
-                          {headerHelp[c.id] && <p className="secHeaderDesc">{headerHelp[c.id]}</p>}
-                          <a
-                            className="textLink mono"
-                            style={{ fontSize: 11, marginTop: "auto" }}
-                            target="_blank"
-                            rel="noreferrer"
-                            href={"https://developer.mozilla.org/en-US/search?q=" + encodeURIComponent(c.label)}
-                          >
-                            MDN Docs <ExternalLink size={10} />
-                          </a>
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <p className="auditEmpty">Run website analysis or Deep Security to inspect live response headers.</p>
-                  )}
-                </section>
-
+                <div className="flatBar overviewActions"><h1>Security</h1>
+                {busy&&<button className="btn small secondary" onClick={cancelTask}>Cancel</button>}</div>
                 <Inventory {...{project,code}} files={explorerFiles} onOpen={openFileInEditor}/>
                 <SecurityAnalysis
                   report={securityReport}
                   previousReport={prevSecurityReport}
                   importedReports={importedSecReports}
                   onImportReport={(rep) => {
-                    setImportedSecReports((prev) => [rep, ...prev.filter((x) => x.kind !== rep.kind || rep.kind === "test-report")].slice(0, 8));
+                    setImportedSecReports((prev) => [rep, ...prev.filter((x) => x.kind !== rep.kind || (rep.kind === "test-report" && x.label!==rep.label))].slice(0, 8));
                     setNotice(`Imported ${rep.label}.`);
                   }}
                   onClearImports={() => setImportedSecReports([])}
-                  onRefresh={refreshSecurityEvidence}
-                  refreshing={secRefreshing}
+                  onRefresh={project.url||linked||localFileObjs.length?runAvailabilityAndSsl:null}
+                  refreshing={Boolean(busy)}
                   onOpenFile={openFileInEditor}
                   readSourceFile={async ({ path }) => {
                     const file = localFileObjs.find((f) => (f.webkitRelativePath || f.name).replace(/^[^/]+\//, "") === path);

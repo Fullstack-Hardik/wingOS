@@ -298,11 +298,11 @@ export function buildCentralFindings({ project, page, deep, seo, network = [], e
       push({
         id: "sec-csp",
         title: "Missing Content-Security-Policy (CSP) header",
-        severity: "high",
+        severity: "medium",
         category: "Security",
         affectedUrl: page.url,
         evidence: "HTTP response did not include Content-Security-Policy.",
-        technicalExplanation: "Without CSP, any injected script can execute freely in the user's browser.",
+        technicalExplanation: "The sampled response lacks a CSP header. This is a hardening observation, not evidence of script injection.",
         simpleExplanation: "CSP header na hone se XSS attacks ka risk badh jata hai.",
         suggestedFix: "Add a strict Content-Security-Policy header using nonces/hashes for scripts and frame-ancestors 'none'.",
         expectedBenefit: "Significantly reduces XSS and script-injection blast radius.",

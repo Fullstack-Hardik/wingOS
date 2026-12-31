@@ -1,3 +1,4 @@
+import {groupFor,revisionState} from "./evidence.mjs";
 // Modular, evidence-based Defensive Security Analysis Engine for WingOS.
 // Pure deterministic processing: zero fabricated scores, zero secret values,
 // zero invented files or line numbers. Reuses existing repository and runtime observations.
@@ -243,6 +244,8 @@ export function parseImportedSecurityReport(rawText) {
   if (data.metadata?.vulnerabilities && typeof data.metadata.vulnerabilities === "object") {
     const v = data.metadata.vulnerabilities;
     const num = (x) => (Number.isFinite(Number(x)) && Number(x) >= 0 ? Math.min(100000, Math.floor(Number(x))) : 0);
+    const levels=["critical","high","moderate","low","info"];
+    if(!Number.isSafeInteger(v.total)||v.total<0||v.total>100000||levels.some(k=>!Number.isSafeInteger(v[k])||v[k]<0)||levels.reduce((n,k)=>n+v[k],0)!==v.total)throw Error("Incomplete or inconsistent npm audit counts.");
     const total = num(v.total);
     return {
       kind: "npm-audit",
@@ -266,7 +269,11 @@ export function parseImportedSecurityReport(rawText) {
   const rawSuites = Array.isArray(data.suites) ? data.suites : Array.isArray(data.tests) ? data.tests : [];
   if (rawSuites.length || typeof data.passed === "number" || typeof data.failed === "number") {
     const n = (x) => (Number.isFinite(Number(x)) && Number(x) >= 0 ? Math.min(100000, Math.floor(Number(x))) : 0);
-    const suites = rawSuites.slice(0, 12).map((s) => ({
+    if(rawSuites.length>100)throw Error("Import a summary with 100 suites or fewer.");
+    for(const suite of rawSuites.length?rawSuites:[data]){
+      if(!suite||!["failed","passed"].some(k=>k in Object(suite))||["failed","passed","skipped"].some(k=>k in Object(suite)&&(!Number.isSafeInteger(suite[k])||suite[k]<0||suite[k]>100000)))throw Error("Invalid suite counts.");
+    }
+    const suites = rawSuites.map((s) => ({
       name: redactText(s?.name || s?.category || "Test suite", 60),
       category: allowedCategories.has(String(s?.category || "").toLowerCase()) ? String(s.category).toLowerCase() : "unit",
       passed: n(s?.passed),
@@ -276,6 +283,9 @@ export function parseImportedSecurityReport(rawText) {
     const passed = suites.length ? suites.reduce((a, s) => a + s.passed, 0) : n(data.passed);
     const failed = suites.length ? suites.reduce((a, s) => a + s.failed, 0) : n(data.failed);
     const skipped = suites.length ? suites.reduce((a, s) => a + s.skipped, 0) : n(data.skipped);
+    if (suites.length && Object.entries({passed,failed,skipped}).some(([key,count])=>key in data && data[key]!==count)) {
+      throw Error("Test totals disagree with suite counts.");
+    }
     return {
       kind: "test-report",
       label: redactText(data.label || "Security test summary", 80),
@@ -322,7 +332,7 @@ export function computeSecurityMetrics(checks = []) {
     else if (c.status === "ERROR") counts.error++;
     else if (c.status === "STALE") counts.stale++;
 
-    if (meta.applicable) {
+    if (meta.applicable && c.status!=="INFORMATIONAL") {
       applicable++;
       if (meta.verified) verifiedApplicable++;
       if (c.isTest && ["PASSED", "FAILED", "WARNING"].includes(c.status)) testedChecks++;
@@ -355,6 +365,7 @@ function summarizeCategoryStatus(checks = []) {
   if (m.counts.error > 0) return "ERROR";
   if (m.counts.stale > 0) return "STALE";
   if (m.counts.warning > 0) return "WARNING";
+  if (m.counts.unverified || m.counts.notTested) return m.counts.unverified?"UNVERIFIED":"NOT_TESTED";
   if (m.counts.passed > 0) return "PASSED";
   if (m.counts.informational > 0) return "INFORMATIONAL";
   if (m.counts.notApplicable === m.counts.total && m.counts.total > 0) return "NOT_APPLICABLE";
@@ -384,7 +395,8 @@ export function analyzeSecurityPosture({
   const currentCommit = repo.commitSha || null;
   const isSourceStale = Boolean(previousCommitSha && currentCommit && previousCommitSha !== currentCommit);
   const auditReport = importedReports.find((r) => r?.kind === "npm-audit") || null;
-  const testReports = importedReports.filter((r) => r?.kind === "test-report");
+  const importedTests = importedReports.filter(r=>r?.kind==="test-report");
+  const testReports = importedTests.filter(r=>revisionState(r.commitSha,currentCommit)!=="Different revision");
   const headerChecks = Array.isArray(securityHeaders?.checks) ? securityHeaders.checks : [];
   const pageAt = page?.observedAt || null;
   const checksByCategory = new Map();
@@ -538,7 +550,7 @@ export function analyzeSecurityPosture({
       const v = auditReport.vulnerabilities;
       const highCrit = v.critical + v.high;
       const anyVuln = v.total > 0;
-      const stale = Boolean(auditReport.commitSha && currentCommit && !currentCommit.startsWith(auditReport.commitSha) && !auditReport.commitSha.startsWith(currentCommit));
+      const stale = revisionState(auditReport.commitSha,currentCommit)==="Different revision";
       list.push(
         makeCheck({
           id: "deps-sca-audit",
@@ -932,8 +944,8 @@ export function analyzeSecurityPosture({
         posture = "Needs review";
       } else if (authPresent && valPresent && isHttpsOrigin) {
         posture = "Guarded (static)";
-      } else if (lastNet?.status && lastNet.status < 500 && cspOk) {
-        posture = "Observed OK (static unverified)";
+      } else if (lastNet?.status >= 200 && lastNet.status < 300) {
+        posture = "HTTP success · authorization unverified";
       }
 
       routeRows.push({
@@ -1237,26 +1249,28 @@ export function analyzeSecurityPosture({
   {
     const list = [];
     if (testReports.length) {
-      const totalPassed = testReports.reduce((a, r) => a + r.passed, 0);
-      const totalFailed = testReports.reduce((a, r) => a + r.failed, 0);
-      const totalSkipped = testReports.reduce((a, r) => a + r.skipped, 0);
+      // Category-specific suites already have their own checks.
+      const remaining = testReports.flatMap(r=>r.suites?.length?r.suites.filter(s=>!["authentication","authorization","validation"].includes(s.category)):[r]);
+      const totalPassed = remaining.reduce((a, r) => a + r.passed, 0);
+      const totalFailed = remaining.reduce((a, r) => a + r.failed, 0);
+      const totalSkipped = remaining.reduce((a, r) => a + r.skipped, 0);
       const last = testReports[0];
       list.push(
         makeCheck({
           id: "tests-imported-summary",
           category: "test-coverage",
-          title: "Imported security & regression test reports",
-          status: totalFailed > 0 ? "FAILED" : totalPassed > 0 ? "PASSED" : "NOT_TESTED",
+          title: remaining.length?"Additional imported test results":"Imported suites counted in their categories",
+          status: !remaining.length?"INFORMATIONAL":totalFailed>0?"FAILED":totalSkipped>0?"WARNING":totalPassed>0?"PASSED":"NOT_TESTED",
           severity: totalFailed > 0 ? "high" : null,
           confidence: "High",
           evidenceType: "test-report",
           isTest: true,
           evidence: [
-            `Passed: ${totalPassed} · Failed: ${totalFailed} · Skipped: ${totalSkipped}`,
+            remaining.length ? `Passed: ${totalPassed} · Failed: ${totalFailed} · Skipped: ${totalSkipped}` : "See the individual test categories for counts.",
             `Latest import: ${new Date(last.importedAt).toLocaleString()}${last.commitSha ? ` · commit ${last.commitSha.slice(0, 7)}` : ""}`,
           ],
           expected: "Automated unit, integration, auth, authorization, and validation tests executed in CI.",
-          recorded: `${totalPassed} passed / ${totalFailed} failed / ${totalSkipped} skipped`,
+          recorded: remaining.length ? `${totalPassed} passed / ${totalFailed} failed / ${totalSkipped} skipped` : "Counted by category",
           commitSha: last.commitSha,
           measuredAt: last.importedAt,
           verifiedAt: last.importedAt,
@@ -1316,6 +1330,19 @@ export function analyzeSecurityPosture({
   const allChecks = [];
   const categories = CATEGORY_DEFINITIONS.map((def) => {
     const items = checksByCategory.get(def.id) || [];
+    if(def.id==="test-coverage"&&importedTests.length>testReports.length)items.push(makeCheck({id:"outdated-tests",category:def.id,status:"STALE",title:"Tests from another revision",evidenceType:"test-report",evidence:["Excluded from current results. Import tests for this commit."]}));
+    for(const item of items){
+      if(!item.isTest||item.evidenceType!=="test-report")continue;
+      const category={"authentication":"authentication","authorization":"authorization","input-validation":"validation"}[def.id];
+      const reports=def.id==="dependencies"?[auditReport].filter(Boolean):testReports.filter(r=>!category||r.suites?.some(s=>s.category===category));
+      if(category&&reports.length)item.measuredAt=Math.max(...reports.map(r=>r.importedAt));
+      if(reports.some(r=>revisionState(r.commitSha,currentCommit)==="Revision unlinked")){
+        item.verifiedAt=null;
+        item.evidence.unshift("Imported report · revision unlinked");
+        if(item.status==="PASSED")item.status="UNVERIFIED";
+      }
+      if(item.status==="PASSED"&&category&&reports.some(r=>r.suites.some(s=>s.category===category&&s.skipped))){item.status="WARNING";item.evidence.push("Some tests were skipped.");item.verifiedAt=null;}
+    }
     allChecks.push(...items);
     const metrics = computeSecurityMetrics(items);
     const status = summarizeCategoryStatus(items);
@@ -1416,7 +1443,7 @@ export function analyzeSecurityPosture({
       id: `tl-imp-${rep.kind}-${rep.importedAt}`,
       step: `Imported ${rep.label}`,
       detail: rep.kind === "npm-audit" ? `${rep.vulnerabilities?.total ?? 0} CVE advisory item(s)` : `${rep.passed ?? 0} passed · ${rep.failed ?? 0} failed`,
-      status: (rep.vulnerabilities?.high || 0) + (rep.vulnerabilities?.critical || 0) + (rep.failed || 0) > 0 ? "FAILED" : "PASSED",
+      status: revisionState(rep.commitSha,currentCommit)==="Different revision"?"STALE":"INFORMATIONAL",
       at: rep.importedAt,
     });
   }
@@ -1507,15 +1534,16 @@ export function compareSecurityReports(previous, current) {
   for (const [id, curr] of currMap) {
     const prev = prevMap.get(id);
     if (!prev) {
-      if (STATUS_META[curr.status]?.verified) newlyVerified.push(curr);
+      if(curr.status==="FAILED")newFailures.push(curr);
+      else if (STATUS_META[curr.status]?.verified) newlyVerified.push(curr);
       continue;
     }
-    if (!STATUS_META[prev.status]?.verified && STATUS_META[curr.status]?.verified) {
+    if (prev.status!=="FAILED" && curr.status==="FAILED") {newFailures.push(curr);
+    } else if (!STATUS_META[prev.status]?.verified && STATUS_META[curr.status]?.verified) {
       newlyVerified.push(curr);
     } else if (prev.status === "FAILED" && curr.status === "PASSED") {
       resolved.push(curr);
-    } else if (prev.status !== "FAILED" && curr.status === "FAILED") {
-      newFailures.push(curr);
+
     } else if (curr.status === "STALE") {
       staleFindings.push(curr);
     } else if (prev.status === curr.status) {
@@ -1560,6 +1588,7 @@ export function buildSecurityAiContext(report, focusCategoryId = null) {
     .slice(0, 8)
     .map((c) => ({
       id: c.id,
+      group:groupFor(c), evidenceType:c.evidenceType,
       category: c.category,
       title: c.title,
       status: c.status,
