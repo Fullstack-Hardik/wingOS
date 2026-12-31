@@ -314,6 +314,18 @@ export default function SecurityAnalysis({
         </div>
       )}
 
+      <div className="auditKpis" aria-label="Security evidence by domain">
+        {categories.map(cat=>{
+          const checks=cat.checks.filter(c=>c.status!=="NOT_APPLICABLE"&&c.status!=="INFORMATIONAL");
+          const groups=[["Passed","#34d399",checks.filter(c=>c.status==="PASSED").length],["Failed","#f87171",checks.filter(c=>c.status==="FAILED").length],["Review","#fb923c",checks.filter(c=>c.status==="WARNING").length]];
+          groups.push(["Unverified","#71717a",checks.length-groups.reduce((n,g)=>n+g[2],0)]);
+          return <button type="button" key={cat.id} className="tbCard tint-blue auditKpiBento" style={{textAlign:"left",minWidth:0}} onClick={()=>jumpToCategory(cat.id)}>
+            <div className="tbLabel">{cat.title}</div><div className="tbMetric">{cat.metrics.verifiedApplicable}/{cat.metrics.applicable}</div>
+            <div style={{display:"flex",gap:3,height:12,margin:"10px 0"}}>{groups.filter(g=>g[2]>0).map(g=><span key={g[0]} title={g[0]+": "+g[2]} style={{flex:g[2],background:g[1],borderRadius:4}}/>)}</div>
+            <div className="row gap wrap">{groups.filter(g=>g[2]>0).map(g=><small key={g[0]} style={{color:g[1]}}>{g[2]} {g[0]}</small>)}</div>
+          </button>
+        })}
+      </div>
       <EvidencePanel report={report} onDomain={jumpToCategory}/>
       <details><summary>Check history</summary>
         {(report.timeline||[]).map(t=><p key={t.id}>{fmtShortTime(t.at)} · {t.step} · {t.detail}</p>)}
