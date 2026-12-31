@@ -84,6 +84,15 @@ export default function WingAiDrawer({
   const [threadId, setThreadId] = useState(() => threads[0]?.id);
   const [draft, setDraft] = useState("");
   const [speedMode, setSpeedMode] = useState("balanced");
+  const [catalog,setCatalog]=useState(null);
+  useEffect(()=>{
+    if(!open)return;
+    const controller=new AbortController();
+    api("ai/models",undefined,"GET",controller.signal).then(data=>{
+      if(!controller.signal.aborted&&Array.isArray(data.modes))setCatalog(data);
+    }).catch(()=>{if(!controller.signal.aborted)setCatalog({modes:[]})});
+    return ()=>controller.abort();
+  },[open]);
   const [copiedIdx, setCopiedIdx] = useState(-1);
   const [promptBusyIdx, setPromptBusyIdx] = useState(-1);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -128,11 +137,11 @@ export default function WingAiDrawer({
   const canReadSource = Boolean(linked && !syncError && /^[a-f0-9]{40}$/i.test(repoCode?.commit || ""));
 
   const revision = section === "performance"
-    ? [repoCode?.commit, audit?.measuredAt || knowledge.seo?.at, audit?.provider, audit?.focus, audit?.source].join(":")
+    ? [knowledge.revision, repoCode?.commit, audit?.measuredAt || knowledge.seo?.at, audit?.provider, audit?.focus, audit?.source].join(":")
     : section === "security"
       ? [repoCode?.commit, knowledge.security?.analyzedAt, knowledge.security?.focusCategory?.id, knowledge.revision].join(":")
       : knowledge.revision;
-  const projectKnowledge = { ...knowledge, source:syncError ? {status:"Refresh failed. Source unverified."} : knowledge.source, threadGoals: messages.filter(m=>m.section===section).slice(-3).map(m=>m.question.slice(0,150)), audit, api: section === "api-testing" ? details : undefined };
+  const projectKnowledge = { ...knowledge, source:syncError ? {status:"Refresh failed. Source unverified."} : knowledge.source, threadGoals: messages.filter(m=>m.section===section&&m.revision===revision).slice(-3).map(m=>m.question.slice(0,150)), audit, api: section === "api-testing" ? details : undefined };
 
   const save = (next) => {
     setThreads(next);
@@ -360,19 +369,6 @@ export default function WingAiDrawer({
     }
   }
 
-  async function buildQuickPromptText() {
-    const f = details?.securityFocus;
-    const steps = (f?.verificationSteps || knowledge?.security?.focusCategory?.verificationSteps || [])
-      .map((s, i) => `${i + 1}. ${s}`)
-      .join("\n");
-    return [
-      `# Fix Security Domain: ${f?.title || "Project Security"}`,
-      `Project: ${project.name} · Revision: ${repoCode?.commit?.slice(0, 7) || "unlinked"} · Status: ${f?.status || "Review"}`,
-      `Scope: Analyze the real code and runtime evidence in ${f?.title || "Security Analysis"} and fix only verified gaps without breaking unrelated features.`,
-      steps ? `Verification Steps:\n${steps}` : "Verification Steps:\n1. Re-run Security Analysis and confirm zero regressions on existing tests.",
-    ].join("\n\n");
-  }
-
   async function copy(value, idx = -1) {
     try {
       await navigator.clipboard.writeText(value);
@@ -402,6 +398,7 @@ export default function WingAiDrawer({
         <div className="wingAiHeaderLabel">
 
           <strong>Wing AI</strong>
+          <small className="wingContextState" title="Current project evidence">{syncError?"Sync failed":syncing?"Syncing…":repoCode?.commit?.slice(0,7)||"Local"} · {knowledge.network?.count??0} requests</small>
         </div>
 
         <div className="wingAiHeadActions">
@@ -506,24 +503,12 @@ export default function WingAiDrawer({
           <div className="wingAiWelcome">
             <h2>Review {label || "this project"}</h2>
             <p>{syncing ? "Refreshing source…" : canReadSource && includeSource ? "Relevant code excerpts from "+repoCode.commit.slice(0,8)+" will be sent with your question." : "Using available project evidence."}</p>
-            {section === "security" && (
-              <button
-                type="button"
-                className="btn small secondary"
-                style={{ marginBottom: 6 }}
-                onClick={async () => copy(await buildQuickPromptText(), 9999)}
-              >
-                {copiedIdx === 9999 ? <Check size={12} /> : <Copy size={12} />}
-                {copiedIdx === 9999
-                  ? "Copied Fix Prompt"
-                  : `Copy ${details?.securityFocus?.title || "Security"} Fix Prompt`}
-              </button>
-            )}
           </div>
         )}
 
         {messages.map((m, i) => (
           <article className="wingAiTurn" key={i}>
+            {m.revision!==revision&&<small className="wingOldContext">Earlier project context · Ask again to use current results</small>}
             <div className="wingAiUserMsg">
               {m.attachedNames?.length > 0 && (
                 <div className="wingAiMsgFiles">
@@ -684,13 +669,13 @@ export default function WingAiDrawer({
           <div className="wingAiComposerFoot">
             <div className="wingAiComposerLeft">
               <div className="wingMode" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setPicker(false)}}>
-                <button type="button" disabled={pending} aria-label={"Analysis depth · "+modes[speedMode]} title="Adjust analysis depth" aria-expanded={picker} onClick={()=>setPicker(!picker)}>
+                <button type="button" disabled={pending} aria-label={"Model and depth · "+modes[speedMode]} title="Choose a model and analysis depth" aria-expanded={picker} onClick={()=>setPicker(!picker)}>
                   <svg width="26" height="21" viewBox="0 0 30 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
                     <path d="M3 17C6 6 14 5 11 12S4 21 6 14Q14 0 18 7Q21 12 14 17Q8 21 13 12Q23 0 24 9Q24 15 19 17Q16 18 20 13T28 10"/>
                   </svg><span>{modes[speedMode]}</span> ⌃</button>
-                {picker && <div role="group" aria-label="Model mode"><label className="wingDepth">Analysis depth<input type="range" min="0" max="2" step="1" value={Object.keys(modes).indexOf(speedMode)} aria-valuetext={modes[speedMode]} onChange={e=>setSpeedMode(Object.keys(modes)[Number(e.target.value)])}/></label>{Object.entries(modes).map(([id,name])=>
+                {picker && <div role="group" aria-label="Model mode"><small>{catalog?.configured===false?"Provider not configured":catalog?.modes?.length?"Configured models":catalog?"Model names unavailable":"Loading models…"}</small><div className="wingPickTrack" aria-hidden="true"><i style={{transform:"translateX("+(Object.keys(modes).indexOf(speedMode)*100)+"%)"}}/></div>{Object.entries(modes).map(([id,name])=>
                   <button type="button" key={id} aria-pressed={speedMode===id} onClick={()=>{setSpeedMode(id);setPicker(false);input.current?.focus()}}>
-                    {name}<small>{id==="fast"?"GPT-OSS 20B":id==="balanced"?"Writer · evidence and fixes":"Planner + writer"}</small>
+                    {name}<small>{catalog?.modes.find(m=>m.id===id)?.model||({fast:"Short response",balanced:"Focused review",deep:"Detailed review"})[id]}</small>
                   </button>)}</div>}
               </div>
               <button

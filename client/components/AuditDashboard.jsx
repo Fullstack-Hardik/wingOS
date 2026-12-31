@@ -711,8 +711,8 @@ export function AuditMetrics({
  * ------------------------------------------------------------------ */
 
 export function SeoEvidence({ seo, page }) {
-  const titleVal = seo?.meta?.title || page?.html?.title;
-  const descVal = seo?.meta?.description || page?.html?.descriptionText;
+  const titleVal = seo?.meta?.title ?? page?.html?.title;
+  const descVal = seo?.meta?.description ?? page?.html?.descriptionText;
   const canonicalVal = seo?.meta?.canonical || page?.html?.canonical;
   const h1Count = seo?.headings?.h1Count ?? page?.html?.h1;
   const missingAlt = seo?.images?.missingAltCount ?? page?.html?.missingAlt;
@@ -811,7 +811,7 @@ export function SeoEvidence({ seo, page }) {
                 value: h1Count != null ? String(h1Count) : "—",
                 unit: "",
                 title: "H1 headings",
-                subtitle: h1Count === 1 ? "Ideal (single H1)" : h1Count === 0 ? "Missing primary H1" : "Check hierarchy",
+                subtitle: h1Count == null ? "Not measured" : h1Count === 1 ? "Ideal (single H1)" : h1Count === 0 ? "Missing primary H1" : "Check hierarchy",
                 chart: <Heading1 size={20} className={h1Count === 1 ? "green" : "orange"} />,
               },
               {
@@ -819,7 +819,7 @@ export function SeoEvidence({ seo, page }) {
                 value: missingAlt != null ? String(missingAlt) : "—",
                 unit: "",
                 title: "Images missing alt",
-                subtitle: missingAlt === 0 ? "All checked images tagged" : "Accessibility & SEO gap",
+                subtitle: missingAlt == null ? "Not measured" : missingAlt === 0 ? "All checked images tagged" : "Accessibility & SEO gap",
                 chart: <ImageOff size={20} className={missingAlt === 0 ? "green" : "orange"} />,
               },
               {
@@ -846,6 +846,10 @@ export function SeoEvidence({ seo, page }) {
                     <span className="tbBadge">{c.badge}</span>
                   </div>
                   <strong className="seoMetaVal">{c.value}</strong>
+                  {["title","desc","canonical"].includes(c.id)&&<details className="seoHelp">
+                    <summary>{c.ok?"Review guidance":"How to fix"}</summary>
+                    <p>{{title:"Use one descriptive title per page. Put the main topic first and check the delivered HTML.",desc:"Write a distinct summary of the page in the description meta tag. Verify the server-rendered HTML.",canonical:"Use a canonical link to the preferred public URL. Check that the destination returns the intended page."}[c.id]}</p>
+                  </details>}
                 </div>
               );
             })}

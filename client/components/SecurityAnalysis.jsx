@@ -256,7 +256,7 @@ export default function SecurityAnalysis({
             type="button"
             className="btn small secondary"
             onClick={() => fileInputRef.current?.click()}
-            title="Import npm audit --json or a test summary JSON"
+            title="Import npm audit, Jest-compatible results or a test summary (JSON)"
           >
             <Upload size={13} /> Import Report
           </button>

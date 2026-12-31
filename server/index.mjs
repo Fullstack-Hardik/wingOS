@@ -115,6 +115,14 @@ import { target, apiTarget, safeNextPath, scrub } from "./inspect-utils.mjs";
 const PORT = Number(process.env.PORT || 4000);
 const HOST = process.env.HOST || (process.env.RENDER ? "0.0.0.0" : "127.0.0.1");
 
+function modelModes(){
+  return {
+    fast: { model: "openai/gpt-oss-20b", maxTokens: 520 },
+    balanced: { model: process.env.GROQ_WRITER_MODEL?.trim() || "qwen/qwen3.8-27b", maxTokens: 1050 },
+    deep: { model: process.env.GROQ_PLANNER_MODEL?.trim() || "openai/gpt-oss-120b", maxTokens: 1850 },
+  };
+}
+
 function sendJson(res, body, status = 200, extraHeaders = {}) {
   const payload = JSON.stringify(body);
   res.writeHead(status, {
@@ -553,6 +561,11 @@ const server = createServer(async (req, res) => {
       });
     }
 
+    if (path === "ai/models" && method === "GET") {
+      const modes = Object.entries(modelModes()).map(([id,{model}])=>({id,model}));
+      return sendJson(res,{configured:Boolean(providers.ai),modes});
+    }
+
     // Wing AI Shared Repair Assistant (runs internal planning and returns ONLY actionable executor output)
     if (path === "ai/repair" && method === "POST") {
       if (!providers.ai) {
@@ -573,11 +586,7 @@ const server = createServer(async (req, res) => {
             : isPromptEngineer
               ? "deep"
               : "balanced";
-        const modeConfigMap = {
-          fast: { model: "openai/gpt-oss-20b", maxTokens: 520 },
-          balanced: { model: process.env.GROQ_WRITER_MODEL?.trim() || "qwen/qwen3.8-27b", maxTokens: 1050 },
-          deep: { model: process.env.GROQ_PLANNER_MODEL?.trim() || "openai/gpt-oss-120b", maxTokens: 1850 },
-        };
+        const modeConfigMap = modelModes();
         const chosenCfg = modeConfigMap[speedMode];
         const sourceContext = body?.mode === "project-chat" ? [] : Array.isArray(body?.sourceContext) ? body.sourceContext.slice(0, 10) : [];
         if (body?.mode !== "project-chat" && body?.activeFile?.path && body?.activeFile?.content) {
@@ -645,10 +654,10 @@ const server = createServer(async (req, res) => {
                   : { plan: "Fast direct review using supplied evidence only.", model: "", durationMs: 0 }
           : await askAiPlanner({
               project: body?.project || { name: "WingOS Project" },
-              telemetrySummary: { category, targetRef, evidence, question:promptText.slice(0,600), revision:knowledge?.revision, issues:knowledge?.findings?.slice(0,3), network:knowledge?.network?.count, verifiedFiles: sourceReads.map(f=>f.path), report: knowledge?.audit?.focus, latestCommit: latestCommit?.shortSha || "" },
+              telemetrySummary: { category, targetRef, evidence, question:promptText.slice(0,600), revision:knowledge?.revision, issues:knowledge?.findings?.slice(0,3), network:knowledge?.network?.count, timings:{median:knowledge?.network?.medianMs,p95:knowledge?.network?.p95Ms}, staticCalls:knowledge?.source?.staticCallExamples?.slice(0,3), verifiedFiles: sourceReads.map(f=>f.path), report: knowledge?.audit?.focus, latestCommit: latestCommit?.shortSha || "" },
               findings: [],
               missingInfo: [],
-              modelOverride: "openai/gpt-oss-120b",
+              modelOverride: modeConfigMap.deep.model,
             }).catch(() => ({ plan: "", model: "", durationMs: 0 }));
 
         const exec = await askAiExecutor({

@@ -59,7 +59,16 @@ export function inspectHtml(text, url) {
 }
 
 export function nextCheck(status) {
-  if (status === 401) return "Check the login token or API key in Authorization.";
+  if (status === 400) return "Check required parameters and body format against the API contract.";
+  if (status === 401) return "Authentication required. Check the token expiry, Authorization scheme or API key header.";
+  if (status === 408) return "Request timed out. Check server response times.";
+  if (status === 409) return "Resource conflict. Check the current version before editing.";
+  if (status === 413) return "Payload too large. Review the upload size limit.";
+  if (status === 415) return "Unsupported body format. Check Content-Type.";
+  if (status === 422) return "Review field validation errors in the response body.";
+  if (status === 502) return "Invalid upstream response. Check the backend and gateway logs.";
+  if (status === 503) return "Service unavailable. Check deployment health and Retry-After.";
+  if (status === 504) return "Gateway timeout. Check upstream response timings.";
   if (status === 403) return "Verify this account has permission for the selected operation.";
   if (status === 404) return "Check the route prefix, project URL and path parameters.";
   if (status === 405) return "Choose a method supported by this route.";

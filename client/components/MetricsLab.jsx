@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { BarChart, Bar, XAxis, YAxis, ResponsiveContainer, Tooltip } from "recharts";
 import { Button } from "./ui/button";
+import SearchPreview from "./SearchPreview";
 import { SeoEvidence } from "./AuditDashboard";
 import { JsExecutionTimeline } from "./charts/ChartsSuite";
 import {
@@ -443,7 +444,7 @@ export default function MetricsLab({ audit, currentCommit, syncError, device, se
     }))
     .filter((row) => Number.isFinite(row.ms));
   const secPassCount = security?.checks?.filter((c) => c.pass).length ?? 0;
-  const secTotal = security?.checks?.length ?? 0;
+  const secTotal = security?.checks?.filter(c=>typeof c.pass==="boolean").length ?? 0;
 
   return (
     <div className="flow">
@@ -480,7 +481,7 @@ export default function MetricsLab({ audit, currentCommit, syncError, device, se
         </div>
       </div>
 
-      {page?.html&&<div className="twoColCharts">{[["Title tag",page.html.title],["Meta description",page.html.descriptionText]].map(([label,value])=><section key={label} className="auditPanel"><strong>{label}</strong><p style={{overflowWrap:"anywhere"}}>{value||"Missing in sampled HTML"}</p><small>{value?.length||0} characters in sample</small></section>)}</div>}
+      <SearchPreview page={page} seo={seo}/>
       {error && (
         <div role="alert" className="saInlineAlert">
           <AlertCircle size={15} />
@@ -790,7 +791,7 @@ export default function MetricsLab({ audit, currentCommit, syncError, device, se
               warnColor="#f59e0b"
             />
             <div className="secHeaderGrid">
-              {security.checks.map((check) => (
+              {security.checks.filter(c=>typeof c.pass==="boolean").map((check) => (
                 <div key={check.id} className={`tbCard tint-${check.pass ? "green" : "amber"} secHeaderCard`}>
                   <div className="tbCardTop">
                     <strong className="row gap" style={{ gap: 6, fontSize: 12.5 }}>

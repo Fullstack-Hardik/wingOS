@@ -240,6 +240,17 @@ export function parseImportedSecurityReport(rawText) {
     throw Error("Report JSON must be an object.");
   }
 
+  // Accept aggregate Jest-compatible JSON only. Never persist test output or paths.
+  if ("numTotalTests" in data) {
+    const {numTotalTests:total,numPassedTests:passed,numFailedTests:failed,
+      numPendingTests:pending=0,numTodoTests:todo=0,numFailedTestSuites:failedSuites=0}=data;
+    if (![total,passed,failed,pending,todo,failedSuites].every(n=>Number.isSafeInteger(n)&&n>=0&&n<=100000)
+      || total!==passed+failed+pending+todo || (!failed && (failedSuites || data.success===false))) {
+      throw Error("Inconsistent test counts or a suite failed before tests ran. Check the CI report.");
+    }
+    data={label:"CI test results",commitSha:data.commitSha,passed,failed,skipped:pending+todo};
+  }
+
   // Format 1: npm audit --json (v7+)
   if (data.metadata?.vulnerabilities && typeof data.metadata.vulnerabilities === "object") {
     const v = data.metadata.vulnerabilities;

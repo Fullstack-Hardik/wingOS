@@ -31,6 +31,7 @@ import {
   Send,
 } from "lucide-react";
 
+import { applyAuthorization } from "./model.mjs";
 import { apiTarget } from "../../lib/inspect.mjs";
 
 import { createPortal } from "react-dom";
@@ -337,19 +338,13 @@ function RequestWorkspace({
 
   const mode = isLocalUrl(resolvedUrl) ? "browser" : "server";
   function buildHeaders() {
-    const h = {};
+    const h = Object.create(null);
     for (const row of headers) {
       if (row.enabled && row.key.trim()) {
         h[interpolate(row.key.trim(), envVars)] = interpolate(row.value, envVars);
       }
     }
-    if (authType === "bearer" && authToken.trim()) {
-      h["Authorization"] = `Bearer ${authToken.trim()}`;
-    } else if (authType === "basic" && authToken.trim()) {
-      h["Authorization"] = `Basic ${btoa(authToken.trim())}`;
-    } else if (authType === "apikey" && authKeyName.trim() && authToken.trim()) {
-      h[authKeyName.trim()] = authToken.trim();
-    }
+    applyAuthorization(h,authType,interpolate(authKeyName,envVars),interpolate(authToken,envVars));
     if (
       !["GET", "HEAD"].includes(method) &&
       bodyText &&
@@ -515,7 +510,7 @@ function RequestWorkspace({
         timeoutSeconds,
       );
       const bytes = resData.bytes ?? new Blob([resData.body || ""]).size;
-      const enriched = { ...resData, bytes, requestId: crypto.randomUUID() };
+      const enriched = { ...resData, method, bytes, requestId: crypto.randomUUID() };
       setReply(enriched);
       setExpanded(false);
       notify(method + " · HTTP " + enriched.status + " · " + enriched.ms + " ms", enriched.status >= 400);
@@ -1300,7 +1295,7 @@ function RequestWorkspace({
                         <KeyRound size={14} className="orange" />
                         <select
                           value={authType}
-                          onChange={(e) => setAuthType(e.target.value)}
+                          onChange={(e) => {setAuthType(e.target.value);setAuthVisible(false);setAuthToken("")}}
                           style={{ maxWidth: 160 }}
                         >
                           <option value="none">No Auth</option>
@@ -1425,10 +1420,7 @@ function RequestWorkspace({
               )}
             </form>
             {reply ? (
-              <div style={{display:"contents"}}>
-              {reply.status>=400&&<details className="labSummary" open><summary>{reply.method} · HTTP {reply.status} · {reply.ms} ms</summary>
-              <p>{{400:"Check required parameters and body format.",401:"Authentication required. Check the configured scheme and expiry.",403:"Access denied. Check account permissions and policy.",404:"Check the base URL, path and deployed version.",405:"Check the HTTP method.",422:"Review input validation errors.",429:"Rate limited. Check Retry-After before retrying."}[reply.status]||(reply.status>=500?"Check server logs using the request ID.":"Inspect the response for details.")}</p></details>}
-              <Response reply={reply} history={history} results={assertResults} notify={notify} /></div>
+              <Response reply={reply} history={history} results={assertResults} notify={notify} />
             ) : localFailure ? (
               <div className="labSummary" role="status">
                 <h3>Browser could not read the local response</h3>

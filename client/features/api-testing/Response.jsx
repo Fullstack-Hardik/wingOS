@@ -481,7 +481,7 @@ function Overview({ reply, format, results, data, error, history }) {
         <div className="tbCard tint-amber labOvCard">
           <div className="tbCardTop">
             <Clock3 size={16} className="tbIcon" />
-            <span className="tbBadge">{reply.capture ? "Load" : "TTFB"}</span>
+            <span className="tbBadge">{reply.capture ? "Load" : "Elapsed"}</span>
           </div>
           <div className="tbMetric">
             {reply.ms}
@@ -516,7 +516,7 @@ function Overview({ reply, format, results, data, error, history }) {
           <div className="tbCardTop">
             <Activity size={16} className="tbIcon" />
             <span className="tbBadge">
-              {reply.capture ? `${reply.capture.requests} req` : `${same.length} runs`}
+              {reply.capture ? `${reply.capture.requests} req` : `${same.length} ${same.length===1?"run":"runs"}`}
             </span>
           </div>
           <div className="tbMetric">
@@ -841,7 +841,7 @@ export default function Response({ reply, results, history, notify }) {
               {reply.status >= 500
                 ? "Server error"
                 : reply.status >= 400
-                  ? "Client error"
+                  ? `${reply.method||"Request"} · Client error`
                   : reply.status >= 300
                     ? reply.status === 304
                       ? "Not modified"

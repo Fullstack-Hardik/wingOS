@@ -89,3 +89,26 @@ test("collection templates ignore scripts and omit authorization, query values a
   assert.equal(items[0].url,"{{BASE_URL}}/api");
   assert.doesNotMatch(JSON.stringify(exportTemplates(items)),/private/);
 });
+
+test("custom credentials remain on the original origin",async t=>{
+  let received;
+  const dest=createServer((req,res)=>{received=req.headers;res.end("ok")});
+  dest.listen(0,"127.0.0.1");
+  await once(dest,"listening");
+  const first=createServer((req,res)=>{
+    res.writeHead(302,{location:"http://127.0.0.1:"+dest.address().port});
+    res.end();
+  });
+  first.listen(0,"127.0.0.1");
+  t.after(()=>{first.close();dest.close()});
+  await once(first,"listening");
+  const spec={url:"http://127.0.0.1:"+first.address().port,headers:{"X-App-Key":"dummy",Authorization:"Bearer example"}};
+  const read=await run({...spec,method:"GET"},{local:true});
+  assert.equal(read.status,200);
+  assert.equal(received["x-app-key"],undefined);
+  assert.equal(received.authorization,undefined);
+  received=null;
+  const write=await run({...spec,method:"POST",body:"example"},{local:true});
+  assert.equal(write.status,302);
+  assert.equal(received,null);
+});

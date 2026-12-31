@@ -97,6 +97,7 @@ export default function Explorer({
   setPane,
   running,
 }) {
+  const [limit,setLimit]=useState(60);
   const [query, setQuery] = useState("");
   const [method, setMethod] = useState("");
   const q = query.toLowerCase().trim();
@@ -122,7 +123,7 @@ export default function Explorer({
             aria-pressed={pane === label}
             onClick={() => {
               setPane(label);
-              setQuery("");
+              setQuery("");setLimit(60);setMethod("");
             }}
           >
             <Icon size={17} />
@@ -133,10 +134,11 @@ export default function Explorer({
         <div className="labFilter">
           <Search size={14} />
           <input
+            aria-label={pane==="APIs"?"Search endpoints":"Search files"}
             value={query}
             type="search"
             placeholder={pane === "APIs" ? "Filter by path or file" : "Filter files"}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {setQuery(e.target.value);setLimit(60)}}
           />
         </div>
       )}
@@ -158,13 +160,12 @@ export default function Explorer({
             )}
           </div>
           {coverage && <small className="dim">{coverage}</small>}
-          <div className="routeCounts">
-            {["", ...new Set(list.map((r) => r.method))].map((m) => (
-              <button key={m} aria-pressed={method === m} onClick={() => setMethod(m === method ? "" : m)}>
-                <b data-method={m}>{m || "All"}</b> {m ? list.filter((r) => r.method === m).length : list.length}
-              </button>
-            ))}
-          </div>
+          <select className="routeMethod" aria-label="Filter by HTTP method" value={method}
+            onChange={e=>{setMethod(e.target.value);setLimit(60)}}>
+            <option value="">All methods ({list.length})</option>
+            {[...new Set(list.map(r=>r.method))].map(m=>
+              <option key={m} value={m}>{m} ({list.filter(r=>r.method===m).length})</option>)}
+          </select>
           {!sourceApis.length && <small>Connect source or sync the repository to discover routes.</small>}
         </div>
       )}
@@ -181,7 +182,7 @@ export default function Explorer({
         )}
         {pane === "APIs" && (
           <>
-            {q && <div className="labMeta">{matches.length} matches</div>}
+            <div className="labMeta">{matches.length} endpoints {(q||method)&&<button type="button" onClick={()=>{setQuery("");setMethod("");setLimit(60)}}>Clear filters</button>}</div>
             {!matches.length && (
               <p>
                 {apis.length
@@ -189,7 +190,7 @@ export default function Explorer({
                   : "Enter an API URL, import a collection or attach project code."}
               </p>
             )}
-            {matches.map((a) => (
+            {matches.slice(0,limit).map((a) => (
               <button
                 key={a.method + a.url}
                 disabled={busy}
@@ -206,6 +207,7 @@ export default function Explorer({
                 </span>
               </button>
             ))}
+            {matches.length>limit&&<button type="button" onClick={()=>setLimit(limit+60)}>Show more · {matches.length-limit} remaining</button>}
           </>
         )}
         {children}

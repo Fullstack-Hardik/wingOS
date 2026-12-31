@@ -66,7 +66,7 @@ export async function executeServerApiRequest(
 
   // Validate initial target outside connection error catch so SSRF/policy errors surface clearly
   let safe = await validateOutboundUrl(currentUrl, { allowLoopback: local });
-  const initialOrigin = safe.origin;
+
 
   try {
     let response;
@@ -108,21 +108,16 @@ export async function executeServerApiRequest(
       } catch {
         break;
       }
-      // Do not follow non-idempotent POST/PUT/PATCH/DELETE across origins on redirect
+      // Never replay a mutation or its body on an unrelated origin.
       const sameOrigin = new URL(nextUrl).origin === safe.origin;
-      if (!sameOrigin && !["GET", "HEAD", "OPTIONS"].includes(currentMethod) && (status === 307 || status === 308)) {
-        break;
-      }
+      if (!sameOrigin && !["GET","HEAD"].includes(currentMethod)) break;
 
       // Drain and close intermediate redirect socket
       response.destroy();
       chain.push({ status, from: safe.href, to: nextUrl });
 
-      // Strip sensitive headers if changing origin
-      if (new URL(nextUrl).origin !== initialOrigin || !sameOrigin) {
-        delete currentHeaders["authorization"];
-        delete currentHeaders["cookie"];
-      }
+      // API keys may be carried by arbitrary custom headers.
+      if (!sameOrigin) currentHeaders = { "accept-encoding": "identity" };
       if (status === 303 || ((status === 301 || status === 302) && currentMethod === "POST")) {
         currentMethod = "GET";
         currentPayload = undefined;

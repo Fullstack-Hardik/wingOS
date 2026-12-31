@@ -160,3 +160,15 @@ export function parseChecks(source) {
       };
     });
 }
+
+// Keep credentials in the outgoing request only. Never put values in validation errors.
+export function applyAuthorization(headers, type, name, value){
+  if(type==="none")return;
+  const key=type==="apikey"?name.trim():"Authorization";
+  const token=value.trim();
+  if(!token||!key||/\{\{/.test(key+token))throw Error("Fill in the credential and resolve its variables in Authorization.");
+  if(!/^[a-zA-Z0-9!#$%&'*+.^_|~-]+$/.test(key)||/[\r\n]/.test(token))throw Error("Check the header name and remove line breaks.");
+  if(Object.keys(headers).some(k=>k.toLowerCase()===key.toLowerCase()))throw Error("Duplicate authorization header. Use Headers or Authorization once.");
+  if(type==="basic"&&!token.includes(":"))throw Error("Use username:password for Basic authorization.");
+  headers[key]=type==="basic"?"Basic "+btoa(String.fromCharCode(...new TextEncoder().encode(token))):type==="bearer"?"Bearer "+token:token;
+}

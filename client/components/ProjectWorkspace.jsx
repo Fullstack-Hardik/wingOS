@@ -316,7 +316,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
         const revision=await api("github/revision",{repo:project.repo,ref:activeBranch},"POST",signal);
         if(signal.aborted)return;
         if(!revision.commit)throw Error("GitHub did not return a revision.");
-        const changed=!scanned.current?.modules || revision.commit!==scanned.current?.commit || scanned.current?.repo!==revision.repo;
+        const changed=!scanned.current?.modules || scanned.current.modules.some(m=>!m.bindings) || revision.commit!==scanned.current?.commit || scanned.current?.repo!==revision.repo;
         const options = { repo: project.repo, ref: revision.commit };
         const [tree, scan] = await Promise.all([
           changed || !treeLoaded ? api("github/tree", options, "POST", signal) : null,
@@ -474,7 +474,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
       ]);
       if (httpRes) setPage(httpRes);
       if (sslRes?.ssl) setSslInfo(sslRes.ssl);
-      throw Error(`${e.message || "Full SEO/Lighthouse worker unavailable."} Live HTTP & TLS checks were refreshed directly.`);
+      throw Error(`${e.message || "Full SEO/Lighthouse worker unavailable."} HTTP ${httpRes?"updated":"unavailable"} · TLS ${sslRes?.ssl?"updated":"unavailable"}.`);
     }
   });
 
@@ -516,7 +516,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
         const res = await auditJob("full", {
           url: project.url,
           projectId: project.localOnly ? undefined : project.id,
-          force: false,
+          force: true,
           includeDeep: false,
           includeLighthouse: false,
         }, updateStage, signal);
@@ -531,7 +531,8 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
         if (httpRes) setPage(httpRes);
         if (sslRes?.ssl) setSslInfo(sslRes.ssl);
         if (!httpRes) throw e;
-        setNotice("HTTP & TLS refreshed via direct fallback (background audit job returned an error).");
+        if(!sslRes?.ssl)throw Error("HTTP updated. TLS refresh failed. Previous TLS results may be outdated.");
+        setNotice("HTTP and TLS updated. Other checks are unavailable.");
       }
     });
 
@@ -611,6 +612,13 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
     () => buildProjectKnowledge({project,page,deep,seo,sslInfo,lighthouse:lhAudit,network:devNetwork,events,code,findings,monitors,content:contentAudit,security:securityAiSummary}),
     [project,page,deep,seo,sslInfo,lhAudit,devNetwork,events,code,findings,monitors,contentAudit,securityAiSummary],
   );
+  // Preserve project-wide evidence alongside the selected DevTools capture.
+  const drawerKnowledge=useMemo(()=>{
+    if(!inspecting||!inspection?.knowledge)return knowledge;
+    const capture=inspection.knowledge;
+    return {...knowledge,...Object.fromEntries(Object.entries(capture).filter(([,v])=>v!=null)),
+      revision:[knowledge.revision,capture.revision].join("-")};
+  },[knowledge,inspection,inspecting]);
   const categorizedRecs = useMemo(
     () => buildCategorizedRecommendations({ findings, lighthouse: lhAudit }),
     [findings, lhAudit],
@@ -1431,7 +1439,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
           project={project} scope={scope} section={section}
           label={PROJECT_SECTIONS.find(item=>item.id===section)?.label || section}
           audit={section === "performance" ? auditContext(lhAudit, seoFocus, linked ? code.commit : null, syncError) : null}
-          details={seoFocus ? { ...aiDetails, seoFocus } : securityFocus ? { ...aiDetails, securityFocus } : aiDetails} findings={inspecting ? inspection?.findings || [] : findings} knowledge={inspecting ? inspection?.knowledge ? {...knowledge,...Object.fromEntries(Object.entries(inspection.knowledge).filter(([,v])=>v!=null))} : knowledge : knowledge}
+          details={section==="performance"&&seoFocus ? { ...aiDetails, seoFocus } : section==="security"&&securityFocus ? { ...aiDetails, securityFocus } : aiDetails} findings={inspecting ? inspection?.findings || [] : findings} knowledge={drawerKnowledge}
           refreshStatus={refreshStatus} autoSync={autoSync} onToggleSync={()=>setAutoSync(prev=>{try{localStorage.setItem("auto:"+scope,prev?"off":"on")}catch{}return !prev})}
           activeFile={activeFile} highlightLines={highlightLines}
           syncError={syncError} syncing={syncing} repoCode={code} linked={linked}

@@ -59,6 +59,7 @@ test(
       });
 
     assert.equal((await request("projects")).status, 401);
+    assert.equal((await request("ai/models")).status,401);
     assert.equal((await request("search?q=Service")).status, 401);
     for (const path of ["auth/sign-up/email", "auth/sign-in/email"]) {
       assert.equal((await request(path, {})).status, 404);
@@ -184,6 +185,9 @@ test(
       400,
     );
 
+    const catalog=await (await request("ai/models",undefined,first)).json();
+    assert.deepEqual(catalog.modes.map(m=>m.id),["fast","balanced","deep"]);
+    for(const mode of catalog.modes)assert.deepEqual(Object.keys(mode),["id","model"]);
     const project = {
       name: "Service",
       authorized: true,

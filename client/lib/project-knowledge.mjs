@@ -1,3 +1,5 @@
+import {requestMetrics} from "./request-metrics.mjs";
+import {callLinks} from "./symbols.mjs";
 // Compact, data-only project evidence. No headers, bodies, credentials or raw source.
 const redact = value => String(value ?? "").slice(0, 1400)
   .replace(/([?&][^\s#]*)|#[^\s]*/g, "")
@@ -28,6 +30,7 @@ export function latestNetworkEvidence(rows = [], deep = null) {
     const source = row.evidenceSource || row.source || "Browser capture";
     if (source === "Browser CDP" && newestBrowserGroup && row.timingGroup !== newestBrowserGroup) continue;
     const key=[source,row.method || "GET",row.url || row.path || ""].join("|");
+    indexed.delete(key);
     indexed.set(key,row);
   }
   return [...indexed.values()];
@@ -40,8 +43,12 @@ export function latestConsoleEvidence(events=[],deep=null) {
 export function buildProjectKnowledge({ project, page, deep, seo, sslInfo, lighthouse, network = [], events = [], code = {}, findings = [], monitors = [], content = null, security = null }) {
   network = latestNetworkEvidence(network,deep);
   events = latestConsoleEvidence(events,deep);
+  const {groups,measured,median,p95}=requestMetrics(network);
+  const callSites=callLinks(code.modules||[]);
   const source = code.files ? {
-    indexedModules:code.modules?.length, functionCount:code.modules?.reduce((n,m)=>n+m.functions.length,0),
+    staticCallCount:callSites.length,
+    staticCallExamples:callSites.slice(0,5).map(c=>({from:redact(c.from),target:redact(c.target),name:redact(c.name),line:c.line})),
+    indexedModules:code.modules?.length, functionCount:code.modules?.reduce((n,m)=>n+(m.functions?.length||0),0),
     changes: code.changes, revision: code.commit || null, filesRead: code.files, filesEligible: code.available ?? null,
     truncated: Boolean(code.truncated), routeCount: code.routes?.length || 0,
     routes: (code.routes || []).slice(0, 20).map(r => ({ method: redact(r.method), path: redact(r.path), file: redact(r.file), line: r.line || null })),
@@ -64,10 +71,11 @@ export function buildProjectKnowledge({ project, page, deep, seo, sslInfo, light
     http: page ? { at: page.observedAt || null, status: page.status, ms: page.ms, url: redact(page.finalUrl || page.url) } : null,
     browser: deep ? { at: deep.observedAt, url: redact(deep.finalUrl || deep.url), partial: Boolean(deep.partial), mode: redact(deep.mode),
       requests: deep.network?.length ?? null, errors: events.filter(e => e.level === "error" || ["error","exception","rejection"].includes(e.kind)).length } : null,
-    network: { count: network.length, issues },
+    network: { count: network.length, issues, groups, measured, medianMs:median,p95Ms:p95,
+      latest:network.slice(-4).map(r=>({method:redact(r.method),status:r.status||null,timeMs:r.durationMs??r.ms??null,source:redact(r.evidenceSource||r.source)})) },
     console: events.filter(e => e.level === "error" || ["error","exception","rejection","warn"].includes(e.kind)).slice(-8)
       .map(e => ({ message: redact(e.message), url: redact(e.url), line: e.line ?? null, source: redact(e.source), stack: redact(e.stack), at: e.timestamp || null })),
-    seo: seo ? { at: seo.observedAt || null, issues: (seo.issues || []).slice(0, 6).map(i => redact(i.title || i.id)) } : null,
+    seo: seo ? { at: seo.observedAt || null, title:redact(seo.meta?.title),description:redact(seo.meta?.description), issues: (seo.issues || []).slice(0, 6).map(i => redact(i.title || i.id)) } : null,
     tls: sslInfo ? { valid: sslInfo.valid ?? null, applicable: sslInfo.applicable ?? null } : null,
     lighthouse: lighthouse ? { at: lighthouse.fetchedAt || lighthouse.observedAt || lighthouse.completedAt || null, scores: lighthouse.scores || null } : null,
     latestMonitor: monitors[0] ? { at: monitors[0].observedAt || monitors[0].created || null, status: monitors[0].httpStatus, available: monitors[0].available } : null,
