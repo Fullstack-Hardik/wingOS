@@ -1,6 +1,6 @@
 "use client";
 import {Settings} from "lucide-react";
-import {ProjectSettings,Inventory,StatusBars,SeoPrompt} from "./ProjectControls";
+import {ProjectSettings,Inventory,StatusBars} from "./ProjectControls";
 import "./upgrade.css";
 import QuickReview from "./QuickReview";
 import { buildProjectKnowledge, sameProjectOrigin } from "../lib/project-knowledge.mjs";
@@ -1183,7 +1183,6 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
             const imgBytes = imgRows.reduce((n, r) => n + (Number(r.transferSize ?? r.bytes) || 0), 0);
             return (
               <div className="flow">
-                {(seo||lhAudit)&&<SeoPrompt key={knowledge.revision} project={project} knowledge={knowledge} audit={auditContext(lhAudit,{id:"seo"},linked?code.commit:null,syncError)}/> }
                 <MetricsLab audit={lhAudit} currentCommit={linked ? code.commit : null} syncError={syncError} device={device} setDevice={setDevice}
                   disabled={!!busy || !project.url} busy={!!busy} runAnalysis={runMetrics} onCancel={cancelTask} error={error}
                   page={page} seo={seo} security={audits.security} ssl={sslInfo}
