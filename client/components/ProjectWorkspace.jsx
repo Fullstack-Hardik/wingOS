@@ -169,6 +169,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
       return [];
     }
   });
+  const [serverLibraries, setServerLibraries] = useState([]);
   const [wingAiOpen, setWingAiOpen] = useState(false);
   const [aiDetails, setAiDetails] = useState({});
   const [contentAudit, setContentAudit] = useState(initial?.contentAudit || null);
@@ -572,10 +573,11 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
     const set = new Set([...(code.routes || []).map((r) => r.file), ...(code.notes || []).map((n) => n.file), ...(code.imports || []).map((i) => i.from)]);
     return [...set].filter(Boolean).sort().map((p) => ({ path: p, sensitive: false }));
   }, [treeFiles, code]);
-  const prevSecurityReport = useMemo(() => {
-    const saved = savedReports.find((r) => r?.payload?.security?.checks?.length);
-    return saved?.payload?.security || null;
-  }, [savedReports]);
+  const savedSecurityHistory = useMemo(
+    () => savedReports.filter((r) => r?.payload?.security?.summary).map((r) => ({ id: r.id, ...r.payload.security })),
+    [savedReports],
+  );
+  const prevSecurityReport = savedSecurityHistory[0] || null;
   const securitySourceMode = linked
     ? "github"
     : localFileObjs.length
@@ -601,8 +603,9 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
         importedReports: importedSecReports,
         previousCommitSha: prevSecurityReport?.commitSha || null,
         sourceMode: securitySourceMode,
+        serverLibraries,
       }),
-    [project, code, explorerFiles, page, audits.security, sslInfo, devNetwork, events, monitors, deep, importedSecReports, prevSecurityReport?.commitSha, securitySourceMode],
+    [project, code, explorerFiles, page, audits.security, sslInfo, devNetwork, events, monitors, deep, importedSecReports, prevSecurityReport?.commitSha, securitySourceMode, serverLibraries],
   );
   const securityAiSummary = useMemo(
     () => buildSecurityAiContext(securityReport, securityFocus?.id || null),
@@ -631,9 +634,14 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
   }, [scope, importedSecReports]);
 
   useEffect(() => {
-    if (section !== "security" || !autoSync || !linked) return;
-    syncNow.current?.();
-  }, [section, autoSync, linked]);
+    if (section !== "security") return;
+    if (autoSync && linked) syncNow.current?.();
+    if (!serverLibraries.length && !project.localOnly) {
+      api("security/libraries").then((r) => {
+        if (Array.isArray(r?.libraries)) setServerLibraries(r.libraries);
+      }).catch(() => {});
+    }
+  }, [section, autoSync, linked, serverLibraries.length, project.localOnly]);
 
   const saveSecuritySnapshot = useCallback(async () => {
     if (project.localOnly) return;
@@ -1234,6 +1242,7 @@ export default function ProjectWorkspace({ onImport, project, user = null, onExi
                 <SecurityAnalysis
                   report={securityReport}
                   previousReport={prevSecurityReport}
+                  savedSecurityHistory={savedSecurityHistory}
                   importedReports={importedSecReports}
                   onImportReport={(rep) => {
                     setImportedSecReports((prev) => [rep, ...prev.filter((x) => x.kind !== rep.kind || (rep.kind === "test-report" && x.label!==rep.label))].slice(0, 8));

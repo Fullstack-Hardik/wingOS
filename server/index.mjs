@@ -42,7 +42,7 @@ import { runDeepSeoAnalysis, analyzeSiteContent } from "./seo-engine.mjs";
 import { scanNetwork } from "./network-scan.mjs";
 import { runLighthouseAudit, runFullWebsiteAudit } from "./audit-engine.mjs";
 import { inspectSslCertificate } from "./modules/monitoring/ssl-check.mjs";
-import { runSecurityAnalysisForOwner } from "./security-analysis.mjs";
+import { runSecurityAnalysisForOwner, getInstalledAnalyzerInventory } from "./security-analysis.mjs";
 import { isAdminUser, getApiHealthInventory, runProviderHealthCheck } from "./modules/health/api-health.mjs";
 import { createJob, updateJobStage, finishJob, getJob, subscribeJob } from "./modules/jobs/lifecycle.mjs";
 
@@ -1211,6 +1211,10 @@ const server = createServer(async (req, res) => {
     }
 
     // Defensive evidence-based Security Analysis (revision-cached, owner-isolated)
+    if (path === "security/libraries" && method === "GET") {
+      if (!(await allow("security-libs", owner, 30))) return many();
+      return sendJson(res, { libraries: getInstalledAnalyzerInventory() });
+    }
     if (path === "security/analyze" && method === "POST") {
       if (!(await allow("security-analyze", owner, 25))) return many();
       if (body?.projectId) {
@@ -1218,7 +1222,7 @@ const server = createServer(async (req, res) => {
         if (!owned) return fail("Project not found.", 404);
       }
       try {
-        return sendJson(res, runSecurityAnalysisForOwner(owner, body));
+        return sendJson(res, { ...runSecurityAnalysisForOwner(owner, body), libraries: getInstalledAnalyzerInventory() });
       } catch (e) {
         return fail(e.message || "Security analysis failed.", 400);
       }

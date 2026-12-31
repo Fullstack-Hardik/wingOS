@@ -400,6 +400,7 @@ export function analyzeSecurityPosture({
   importedReports = [],
   previousCommitSha = null,
   sourceMode = "unknown", // "github" | "local" | "url-only" | "unknown"
+  serverLibraries = [],
 } = {}) {
   const now = Date.now();
   const repo = collectRepoSignals(code, treeFiles);
@@ -1488,7 +1489,7 @@ export function analyzeSecurityPosture({
     cat.highlight = highlights[cat.id] || cat.statusMeta.label;
   }
 
-  return {
+  return enrichSecurityReport({
     version: 1,
     projectId: project?.id || null,
     projectName: project?.name || "Project",
@@ -1526,6 +1527,264 @@ export function analyzeSecurityPosture({
       !importedReports.length ? "No dependency audit or security test report has been imported." : null,
       "WingOS performs defensive evidence review only — never penetration testing or full security certification.",
     ].filter(Boolean),
+  }, { page, sslInfo, repo, deep, importedReports, serverLibraries });
+}
+
+/* ------------------ Normalized 4-Dimension Classification & Analytics ------------------ */
+
+export function classifyFindingDimensions(check) {
+  const id = String(check?.id || "");
+  const st = check?.status || "UNVERIFIED";
+  const isHeaderCheck = id.startsWith("api-hdr-") || id === "enc-hsts" || id === "cred-header-leak";
+  const isTestCheck = Boolean(check?.isTest);
+
+  // 1. Finding type (never call missing headers a confirmed vulnerability)
+  let findingType = "Informational observation";
+  if (st === "FAILED" && isTestCheck) findingType = "Confirmed vulnerability";
+  else if (st === "FAILED" && id === "enc-tls") findingType = "Security misconfiguration";
+  else if (isHeaderCheck && st === "WARNING") findingType = "Missing defense or hardening control";
+  else if (id === "code-error-handling" && st === "WARNING") findingType = "Code quality concern";
+  else if (st === "WARNING") findingType = "Potential security risk";
+  else if (st === "ERROR") findingType = "Informational observation";
+  else if (st === "UNVERIFIED" || st === "NOT_TESTED") findingType = "Informational observation";
+
+  // 2. Verification status
+  let verificationStatus = "Not verified";
+  if (st === "PASSED" || (st === "FAILED" && isTestCheck)) verificationStatus = "Confirmed";
+  else if (st === "WARNING" && (isHeaderCheck || check?.evidenceType === "runtime")) verificationStatus = "Observed";
+  else if (st === "WARNING" || st === "STALE") verificationStatus = "Suspected";
+  else if (st === "INFORMATIONAL" || st === "UNVERIFIED") verificationStatus = "Requires manual verification";
+
+  // 3. Measurement status
+  let measurementStatus = "Not measured";
+  if (st === "PASSED" || st === "FAILED" || (isHeaderCheck && st === "WARNING")) measurementStatus = "Measured";
+  else if (st === "NOT_APPLICABLE") measurementStatus = "Not applicable";
+  else if (st === "ERROR") measurementStatus = "Analysis failed";
+  else if (st === "WARNING" || st === "INFORMATIONAL" || st === "STALE") measurementStatus = "Partially measured";
+  else if (st === "NOT_TESTED") measurementStatus = "Not measured";
+
+  // 4. Normalized severity (missing CSP/HSTS/headers are capped at Medium/Low)
+  const rawSev = String(check?.severity || "").toLowerCase();
+  let severityLabel = "Unassigned";
+  if (st === "PASSED" || st === "NOT_APPLICABLE") severityLabel = "Informational";
+  else if (isHeaderCheck && st === "WARNING") severityLabel = id === "api-hdr-csp" || id === "enc-hsts" ? "Medium" : "Low";
+  else if (rawSev === "critical") severityLabel = "Critical";
+  else if (rawSev === "high") severityLabel = "High";
+  else if (rawSev === "medium") severityLabel = "Medium";
+  else if (rawSev === "low") severityLabel = "Low";
+  else if (st === "INFORMATIONAL") severityLabel = "Informational";
+
+  // Source libraries attribution (strictly factual)
+  const sourceLibraries = [];
+  if (id.startsWith("api-hdr-") || id === "enc-hsts" || id === "cred-header-leak") sourceLibraries.push("http-probe");
+  else if (id === "enc-tls") sourceLibraries.push("node:tls");
+  else if (id === "deps-sca-audit") sourceLibraries.push("npm-audit");
+  else if (id === "mon-runtime-errors") sourceLibraries.push("playwright");
+  else if (id.startsWith("code-") || id.startsWith("api-endpoint") || id.startsWith("auth-") || id.startsWith("authz-")) sourceLibraries.push("@lezer/javascript");
+  else if (check?.evidenceType === "test-report") sourceLibraries.push("imported-report");
+  else sourceLibraries.push("wingos-rules");
+
+  return {
+    findingType,
+    verificationStatus,
+    measurementStatus,
+    severityLabel,
+    sourceLibraries,
+  };
+}
+
+function enrichSecurityReport(report, { page, sslInfo, repo, deep, importedReports = [], serverLibraries = [] } = {}) {
+  const severityDistribution = { Critical: 0, High: 0, Medium: 0, Low: 0, Informational: 0, Unassigned: 0 };
+  const measurementDistribution = { Measured: 0, "Partially measured": 0, "Not measured": 0, Unavailable: 0, "Analysis failed": 0, "Not applicable": 0 };
+  let verifiedControls = 0;
+  let missingControls = 0;
+  let unverifiedControls = 0;
+
+  for (const chk of report.checks) {
+    const dim = classifyFindingDimensions(chk);
+    Object.assign(chk, dim);
+    chk.whatDetected = chk.evidence[0] || chk.recorded || "No evidence recorded.";
+    chk.whyItMatters = dim.findingType === "Missing defense or hardening control"
+      ? "Hardening headers reduce browser attack surface (defense-in-depth). Absence alone does not prove an exploit exists."
+      : dim.findingType === "Confirmed vulnerability"
+        ? "Verified by an imported audit or security test report — prioritize remediation and re-testing."
+        : dim.findingType === "Code quality concern"
+          ? "Silent or inconsistent error handling can mask failures and complicate incident response."
+          : "Requires review against your application's threat model and actual runtime behavior.";
+    chk.whereDetected = chk.sourceReferences[0]
+      ? `${chk.sourceReferences[0].file}${chk.sourceReferences[0].line ? `:${chk.sourceReferences[0].line}` : ""}`
+      : (chk.evidenceType === "runtime" ? (page?.url || report.projectName) : chk.category);
+    chk.potentialImpact = chk.status === "PASSED" || chk.status === "NOT_APPLICABLE"
+      ? "No gap observed for this check."
+      : dim.severityLabel === "Critical" || dim.severityLabel === "High"
+        ? "Elevated risk if reachable in production; verify exploitability and patch promptly."
+        : "Low-to-moderate defense-in-depth impact depending on route sensitivity.";
+    chk.analysisLimitations = dim.measurementStatus === "Measured"
+      ? "Point-in-time observation only; runtime configuration changes require re-analysis."
+      : "Complete runtime enforcement could not be confirmed from available evidence.";
+
+    severityDistribution[dim.severityLabel] = (severityDistribution[dim.severityLabel] || 0) + 1;
+    measurementDistribution[dim.measurementStatus] = (measurementDistribution[dim.measurementStatus] || 0) + 1;
+    if (chk.status === "PASSED") verifiedControls++;
+    else if (chk.status === "FAILED" || (chk.status === "WARNING" && dim.findingType === "Missing defense or hardening control")) missingControls++;
+    else if (["UNVERIFIED", "NOT_TESTED"].includes(chk.status)) unverifiedControls++;
+  }
+
+  const defenseCoverage = {
+    verifiedControls,
+    missingControls,
+    unverifiedControls,
+    totalControls: verifiedControls + missingControls + unverifiedControls,
+  };
+
+  // Single-source-of-truth Radar across all 12 domains (0-100 measured ratio, null flagged)
+  const categoryRadar = report.categories.map((c) => ({
+    id: c.id,
+    subject: c.title.split(" ")[0],
+    fullTitle: c.title,
+    coverage: c.metrics.evidenceCoverage ?? 0,
+    measured: c.metrics.verifiedApplicable,
+    total: c.metrics.applicable,
+    hasMeasurement: c.metrics.verifiedApplicable > 0,
+  }));
+
+  // 8-stage Request Processing Security Flow Timeline (distinguishes external vs internal!)
+  const hasHdrs = Boolean(page?.security);
+  const hasGuards = (repo?.guards || []).length > 0;
+  const anyAuthGuard = (repo?.guards || []).some((g) => g.auth);
+  const anyValGuard = (repo?.guards || []).some((g) => g.validation);
+  const anyErrGuard = (repo?.guards || []).some((g) => g.errorHandling);
+  const requestFlowPipeline = [
+    {
+      stage: "Request received",
+      scope: "External",
+      status: page?.status ? "Verified" : "Unavailable",
+      detail: page?.status ? `HTTP ${page.status} reached origin` : "No HTTP probe run yet",
+    },
+    {
+      stage: "Security middleware",
+      scope: hasHdrs ? "External headers" : "Internal",
+      status: hasHdrs ? (missingControls > 0 ? "Incomplete" : "Verified") : "Unavailable",
+      detail: hasHdrs ? (missingControls ? `${missingControls} hardening header(s) missing` : "Expected public headers present") : "Headers not measured",
+    },
+    {
+      stage: "Input validation",
+      scope: "Internal code",
+      status: anyValGuard ? "Verified" : hasGuards ? "Incomplete" : "Unavailable",
+      detail: anyValGuard ? "Static schema validation detected" : repo?.loaded ? "Not matched in scanned files" : "Source code not loaded",
+    },
+    {
+      stage: "Authentication",
+      scope: "Internal code",
+      status: anyAuthGuard ? "Verified" : repo?.loaded ? "Incomplete" : "Unavailable",
+      detail: anyAuthGuard ? "Static auth/session call detected" : repo?.loaded ? "Runtime auth tests not imported" : "Source code not loaded",
+    },
+    {
+      stage: "Authorization",
+      scope: "Internal / Test",
+      status: report.checks.some((c) => c.id === "authz-tests" && c.status === "PASSED") ? "Verified" : "Unavailable",
+      detail: "Ownership & role enforcement requires test evidence",
+    },
+    {
+      stage: "Route handler",
+      scope: "Internal code",
+      status: (repo?.routes || []).length > 0 ? "Verified" : "Unavailable",
+      detail: (repo?.routes || []).length ? `${repo.routes.length} route declaration(s) indexed` : "No route declarations indexed",
+    },
+    {
+      stage: "Error handling",
+      scope: "Internal code",
+      status: (repo?.notes || []).length > 0 ? "Incomplete" : anyErrGuard ? "Verified" : "Unavailable",
+      detail: (repo?.notes || []).length ? `${repo.notes.length} empty catch note(s)` : anyErrGuard ? "try/catch patterns present" : "Not verified",
+    },
+    {
+      stage: "Response",
+      scope: "External",
+      status: page?.security ? (page.security.poweredBy ? "Incomplete" : "Verified") : "Unavailable",
+      detail: page?.security ? (page.security.poweredBy ? "X-Powered-By signature exposed" : "Signature hidden") : "Not measured",
+    },
+  ];
+
+  // Encryption breakdown separating Transport vs Application-level encryption
+  const encryptionBreakdown = {
+    transport: [
+      { label: "HTTPS availability", status: String(page?.url || "").startsWith("https://") ? "Verified" : page?.url ? "Missing" : "Not measured", detail: page?.url ? (String(page.url).startsWith("https://") ? "HTTPS origin" : "Plain HTTP") : "No URL probed" },
+      { label: "TLS certificate", status: sslInfo?.applicable === false ? "Not applicable" : sslInfo?.valid ? "Verified" : sslInfo?.error ? "Unavailable" : sslInfo ? "Failed" : "Not measured", detail: sslInfo?.issuer || sslInfo?.error || "Awaiting TLS probe" },
+      { label: "TLS protocol", status: sslInfo?.protocol ? "Verified" : "Not measured", detail: sslInfo?.protocol || "Not measured" },
+      { label: "Certificate expiry", status: sslInfo?.daysRemaining != null ? (sslInfo.daysRemaining < 14 ? "Review" : "Verified") : "Not measured", detail: sslInfo?.daysRemaining != null ? `${sslInfo.daysRemaining} day(s) remaining` : "Unknown" },
+      { label: "HSTS header", status: page?.security?.strictTransportSecurity ? "Verified" : page?.security ? "Missing" : "Not measured", detail: page?.security?.hstsHeader || (page?.security ? "Header absent" : "Not measured") },
+    ],
+    application: [
+      { label: "Password hashing", status: repo?.hasPkg?.(["bcrypt", "bcryptjs", "argon2"])?.length ? "Declared only" : "Unknown", detail: "Runtime cost & salt config require source/test evidence" },
+      { label: "Database encryption", status: "Unknown", detail: "Infrastructure setting not observable via HTTP or manifests" },
+      { label: "Token storage", status: "Unknown", detail: "Requires cookie/session runtime inspection" },
+    ],
+  };
+
+  // Improvement Roadmap (strictly derived from real checks)
+  const roadmap = { immediate: [], important: [], hardening: [], verification: [], optional: [] };
+  for (const chk of report.checks) {
+    if (chk.status === "PASSED" || chk.status === "NOT_APPLICABLE") continue;
+    const item = { id: chk.id, category: chk.category, title: chk.title, severity: chk.severityLabel, type: chk.findingType, recommendation: chk.recommendations[0] || "Review evidence and verify control behavior." };
+    if (chk.status === "FAILED" && ["Critical", "High"].includes(chk.severityLabel)) roadmap.immediate.push(item);
+    else if (chk.status === "FAILED" || (chk.status === "WARNING" && chk.severityLabel === "High")) roadmap.important.push(item);
+    else if (chk.findingType === "Missing defense or hardening control" || chk.status === "WARNING") roadmap.hardening.push(item);
+    else if (["UNVERIFIED", "NOT_TESTED", "STALE", "ERROR"].includes(chk.status)) roadmap.verification.push(item);
+    else roadmap.optional.push(item);
+  }
+
+  // Real WingOS Library Intelligence (never fabricates execution or fictional versions)
+  const libList = Array.isArray(serverLibraries) && serverLibraries.length ? serverLibraries : [
+    { name: "node:tls", version: "built-in", category: "Transport Security", purpose: "TLS handshake & certificate expiry probe.", installed: true },
+    { name: "cheerio", version: "server", category: "HTML & SEO Parsing", purpose: "Parses public HTML documents & meta tags.", installed: true },
+    { name: "@lezer/javascript", version: "server/client", category: "Source Code AST", purpose: "Static route & handler parsing.", installed: true },
+    { name: "lighthouse", version: "server", category: "Lab Audits", purpose: "Performance, accessibility, SEO & best practices.", installed: true },
+    { name: "axe-core", version: "server", category: "Accessibility", purpose: "Automated WCAG checks in browser sessions.", installed: true },
+    { name: "playwright", version: "optional", category: "Browser Inspection", purpose: "Chromium/CDP runtime capture.", installed: true },
+  ];
+  const executedMap = {
+    "node:tls": Boolean(sslInfo),
+    cheerio: Boolean(page?.html),
+    "@lezer/javascript": Boolean(repo?.loaded),
+    playwright: Boolean(deep),
+    "axe-core": Boolean(deep?.accessibility?.available),
+    lighthouse: false,
+  };
+  const libraryInventory = libList.map((lib) => {
+    const executed = Boolean(executedMap[lib.name]);
+    const relatedChecks = report.checks.filter((c) => (c.sourceLibraries || []).includes(lib.name));
+    return {
+      ...lib,
+      executionStatus: executed ? "Executed" : "Installed (not executed)",
+      checksPerformed: executed ? relatedChecks.length : 0,
+      findingsCount: executed ? relatedChecks.filter((c) => ["FAILED", "WARNING"].includes(c.status)).length : 0,
+      warningsCount: executed ? relatedChecks.filter((c) => c.status === "WARNING").length : 0,
+      failedCount: executed ? relatedChecks.filter((c) => c.status === "FAILED").length : 0,
+      lastRunAt: executed ? report.analyzedAt : null,
+      limitation: lib.name === "node:tls"
+        ? "Checks transport encryption only, not application logic."
+        : lib.name === "@lezer/javascript"
+          ? "Static syntax review only; cannot prove runtime enforcement."
+          : lib.name === "cheerio"
+            ? "Inspects initial HTML only, not JS-rendered DOM."
+            : "Only executed when explicitly triggered by its module.",
+    };
+  });
+
+  // Verified findings strictly separated from hardening gaps & unverified items
+  const verifiedFindings = report.checks.filter((c) => c.findingType === "Confirmed vulnerability" || c.status === "FAILED");
+
+  return {
+    ...report,
+    severityDistribution,
+    measurementDistribution,
+    defenseCoverage,
+    categoryRadar,
+    requestFlowPipeline,
+    encryptionBreakdown,
+    roadmap,
+    libraryInventory,
+    verifiedFindings,
   };
 }
 
@@ -1616,6 +1875,9 @@ export function buildSecurityAiContext(report, focusCategoryId = null) {
     evidenceCoverage: report.summary.evidenceCoverage,
     testCoverage: report.summary.testCoverage,
     counts: report.summary.counts,
+    severityDistribution: report.severityDistribution || null,
+    defenseCoverage: report.defenseCoverage || null,
+    verifiedFindingsCount: report.verifiedFindings?.length || 0,
     focusCategory: focus
       ? {
           id: focus.id,

@@ -2564,3 +2564,217 @@ dialog.wingAiChatShell.wingAiDarker {
 .wsBlocksApart > .twoColCharts {
   margin-top: 2px;
 }
+
+/* 14. Consolidated WingOS Security Intelligence Tokens & Analytics Layout */
+:root {
+  --wing-sev-crit: #ef4444;
+  --wing-sev-high: #f97316;
+  --wing-sev-med: #f59e0b;
+  --wing-sev-low: #60a5fa;
+  --wing-sev-info: #38bdf8;
+  --wing-sev-none: #71717a;
+}
+
+.scChartsGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+.scChartCard {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.scChartCard h4 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 560;
+  color: var(--ink);
+}
+.scPlot {
+  width: 100%;
+  min-height: 180px;
+}
+.scEmptyChart {
+  min-height: 150px;
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  text-align: center;
+  padding: 14px;
+  font-size: 11.5px;
+  color: var(--dim);
+}
+.scFootnote {
+  font-size: 10.5px;
+  color: var(--dim);
+  text-align: center;
+}
+
+.scMetaRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+.scSevPill {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  white-space: nowrap;
+}
+.sev-crit { color: var(--wing-sev-crit); border-color: color-mix(in srgb, var(--wing-sev-crit) 40%, var(--line)); }
+.sev-high { color: var(--wing-sev-high); border-color: color-mix(in srgb, var(--wing-sev-high) 40%, var(--line)); }
+.sev-med { color: var(--wing-sev-med); border-color: color-mix(in srgb, var(--wing-sev-med) 40%, var(--line)); }
+.sev-low { color: var(--wing-sev-low); border-color: color-mix(in srgb, var(--wing-sev-low) 40%, var(--line)); }
+.sev-info { color: var(--wing-sev-info); border-color: color-mix(in srgb, var(--wing-sev-info) 40%, var(--line)); }
+.sev-none { color: var(--wing-sev-none); }
+
+.scExpandedBody {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--ink);
+  padding-top: 6px;
+  border-top: 1px dashed var(--line);
+}
+.scExpandedBody strong { color: var(--dim); font-weight: 560; }
+
+.scTwoCol {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.scFlowTrack {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.scFlowStep {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.scFlowNode {
+  flex: 1;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bg) 72%, transparent);
+  min-width: 0;
+}
+.scFlowNode strong { display: block; font-size: 12px; color: var(--ink); }
+.scFlowNode small { display: block; font-size: 10px; color: var(--dim); }
+.scFlowNode span { display: block; font-size: 11px; color: var(--dim); margin-top: 2px; }
+.scFlowArrow { flex-shrink: 0; }
+
+.scEncCols {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.scSubHead {
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: var(--ink);
+  font-weight: 600;
+}
+.scKvRow {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bg) 72%, transparent);
+  margin-bottom: 6px;
+  font-size: 11.5px;
+}
+.scKvRow span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 540;
+  color: var(--ink);
+}
+.scKvRow small { color: var(--dim); font-size: 10.5px; overflow-wrap: anywhere; }
+
+.scLibGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.scLibCard {
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  padding: 12px 13px;
+  background: color-mix(in srgb, var(--bg) 72%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.scLibStats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 10.5px;
+  color: var(--dim);
+  padding-top: 4px;
+  border-top: 1px dashed var(--line);
+}
+
+.scRoadmapGrid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+}
+.scRoadCol {
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  padding: 11px;
+  background: color-mix(in srgb, var(--bg) 68%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.scRoadList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.scRoadItem {
+  text-align: left;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--tile) 80%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.scRoadItem strong { font-size: 11.5px; color: var(--ink); overflow-wrap: anywhere; }
+.scRoadItem small { font-size: 10px; color: var(--dim); }
+
+@media (max-width: 1360px) {
+  .scChartsGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .scRoadmapGrid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 980px) {
+  .scTwoCol, .scLibGrid, .scEncCols { grid-template-columns: 1fr; }
+  .scRoadmapGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 640px) {
+  .scChartsGrid, .scFlowTrack, .scRoadmapGrid { grid-template-columns: 1fr; }
+  .scFlowArrow { display: none; }
+}

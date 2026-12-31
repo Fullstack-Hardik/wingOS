@@ -206,3 +206,26 @@ test("apiInventory maps real discovered routes, handler static guards, and hones
   assert.match(report.apiInventory[0].why, /Runtime auth\/pentest not executed/i);
   assert.equal(report.dependencyBreakdown.imported, 1);
 });
+
+test("4-dimension classification never marks missing headers as confirmed critical vulnerabilities", () => {
+  const report = analyzeSecurityPosture({
+    project: { id: "p6", name: "Headers Test", url: "https://example.org" },
+    page: { url: "https://example.org", status: 200, observedAt: Date.now(), security: { poweredBy: null } },
+    securityHeaders: {
+      score: 40,
+      checks: [
+        { id: "csp", label: "Content-Security-Policy", pass: false, detail: "Missing", severity: "high" },
+        { id: "hsts", label: "Strict-Transport-Security", pass: false, detail: "Missing", severity: "medium" },
+      ],
+    },
+    sslInfo: { applicable: true, valid: true, protocol: "TLSv1.3", issuer: "Let's Encrypt", daysRemaining: 50 },
+  });
+  const csp = report.checks.find((c) => c.id === "api-hdr-csp");
+  assert.equal(csp.findingType, "Missing defense or hardening control");
+  assert.equal(csp.severityLabel, "Medium");
+  assert.equal(report.verifiedFindings.length, 0);
+  assert.equal(report.requestFlowPipeline.length, 8);
+  assert.equal(report.encryptionBreakdown.application[0].status, "Unknown");
+  assert.ok(report.libraryInventory.length >= 6);
+  assert.ok(report.categoryRadar.length === 12);
+});

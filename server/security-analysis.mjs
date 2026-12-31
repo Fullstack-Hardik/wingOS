@@ -2,12 +2,59 @@
 // Reuses the shared deterministic engine in client/lib/security-analysis.mjs (no duplicate logic).
 
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { z } from "zod";
 import {
   analyzeSecurityPosture,
   parseImportedSecurityReport,
   buildSecurityAiContext,
 } from "../client/lib/security-analysis.mjs";
+
+const SERVER_ANALYZER_META = [
+  { name: "cheerio", category: "HTML & SEO Parsing", purpose: "Parses public HTML documents, meta tags, headings, links, and crawl signals." },
+  { name: "parse5", category: "HTML5 Parsing", purpose: "Spec-compliant HTML5 AST parsing for DOM structure checks." },
+  { name: "@lezer/javascript", category: "Source Code AST", purpose: "Parses JS/TS syntax trees for static route and handler inspection." },
+  { name: "lighthouse", category: "Lab Audits", purpose: "Runs performance, accessibility, best-practices, and SEO browser audits." },
+  { name: "axe-core", category: "Accessibility", purpose: "Automated WCAG accessibility checks inside captured browser sessions." },
+  { name: "playwright", category: "Browser Inspection", purpose: "Headless Chromium/CDP capture for runtime requests, console, and DOM." },
+  { name: "helmet", category: "API Hardening", purpose: "Defensive HTTP security headers on the WingOS backend." },
+  { name: "better-auth", category: "Authentication", purpose: "Manages WingOS user sessions, OAuth, and access identity." },
+  { name: "zod", category: "Input Validation", purpose: "Strict runtime schema validation for WingOS API endpoints." },
+  { name: "mongodb", category: "Data Storage", purpose: "Document store adapter for WingOS projects, reports, and checkpoints." },
+  { name: "pg", category: "Data Storage", purpose: "PostgreSQL adapter for WingOS projects, reports, and monitors." },
+  { name: "ioredis", category: "Cache & Queue", purpose: "Redis client for rate limiting and background job coordination." },
+  { name: "bullmq", category: "Job Queue", purpose: "Background job queue for isolated analysis workers." },
+];
+
+let cachedServerPkg = null;
+export function getInstalledAnalyzerInventory() {
+  if (!cachedServerPkg) {
+    try {
+      const raw = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"));
+      cachedServerPkg = { ...raw.dependencies, ...raw.optionalDependencies };
+    } catch {
+      cachedServerPkg = {};
+    }
+  }
+  const deps = cachedServerPkg || {};
+  const list = SERVER_ANALYZER_META
+    .filter((m) => Boolean(deps[m.name]))
+    .map((m) => ({
+      name: m.name,
+      version: String(deps[m.name]),
+      category: m.category,
+      purpose: m.purpose,
+      installed: true,
+    }));
+  list.push({
+    name: "node:tls",
+    version: process.version,
+    category: "Transport Security",
+    purpose: "Built-in TLS handshake, certificate validity, protocol, and expiry inspection.",
+    installed: true,
+  });
+  return list;
+}
 
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const CACHE_MAX = 48;
